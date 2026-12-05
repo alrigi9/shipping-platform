@@ -92,6 +92,7 @@ const state = {
   paymentId: null,  // Moyasar invoice id
   gateway: 'moyasar',
 };
+let paymentStartPending = false;
 try { Object.assign(state, JSON.parse(sessionStorage.getItem('shippingFlow') || '{}')); } catch {}
 function saveFlow() { sessionStorage.setItem('shippingFlow', JSON.stringify(state)); }
 
@@ -102,6 +103,12 @@ function saveFlow() { sessionStorage.setItem('shippingFlow', JSON.stringify(stat
 // #chatBox, so they stay enabled.
 function disableStaleChatButtons() {
   document.querySelectorAll('#chatBox button').forEach((b) => { b.disabled = true; });
+}
+function clearFormPayment() {
+  document.querySelectorAll('#paySection a').forEach(link=>link.remove());
+  hideError(document.getElementById('flowError'));
+  const notice=document.getElementById('flowOk');notice.replaceChildren();hide(notice);
+  hide(document.getElementById('shipBtn'));
 }
 
 // Clear every trace of the previous shipment's courier/payment choice, so
@@ -117,7 +124,7 @@ function resetSelection() {
   disableStaleChatButtons();
   hide(document.getElementById('flowCard'));
   hide(document.getElementById('paySection'));
-  document.getElementById('shipBtn').classList.add('hidden');
+  clearFormPayment();
 }
 
 function resetFlow() {
@@ -188,6 +195,7 @@ function deliveryEstimate(courier) {
 }
 
 function renderCouriers() {
+  clearFormPayment();
   const box = document.getElementById('courierList');
   box.innerHTML = '';
   state.couriers.forEach((c) => {
@@ -197,7 +205,7 @@ function renderCouriers() {
     div.setAttribute('aria-disabled',String(c.available===false));
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا؛ اختر شركة أخرى.';div.append(note);}
     div.addEventListener('click', () => {
-      if(c.available===false)return;
+      if(c.available===false||paymentStartPending)return;
       state.selected = c;
       document.querySelectorAll('.courier').forEach((x) => x.classList.remove('selected'));
       div.classList.add('selected');
@@ -221,6 +229,7 @@ function chatShowCouriers() {
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${deliveryEstimate(c)}</span>`;
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
+      if(paymentStartPending)return;
       state.selected = c;
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
       b.classList.add('selected');
@@ -275,19 +284,30 @@ function chatShowPayment() {
 // payment itself always runs through the Moyasar hosted invoice page,
 // where Apple Pay is offered when the merchant has it enabled.
 async function startPayment(gateway, context, verifyBtn, viaApplePay) {
+  if(paymentStartPending)return;
   const err = context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError');
   hideError(err);
+  if(!state.orderId||!state.selected){showError(err,'اختر شركة الشحن أولًا.');return;}
+  const orderId=state.orderId,selected=state.selected;
+  paymentStartPending=true;
+  const controls=[...document.querySelectorAll('.apay-btn,.pay-card-btn,.courier-btn')].map(button=>({button,disabled:button.disabled}));
+  const couriers=[...document.querySelectorAll('.courier')].map(element=>({element,disabled:element.getAttribute('aria-disabled')}));
+  controls.forEach(({button})=>{button.disabled=true;button.setAttribute('aria-busy','true');});
+  couriers.forEach(({element})=>element.setAttribute('aria-disabled','true'));
   try {
       const r = await api('/api/invoices/moyasar', { method: 'POST', body: JSON.stringify({
-        orderId: state.orderId, courierPartnerId: state.selected.partnerId,
-        description: `Shipment ${state.orderId} via ${state.selected.name}`,
+        orderId, courierPartnerId: selected.partnerId,
+        description: `Shipment ${orderId} via ${selected.name}`,
       }) });
+      // A reply for a previous shipment must not overwrite a newer form.
+      if(state.orderId!==orderId)return;
       if(r.alreadyShipped){if(context==='chat')chatWaybill(r.result);else{showOk('البوليصة صدرت مسبقًا.');appendWaybillLinks(document.getElementById('flowOk'),r.result);}return;}
       if(r.alreadyPaid){state.paymentId=r.invoiceId;state.gateway='moyasar';saveFlow();return verifyAndShip(context);}
       state.paymentId = r.id; state.gateway = 'moyasar'; saveFlow();
       if(r.canRenew){showView('shipments');throw new Error('انتهت الفاتورة؛ يمكنك إنشاء محاولة جديدة لنفس الطلب من صفحة حالته.');}
       if (r.requiresReview) throw new Error(r.message);
       if (safeUrl(r.url)) {
+        if(context!=='chat')document.querySelectorAll('#paySection a').forEach(link=>link.remove());
         const link = document.createElement('a'); link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة الدفع';
         (context === 'chat' ? chatBubble() : document.getElementById('paySection')).appendChild(link);
         window.open(safeUrl(r.url), '_blank', 'noopener,noreferrer');
@@ -303,8 +323,18 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
         show(document.getElementById('shipBtn'));
       }
   } catch (e) {
-    showError(err, e.message);
-    if (context === 'chat') chatMsg('صار خطأ في الدفع: ' + e.message, 'bot');
+    if(state.orderId===orderId){
+      showError(err, e.message);
+      if (context === 'chat') chatMsg('صار خطأ في الدفع: ' + e.message, 'bot');
+    }
+  } finally {
+    paymentStartPending=false;
+    controls.forEach(({button,disabled})=>{
+      if(!button.isConnected)return;
+      button.removeAttribute('aria-busy');
+      button.disabled=disabled||(state.orderId!==orderId&&!!button.closest('#chatBox'));
+    });
+    couriers.forEach(({element,disabled})=>{if(element.isConnected)element.setAttribute('aria-disabled',disabled);});
   }
 }
 
