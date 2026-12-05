@@ -122,9 +122,8 @@
   .chat-launcher:hover { background:#08563e; }
   .chat-launcher svg { width:27px; height:27px; }
   body.admin-mode .chat-launcher, body.chat-mode .chat-launcher { display:none; }
-  /* Full-screen chat (chat-first homepage): the chat fills the viewport
-     like WhatsApp; the form is a secondary view reached from the chat. */
-  .chat-panel { position:fixed; z-index:30; left:0; right:0; top:0; bottom:var(--chat-keyboard-offset,0px); width:auto; height:var(--chat-viewport-height,100dvh); max-height:var(--chat-viewport-height,100dvh); border:0; border-radius:0; background:#fff; box-shadow:none; overflow:hidden; }
+  /* Optional chat stays above the current form, with an always-visible close button. */
+  .chat-panel { position:fixed; z-index:30; left:max(12px,env(safe-area-inset-left)); bottom:calc(var(--chat-keyboard-offset,0px) + max(12px,env(safe-area-inset-bottom))); width:min(370px,calc(100vw - 24px)); height:480px; max-height:calc(var(--chat-viewport-height,100dvh) - 24px); border:1px solid #7899b1; border-radius:16px; background:#edf5fb; box-shadow:0 10px 40px rgba(20,61,87,.3); overflow:hidden; }
   .chat-window { height:100%; max-width:720px; width:100%; margin-inline:auto; display:flex; flex-direction:column; padding:0 12px 8px; }
   .chat-topbar { display:flex; align-items:center; justify-content:space-between; flex-shrink:0; gap:8px; margin:0 -12px; padding:8px 12px; background:#0b6e4f; border-bottom:1px solid #0b6e4f; }
   .chat-topbar h2 { font-size:17px; margin:0; color:#fff; }

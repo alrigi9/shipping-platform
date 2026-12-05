@@ -702,11 +702,9 @@ function route() {
     hide(document.getElementById('flowCard'));
     initAdmin();
   } else {
-    // Chat-first: opening the site (no hash, "#/" or "#/chat") shows the
-    // full-screen chat. The classic form stays reachable at "#/new".
-    const target = hashRoute === '#/chat' || hashRoute === '' || hashRoute === '#/'
-      ? 'chat'
-      : hashRoute.startsWith('#/receive/') ? 'receive'
+    // The form is the entry screen. Chat opens only through its launcher,
+    // including when an old shared link still contains #/chat.
+    const target = hashRoute.startsWith('#/receive/') ? 'receive'
       : Object.keys(customerRoutes).find(v => customerRoutes[v] === hashRoute) || 'form';
     showView(target, { navigate: false });
   }
