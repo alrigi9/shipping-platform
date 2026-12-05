@@ -87,9 +87,9 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     const u = new URL(url), fields = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body || '{}');
     calls.push({ path: u.pathname, fields });
     if (u.hostname === 'demo.stage.torod.co') {
-      if (u.pathname.endsWith('/regions')) return response({ data: [{ region_id: 1, region_name_ar: 'Region' }] });
-      if (u.pathname.endsWith('/cities')) return response({ data: [{ id: 3, city_name_ar: 'Riyadh' }, { id: 4, city_name_ar: 'Jeddah' }] });
-      if (u.pathname.endsWith('/districts')) return response({ data: [{ id: 1, name_ar: 'District A' }, { id: 2, name_ar: 'District B' }] });
+      if (u.pathname.endsWith('/get-all/regions')) return response({ data: [{ region_id: 1, region_name_ar: 'Region' }] });
+      if (u.pathname.endsWith('/get-all/cities')) return response({ data: [{ id: 3, city_name_ar: 'Riyadh' }, { id: 4, city_name_ar: 'Jeddah' }] });
+      if (u.pathname.endsWith('/get-all/districts')) return response({ data: [{ id: 1, name_ar: 'District A' }, { id: 2, name_ar: 'District B' }] });
       if (u.pathname.endsWith('/token')) return response({ data: { bearer_token: 'isolated-token' } });
       if (u.pathname.endsWith('/create/address')) return response({ status: true, data: { warehouse: fields.warehouse } });
       if (u.pathname.endsWith('/order/create')) {
@@ -238,9 +238,9 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     const u=new URL(url),b=options.body instanceof FormData?Object.fromEntries(options.body):JSON.parse(options.body||'{}');
     if(u.hostname==='demo.stage.torod.co'){
       if(u.pathname.endsWith('/token'))return json({data:{bearer_token:'lifecycle-fixture'}});
-      if(u.pathname.endsWith('/regions'))return json({data:[{region_id:1,region_name_ar:'Region'}]});
-      if(u.pathname.endsWith('/cities'))return json({data:[{id:3,city_name_ar:'Riyadh'},{id:4,city_name_ar:'Jeddah'}]});
-      if(u.pathname.endsWith('/districts'))return json({data:[{id:1,name_ar:'District A'},{id:2,name_ar:'District B'}]});
+      if(u.pathname.endsWith('/get-all/regions'))return json({data:[{region_id:1,region_name_ar:'Region'}]});
+      if(u.pathname.endsWith('/get-all/cities'))return json({data:[{id:3,city_name_ar:'Riyadh'},{id:4,city_name_ar:'Jeddah'}]});
+      if(u.pathname.endsWith('/get-all/districts'))return json({data:[{id:1,name_ar:'District A'},{id:2,name_ar:'District B'}]});
       if(u.pathname.endsWith('/create/address'))return json({data:{warehouse:b.warehouse},status:true});
       if(u.pathname.endsWith('/order/create')){created++;const order={order_id:'life-provider-'+created,reference_id:b.reference_id,status:'Created',tracking_id:null,aws_label:null};providerOrders.set(order.order_id,order);if(mode==='order-timeout')throw new Error('fixture order timeout after acceptance');return json({data:order});}
       if(u.pathname.endsWith('/courier/partners'))return json({data:[{id:7,name:'Carrier',rate}]});
