@@ -1,0 +1,28 @@
+# Node / dependencies
+node_modules/
+npm-debug.log*
+
+# Environment & secrets — NEVER commit these
+.env
+.env.local
+.env.production
+
+# SQLite database files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+data/
+
+# Logs
+logs/
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# PM2
+.pm2/

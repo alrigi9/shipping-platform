@@ -1,0 +1,30 @@
+# ============================================================
+# Nginx reverse proxy — example for Ubuntu 24.04
+# 1. Copy to /etc/nginx/sites-available/shipping-platform
+# 2. Replace yourdomain.com with YOUR domain (or use the VPS IP for testing).
+# 3. sudo ln -s /etc/nginx/sites-available/shipping-platform /etc/nginx/sites-enabled/
+# 4. sudo nginx -t && sudo systemctl reload nginx
+# 5. HTTPS: sudo certbot --nginx -d yourdomain.com
+# ============================================================
+
+server {
+    listen 80;
+    server_name yourdomain.com;
+
+    # Redirect all HTTP to HTTPS once certbot has issued a certificate.
+    # (Keep this commented out until HTTPS is set up, or certbot will add it.)
+    # return 301 https://$host$request_uri;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+        client_max_body_size 5m;
+    }
+}
