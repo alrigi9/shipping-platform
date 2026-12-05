@@ -24,5 +24,4 @@
  async function sessions(){const r=await adminApi('/api/admin/sessions');el('adminSessionCount').textContent='جلسات الإدارة الفعّالة: '+r.sessions.length;}
  document.addEventListener('admin-loaded',()=>sessions().catch(e=>showAdminError(e.message)));
  action('adminRevokeOthers',async()=>{await adminApi('/api/admin/sessions/revoke-others',{method:'POST',body:'{}'});await sessions();showAdminOk('تم تسجيل خروج جلسات الإدارة الأخرى.');});
- el('adminReauth').addEventListener('click',async()=>{el('adminReauth').disabled=true;try{await adminApi('/api/admin/reauth',{method:'POST',body:JSON.stringify({password:el('adminReauthPassword').value,otp:el('adminReauthOtp').value})});showAdminOk('تم تأكيد الهوية. يمكنك تعديل إعدادات الربط الآن.');}catch(e){showAdminError(e.message);}finally{el('adminReauthPassword').value='';el('adminReauthOtp').value='';el('adminReauth').disabled=false;}});
 })();

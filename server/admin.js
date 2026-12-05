@@ -50,8 +50,6 @@ function requireSession(req,res,next){
   if(req.headers['x-admin-token'])cookie(res,current.token,Date.parse(current.row.expires_at)-Date.now()); // Upgrade an existing browser session once.
   req.adminActor=current.hashed.slice(0,16);
   req.adminSessionHash=current.hashed;
-  const sensitive=/^\/api\/admin\/(?:catalog|staff|authentica|sessions|torod|moyasar|settings|fees|couriers|webhooks|security|label-branding|orders\/[^/]+\/(?:refund|cancel|ship|attach-invoice))/.test(req.originalUrl);
-  if(sensitive&&!['GET','HEAD'].includes(req.method)&&Date.now()-Date.parse(current.row.created_at.replace(' ','T')+'Z')>15*60_000)return res.status(403).json({ok:false,error:'أكد هويتك من حماية الإدارة ← تأكيد الهوية، ثم أعد هذه العملية الحساسة.'});
   const mustChange=db.prepare('SELECT must_change_password FROM admin_auth WHERE id=1').get()?.must_change_password;
   if(mustChange&&!['GET','HEAD'].includes(req.method)&&!req.originalUrl.split('?')[0].endsWith('/change-password'))return res.status(403).json({ok:false,error:'حدّث كلمة مرور الأدمن إلى عبارة من 15 حرفًا على الأقل قبل تعديل النظام.'});
   next();

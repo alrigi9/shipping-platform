@@ -125,7 +125,6 @@ app.use('/api/admin',(req,res,next)=>{
   if(!['GET','HEAD'].includes(req.method))res.on('finish',()=>{try{db.prepare('INSERT INTO admin_audit(actor,action,target,status) VALUES(?,?,?,?)').run(req.adminActor||'admin',req.method,target,res.statusCode);}catch{console.error('[audit] Could not record admin action');}});
   next();
 });
-app.post('/api/admin/reauth',limit(5,15*60_000,30),asyncH(async(req,res)=>{if(!await admin.verifyPassword(req.body?.password))return res.status(401).json({ok:false,error:'كلمة المرور غير صحيحة.'});const factor=require('./admin-factor');if(factor.enabled()&&!factor.verify(req.body?.otp))return res.status(401).json({ok:false,error:'رمز التحقق الإضافي غير صحيح.'});db.prepare("UPDATE admin_sessions SET created_at=datetime('now') WHERE token=?").run(req.adminSessionHash);res.json({ok:true});}));
 app.get('/api/admin/audit',(req,res)=>res.json({ok:true,events:db.prepare('SELECT * FROM admin_audit ORDER BY id DESC LIMIT 100').all()}));
 require('./authentica-routes')(app,asyncH);
 require('./operations').adminRoutes(app,asyncH);

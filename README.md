@@ -183,9 +183,9 @@ an `ADMIN_SETUP_TOKEN` supplied privately by the operator. Never reopen anonymou
 In **حماية الإدارة**, enroll a TOTP authenticator and confirm its code before enabling it.
 Activation revokes previous sessions and displays one-use recovery codes once.
 Keep those codes offline or in a password manager. Administrator login uses passwords and
-optional TOTP, not paid SMS. New admin sessions last 30 days; sensitive writes require
-reauthentication within 15 minutes. Use the security panel to reauthenticate without logging
-out and to revoke other sessions. Older sessions retain their original expiry.
+optional TOTP, not paid SMS. New admin sessions last 30 days and can save integration
+settings throughout their valid lifetime without repeated identity prompts. Use the
+security panel to revoke other sessions. Older sessions retain their original expiry.
 
 Install `ops/backup-server.sh`, `ops/backup-crypto.cjs` and the backup systemd units for
 15-minute encrypted local backups. `/etc/shipping-platform/backup.key` is a separate

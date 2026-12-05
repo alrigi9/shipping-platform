@@ -777,15 +777,21 @@ test('customer OTP sessions are bound, persistent and revocable; sessions reuse 
  assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'otp-customer.db')},encoding:'utf8'}),/customer-auth-pass/);
 });
 
-test('admin sessions persist 30 days, sensitive changes still need reauthentication and other sessions can be revoked',()=>{
+test('valid remembered admin sessions can save integrations without reauthentication; expired and revoked sessions stay blocked',()=>{
  const script=`
  const assert=require('node:assert/strict'),app=require('./server/app'),{db}=require('./server/db');
  const server=app.listen(0,'127.0.0.1',async()=>{try{
  const call=async(route,body,cookie='')=>{const r=await fetch('http://127.0.0.1:'+server.address().port+route,{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{'Content-Type':'application/json',cookie}});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0],rawCookie:r.headers.get('set-cookie')};};
  const password='fixture-long-admin-password';const setup=await call('/api/admin/setup',{password,setupToken:process.env.ADMIN_SETUP_TOKEN});assert.match(setup.rawCookie,/Max-Age=2592000/);const another=await call('/api/admin/login',{password});assert.equal((await call('/api/admin/sessions',undefined,setup.cookie)).body.sessions.length,2);
- db.prepare("UPDATE admin_sessions SET created_at=datetime('now','-1 day')").run();assert.equal((await call('/api/admin/authentica',{},setup.cookie)).status,403);assert.equal((await call('/api/admin/sessions',undefined,setup.cookie)).status,200);
- assert.equal((await call('/api/admin/reauth',{password:'wrong'},setup.cookie)).status,401);assert.equal((await call('/api/admin/reauth',{password},setup.cookie)).status,200);
+ db.prepare("UPDATE admin_sessions SET created_at=datetime('now','-1 day')").run();
+ const originalFetch=global.fetch;let providerReads=0;
+ global.fetch=(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);assert.equal(url,'https://api.authentica.sa/api/v2/balance');assert.equal(options.method,'GET');providerReads++;return Promise.resolve(new Response(JSON.stringify({success:true,data:{balance:100}}),{headers:{'Content-Type':'application/json'}}));};
+ const config={token:'fixture-token-never-real',templateId:1,dailyLimit:100,enabled:false};
+ assert.equal((await call('/api/admin/authentica',config)).status,401);
+ assert.equal((await call('/api/admin/authentica',config,setup.cookie)).status,200);assert.equal(providerReads,1);
+ assert.equal((await call('/api/admin/sessions',undefined,setup.cookie)).status,200);
  assert.equal((await call('/api/admin/sessions/revoke-others',{},setup.cookie)).status,200);assert.equal((await call('/api/admin/sessions',undefined,another.cookie)).status,401);assert.equal((await call('/api/admin/sessions',undefined,setup.cookie)).body.sessions.length,1);
+ db.prepare("UPDATE admin_sessions SET expires_at=datetime('now','-1 day')").run();assert.equal((await call('/api/admin/authentica',config,setup.cookie)).status,401);assert.equal(providerReads,1);
  console.log('remembered-admin-pass');server.close(()=>db.close());
  }catch(e){console.error(e);process.exit(1)}});`;
  assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'remembered-admin.db')},encoding:'utf8'}),/remembered-admin-pass/);
