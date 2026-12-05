@@ -825,3 +825,21 @@ async function loadPendingOrders() {
   if(!location.hash.startsWith('#/admin')&&location.hash===customerRoutes.shipments)loadShipments();
 }
 loadPendingOrders();
+
+
+let catalogStatusTimer;
+async function loadCatalogStatus(){
+ clearTimeout(catalogStatusTimer);
+ try{
+  const r=await adminApi('/api/admin/catalog'),cities=r.catalogs.find(c=>c.catalog_key==='cities:all'),districts=r.catalogs.filter(c=>c.catalog_key.startsWith('get-all/districts?')&&c.updated_at);
+  const saved=cities?.updated_at?`${cities.count} مدينة محفوظة، وأحياء ${districts.length} مدينة. آخر تحديث للمدن: ${new Date(cities.updated_at).toLocaleString('en-GB',{timeZone:'Asia/Riyadh',calendar:'gregory',numberingSystem:'latn'})}.`:'لم تُحفظ المدن بعد. احفظ مفاتيح طرود ثم اضغط إعادة الفحص.';
+  document.getElementById('catalogStatus').textContent=saved+(r.job.running?` جاري التحديث: ${r.job.completed} من ${r.job.total}.`:r.job.failed||r.catalogs.some(c=>c.failed)?' تعذر تحديث بعض القوائم؛ ما زالت النسخة المحفوظة متاحة.':'');
+  document.getElementById('refreshCatalogBtn').disabled=r.job.running;
+  if(r.job.running&&location.hash==='#/admin')catalogStatusTimer=setTimeout(loadCatalogStatus,2000);
+ }catch(e){document.getElementById('catalogStatus').textContent=e.message;document.getElementById('refreshCatalogBtn').disabled=false;}
+}
+document.addEventListener('admin-loaded',loadCatalogStatus);
+document.getElementById('refreshCatalogBtn').addEventListener('click',async()=>{
+ const b=document.getElementById('refreshCatalogBtn');b.disabled=true;
+ try{await adminApi('/api/admin/catalog/refresh',{method:'POST',body:'{}'});await loadCatalogStatus();}catch(e){showAdminError(e.message);b.disabled=false;}
+});

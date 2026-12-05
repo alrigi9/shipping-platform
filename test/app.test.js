@@ -82,6 +82,19 @@ test('Torod catalogs use get-all routes and load every page before caching', () 
   `;
   const result=execFileSync(process.execPath,['-e',script],{encoding:'utf8',env:{...process.env,DB_PATH:path.join(dir,'catalog-test.db'),TOROD_CLIENT_ID:'catalog-fixture',TOROD_CLIENT_SECRET:'catalog-fixture'}});
   assert.match(result,/catalogs-pass/);
+  const reopened=execFileSync(process.execPath,['-e',`
+    const assert=require('node:assert/strict');let calls=0;
+    global.fetch=async()=>{calls++;throw new Error('provider account unavailable');};
+    const t=require('./server/torod'),{db}=require('./server/db');db.prepare('DELETE FROM torod_config').run();
+    (async()=>{
+      assert.equal((await t.getCities()).length,52);assert.equal((await t.getDistricts(3)).length,51);assert.equal(calls,0);
+      await assert.rejects(t.getCities(undefined,{refresh:true}));
+      assert.equal((await t.getCities()).length,52);assert.equal((await t.getDistricts(3)).length,51);
+      console.log('offline-catalogs-survive-restart');db.close();
+    })().catch(e=>{console.error(e);process.exit(1)});
+  `],{encoding:'utf8',env:{...process.env,DB_PATH:path.join(dir,'catalog-test.db'),TOROD_CLIENT_ID:'',TOROD_CLIENT_SECRET:''}});
+  assert.match(reopened,/offline-catalogs-survive-restart/);
+
 });
 test('short admin passwords are rejected without creating an account or session', async () => {
   for (const password of ['', '12345']) {
@@ -908,4 +921,24 @@ test('live checkout requires verified production credentials before any order or
     }
     assert.equal(db.prepare('SELECT count(*) n FROM customer_orders').get().n,count);
   } finally {g.APP_MODE=original.mode;g.moyasarConfig=original.payment;t.getConfig=original.torod;}
+});
+
+
+test('durable catalogs update atomically, preserve last good data on failure, and isolate provider environments', async()=>{
+ const c=require('../server/address-catalog'),key='cities:all',initial=[{id:1,name:'الرياض'}];
+ await c.read('fixture-test',key,async()=>initial);
+ let finish;const waiting=new Promise(resolve=>finish=resolve);
+ const refresh=c.read('fixture-test',key,()=>waiting,{refresh:true});
+ assert.deepEqual(await c.read('fixture-test',key,async()=>{throw new Error('must stay offline');}),initial);
+ finish([{id:1,name:'الرياض'},{id:2,name:'جدة'}]);await refresh;
+ for(const loader of [async()=>[],async()=>[{id:1,name:'x'},{id:1,name:'duplicate'}],async()=>{throw new Error('page two failed');}]){
+  await assert.rejects(c.read('fixture-test',key,loader,{refresh:true}));
+  assert.equal((await c.read('fixture-test',key,()=>{throw new Error('must stay offline');})).length,2);
+ }
+ assert.equal(c.status('fixture-test')[0].failed,1);
+ await assert.rejects(c.read('fixture-live',key,async()=>{throw new Error('no live credentials');}));
+ assert.equal(c.saved('fixture-live',key),null);
+ assert.equal(c.saved('fixture-test',key).length,2);
+ await c.read('fixture-test',key,async()=>[{id:3,name:'الدمام'}],{refresh:true});assert.equal(c.status('fixture-test')[0].failed,0);
+ assert.deepEqual(c.saved('fixture-test',key),[{id:3,name:'الدمام'}]);
 });

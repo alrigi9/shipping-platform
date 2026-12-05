@@ -146,6 +146,9 @@ app.post('/api/admin/change-password', asyncH(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.get('/api/admin/catalog',(req,res)=>res.json({ok:true,...torod.catalogStatus()}));
+app.post('/api/admin/catalog/refresh',limit(10,3600000,30),(req,res)=>res.status(202).json({ok:true,...torod.refreshCatalogs()}));
+
 app.get('/api/admin/torod', (req, res) => res.json({ ok: true, ...admin.torodView() }));
 app.post('/api/admin/torod', asyncH(async (req, res) => {
   const r = await admin.saveTorodKeys(req.body?.clientId, req.body?.clientSecret, { verify: req.body?.verify !== false });

@@ -9,7 +9,8 @@
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f6f8; color: #1a1a1a; }
   header { background:#fff; color:#173e32; padding:22px max(16px, calc((100% - 616px) / 2)); border-bottom:1px solid #e1e9e5; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  header .customer-account-bar { margin-top:0; }
+  header .customer-account-bar { margin-top:0; width:100%; padding-top:8px; border-top:1px solid #edf1ef; }
+  #customerLogin { min-height:44px; padding:8px 18px; font-size:14px; color:#0b6e4f; }
   .test-badge { margin-inline-start:auto; flex-shrink:0; padding:3px 10px; border:1px solid #e3c98f; border-radius:20px; color:#7a5b12; font-size:12px; font-weight:600; background:#fff8e6; }
   header h1 { margin:0; font-size:20px; line-height:1.5; font-weight:700; }
   header p { margin:4px 0 0; font-size:13px; line-height:1.7; color:#63776e; }
@@ -214,7 +215,7 @@
     <div><h1>ShipChat · شيب شات</h1><p>بوليصات شحن بالمحادثة</p></div>
   </a>
   <span class="test-badge hidden" id="serviceStatus"></span>
-<div id="customerAccountBar" class="customer-account-bar hidden"><button id="customerLogin" class="secondary">تسجيل الدخول</button><a id="customerOrdersLink" href="#/orders" class="hidden">طلباتي</a></div>
+<div id="customerAccountBar" class="customer-account-bar"><button id="customerLogin" class="secondary">تسجيل الدخول</button><a id="customerOrdersLink" href="#/orders" class="hidden">طلباتي</a></div>
 </header>
 
 <main>
@@ -425,6 +426,10 @@
               <label for="torodClientSecret">Client Secret</label><div id="torodClientSecretSaved" class="saved-key" role="status"></div><input id="torodClientSecret" type="password" autocomplete="new-password" dir="ltr" placeholder="أدخل مفتاحًا جديدًا لتغيير المحفوظ">
               <button class="primary" id="saveTorodBtn">حفظ المفاتيح الجديدة والتحقق</button>
               <div class="action-row"><button class="secondary" id="saveTorodUnverifiedBtn">حفظ بدون تحقق</button><button class="secondary" id="clearTorodBtn">حذف المفاتيح</button></div>
+              <h3>المدن والأحياء المحفوظة</h3>
+              <p class="hint">نحفظ المدن محليًا، ونحفظ أحياء كل مدينة عند تحميلها أول مرة. تبقى البيانات بعد إعادة التشغيل أو تعطل الربط. إعادة الفحص تحدّث المدن والأحياء التي سبق تحميلها، وتحافظ على آخر نسخة سليمة عند الفشل.</p>
+              <p id="catalogStatus" class="hint" role="status">جاري قراءة البيانات المحفوظة…</p>
+              <button id="refreshCatalogBtn" class="secondary" type="button">إعادة فحص وتحديث المدن والأحياء</button>
               <h3>تحديثات الشحن</h3><p class="hint">أضف رابط إشعارات الشحن في حساب المزود لتحديث الحالة. التحقق يستخدم مفتاح الربط السري، مع إعادة قراءة الحالة من API.</p><input id="shippingWebhookUrl" readonly aria-label="رابط إشعارات الشحن"><h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button>
             </div><div class="settings-box">
               <h3>التسعير الافتراضي</h3><p class="hint">يُطبق على الشركات التي لم تخصص لها قاعدة تسعير.</p>

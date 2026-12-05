@@ -228,12 +228,10 @@ async function shipOrder(orderId, warehouse, courierPartnerId, type = 'normal') 
   };
 }
 
-const catalogs = new Map();
-async function catalog(endpoint, query, normalize) {
+const catalogs = require('./address-catalog');
+async function catalog(endpoint, query, normalize, options={}) {
   const key = endpoint + '?' + new URLSearchParams(query);
-  const previous = catalogs.get(key);
-  if (previous && previous.expires > Date.now()) return previous.promise;
-  const promise = (async () => {
+  return catalogs.read(BASE,key,async () => {
     const out = [], seen = new Set();
     for (let page = 1; page <= 100; page++) {
       const json = await authed('GET', key + '&page=' + page);
@@ -246,27 +244,40 @@ async function catalog(endpoint, query, normalize) {
       if (json.data.length < 50) return out;
     }
     throw new Error('قائمة العناوين تجاوزت الحد المتوقع.');
-  })();
-  if (catalogs.size >= 256) catalogs.clear();
-  catalogs.set(key, { expires: Date.now() + 3600_000, promise });
-  try { return await promise; } catch (e) { catalogs.delete(key); throw e; }
+  },{allowEmpty:endpoint!=='get-all/regions',...options});
 }
-function getRegions() {
-  return catalog('get-all/regions', { country_id: 1 }, r => ({ id: r.region_id || r.id, name: r.region_name_ar || r.region_name }));
+function getRegions(options={}) {
+  return catalog('get-all/regions', { country_id: 1 }, r => ({ id: r.region_id || r.id, name: r.region_name_ar || r.region_name }),options);
 }
-async function getCities(regionId) {
-  if (regionId) return catalog('get-all/cities', { region_id: regionId }, c => ({ ...c, id: c.id || c.cities_id, name: c.city_name_ar || c.name_ar || c.city_name || c.name, name_en: c.city_name || c.name_en }));
-  const regions = await getRegions();
+async function getCities(regionId,options={}) {
+  if (regionId) return catalog('get-all/cities', { region_id: regionId }, c => ({ ...c, id: c.id || c.cities_id, name: c.city_name_ar || c.name_ar || c.city_name || c.name, name_en: c.city_name || c.name_en }),options);
+  return catalogs.read(BASE,'cities:all',async()=>{
+  const regions = await getRegions(options);
   const cities = [];
   for (let i = 0; i < regions.length; i += 3) {
-    const batch = await Promise.all(regions.slice(i, i + 3).map(r => getCities(r.id)));
+    const batch = await Promise.all(regions.slice(i, i + 3).map(r => getCities(r.id,options)));
     cities.push(...batch.flat());
   }
-  return [...new Map(cities.map(c => [c.id, c])).values()];
+  return [...new Map(cities.map(c => [Number(c.id), c])).values()];
+  },options);
 }
-async function getDistricts(cityId) {
+async function getDistricts(cityId,options={}) {
   if (!Number.isInteger(cityId) || cityId <= 0) throw new Error('اختر المدينة أولًا.');
-  return catalog('get-all/districts', { cities_id: cityId }, d => ({ ...d, id: d.id, name: d.name_ar || d.name_en || d.name }));
+  return catalog('get-all/districts', { cities_id: cityId }, d => ({ ...d, id: d.id, name: d.name_ar || d.name_en || d.name }),options);
+}
+
+let catalogRefresh=null;
+let catalogJob={running:false,completed:0,total:0,failed:0};
+function catalogStatus(){return {catalogs:catalogs.status(BASE),job:{...catalogJob}};}
+function refreshCatalogs(){
+ if(catalogRefresh)return catalogStatus();
+ const districtIds=catalogs.status(BASE).filter(r=>r.updated_at&&r.catalog_key.startsWith('get-all/districts?cities_id=')).map(r=>Number(new URLSearchParams(r.catalog_key.split('?')[1]).get('cities_id')));
+ catalogJob={running:true,completed:0,total:1+districtIds.length,failed:0};
+ catalogRefresh=(async()=>{
+  try{await getCities(undefined,{refresh:true});}catch{catalogJob.failed++;}finally{catalogJob.completed++;}
+  for(let i=0;i<districtIds.length;i+=3)await Promise.all(districtIds.slice(i,i+3).map(async id=>{try{await getDistricts(id,{refresh:true});}catch{catalogJob.failed++;}finally{catalogJob.completed++;}}));
+ })().finally(()=>{catalogJob.running=false;catalogRefresh=null;});
+ return catalogStatus();
 }
 
 async function pickupLocations() {
@@ -331,6 +342,7 @@ module.exports = {
   findOrder,
   courierPartners,
   shipOrder,
+  catalogStatus, refreshCatalogs,
   getCities,
   getDistricts,
   pickupLocations,

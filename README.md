@@ -275,3 +275,21 @@ Provider dashboards must use these POST endpoints with their configured secrets:
 
 Moyasar requires dashboard webhook verification. The old sslip.io shipping host
 is retired with HTTP 410; it does not forward payment/shipping notifications.
+
+### Persistent address catalogs
+
+Regions, city lists and loaded district lists are stored in SQLite's
+`address_catalogs` table, scoped by provider API base URL. Reads use the saved
+copy without requiring provider credentials. A cold list is fetched and saved
+only after all pages validate. Empty or malformed replacement lists and failed
+refreshes preserve previously saved data. Sandbox data is not used in live mode.
+
+Admin → Torod → Refresh cities and districts updates all cities and previously
+loaded district lists in the background. Other district lists are saved on first
+use. The last successful city update and refresh failures are visible in admin;
+existing saved lists remain usable while a refresh runs. SQLite backups include
+these catalogs. First production download still requires production credentials.
+
+The customer login button remains visible even before SMS configuration; the
+OTP dialog explains unavailability and disables sending until Authentica is
+configured and enabled. Existing authenticated sessions retain account access.
