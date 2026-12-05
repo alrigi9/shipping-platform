@@ -41,8 +41,6 @@ function showView(name,{navigate=true}={}) {
   if (name === 'form' && document.getElementById('citySelect').options.length <= 1) loadFormCities();
   window.scrollTo(0,0);
 }
-document.getElementById('shipmentsBtn').addEventListener('click',()=>showView('shipments'));
-document.getElementById('homeOrdersBtn').addEventListener('click',()=>showView('shipments'));
 document.getElementById('homeCreateBtn').addEventListener('click',()=>showView('form'));
 document.getElementById('homeChatBtn').addEventListener('click',()=>showView('chat'));
 document.getElementById('goFormBtn').addEventListener('click',()=>showView('form'));
@@ -101,7 +99,7 @@ async function createOrderAndShowCouriers(order, errorEl, inChat) {
     const res = await api('/api/orders', { method: 'POST', headers:{'Idempotency-Key':state.requestId}, body: JSON.stringify(order) });
     state.order = order;
     state.orderId = res.orderId; state.orderNumber = res.orderNumber; saveFlow();
-    if(res.state&&res.state!=='created'){showView('shipments');throw new Error('حُفظ طلبك '+res.orderNumber+'. تابع حالته من طلباتي قبل إعادة المحاولة.');}
+    if(res.state&&res.state!=='created'){showView('shipments');throw new Error('حُفظ طلبك '+res.orderNumber+'. راجع حالته في الصفحة المعروضة قبل إعادة المحاولة.');}
     const list = await api('/api/couriers', { method: 'POST', body: JSON.stringify({ orderId: res.orderId, payment: order.payment }) });
     state.couriers = list.couriers;
     if (!state.couriers.length) throw new Error('لا توجد شركات شحن متاحة لهذا الطلب حالياً — جرّب مرة ثانية.');
@@ -197,7 +195,7 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
       if(r.alreadyShipped){if(context==='chat')chatWaybill(r.result);else{showOk('البوليصة صدرت مسبقًا.');appendWaybillLinks(document.getElementById('flowOk'),r.result);}return;}
       if(r.alreadyPaid){state.paymentId=r.invoiceId;state.gateway='moyasar';saveFlow();return verifyAndShip(context);}
       state.paymentId = r.id; state.gateway = 'moyasar'; saveFlow();
-      if(r.canRenew){showView('shipments');throw new Error('انتهت الفاتورة؛ يمكنك إنشاء محاولة جديدة لنفس الطلب من طلباتي.');}
+      if(r.canRenew){showView('shipments');throw new Error('انتهت الفاتورة؛ يمكنك إنشاء محاولة جديدة لنفس الطلب من صفحة حالته.');}
       if (r.requiresReview) throw new Error(r.message);
       if (safeUrl(r.url)) {
         const link = document.createElement('a'); link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة الدفع';
@@ -800,9 +798,7 @@ async function loadPendingOrders() {
   if(location.hash.startsWith('#/admin'))return;
   try{
     await sessionReady;
-    const r=await api('/api/orders');
     if(location.hash.startsWith('#/admin'))return;
-    if(r.total)document.getElementById('homeOrdersNote').textContent='لديك '+r.total+' طلب في هذا المتصفح. يمكنك متابعة الدفع والشحن من طلباتي.';
     const returning=new URLSearchParams(location.search).get('order');
     if(returning){
       // Fetch the owned order directly, including orders outside the first history page.
