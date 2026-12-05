@@ -194,8 +194,8 @@ app.get('/api/admin/orders/review',(req,res)=>{
 });
 
 app.get('/api/admin/wallet', asyncH(async (req, res) => {
-  const balance = await torod.getWalletBalance();
-  res.json({ ok: true, balance });
+  const wallet = await require('./wallet').status();
+  res.json({ ok: true, wallet, mode: gw.APP_MODE });
 }));
 
 app.get('/api/admin/overview', asyncH(async (req, res) => {

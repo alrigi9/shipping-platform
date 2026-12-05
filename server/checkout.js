@@ -5,6 +5,7 @@ const torod = require('./torod');
 const gw = require('./gateways');
 const pricing = require('./pricing');
 const life = require('./lifecycle');
+const wallet = require('./wallet');
 const COOKIE = process.env.NODE_ENV === 'production' ? '__Host-shipping' : 'shipping';
 const fail = (message, status = 400) => { const e = new Error(message); e.status = status; throw e; };
 function owner(req, res, create = false) {
@@ -79,7 +80,7 @@ function paymentResponse(payment, orderId) {
 function publicResult(row, result) {
   return result ? { invoiceId: result.invoiceId || row.payment_id, paymentTransactionId: result.paymentTransactionId || null, shipmentId: result.shipmentId || null, localShipmentId: result.localShipmentId || null, orderNumber: orderNumber(row), trackingId: result.trackingId, status: result.status, priceSar: result.priceSar, awsLabel: result.awsLabel ? `/api/orders/${encodeURIComponent(row.id)}/label` : '', trackingUrl: '' } : null;
 }
-function publicQuote(q) { return q ? { partnerId:q.partnerId,id:q.id,name:String(q.name || 'شركة الشحن').replace(/torod|طرود/ig,'شركة الشحن'),priceSar:q.priceSar,days:q.days,deliveryTime:q.deliveryTime } : null; }
+function publicQuote(q) { return q ? { partnerId:q.partnerId,id:q.id,name:String(q.name || 'شركة الشحن').replace(/torod|طرود/ig,'شركة الشحن'),priceSar:q.priceSar,days:q.days,deliveryTime:q.deliveryTime,available:q.available!==false } : null; }
 function customerView(row) {
   return { id: row.id, orderNumber: orderNumber(row), state: row.state, order: JSON.parse(row.details), selected: publicQuote(JSON.parse(row.selected_quote || 'null')), gateway: row.gateway, paymentId: row.payment_id, payment: row.payment_id ? {id:row.payment_id} : null, lifecycle:life.details(row), result: publicResult(row, JSON.parse(row.result || 'null')) };
 }
@@ -108,6 +109,7 @@ function mount(app, asyncH, applyPricing) {
     const hash=crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
     const existing=db.prepare('SELECT * FROM checkout_meta WHERE owner_hash=? AND request_key=?').get(ownerHash,key);
     if(existing){if(existing.body_hash!==hash)fail('هذه المحاولة مرتبطة ببيانات أخرى؛ ابدأ طلبًا جديدًا.',409);const row=life.rowFor(existing.order_id);return res.json({ok:true,orderId:row.id,orderNumber:life.number(row),state:row.state,reused:true});}
+    await wallet.assertNewOrder();
     const cities=await torod.getCities();
     for(const party of [details.sender,{cityId:details.cityId,districtId:details.districtId}]){
       const city=cities.find(c=>Number(c.id)===party.cityId);if(!city)fail('اختر مدينة صحيحة.');
@@ -144,7 +146,8 @@ function mount(app, asyncH, applyPricing) {
     if (!list.length) fail('لا توجد شركات شحن متاحة لهذا العنوان.');
     const result = db.prepare("UPDATE customer_orders SET quotes=?,quote_expires=? WHERE id=? AND state='created'").run(JSON.stringify(list), Date.now() + 15 * 60_000, row.id);
     if (!result.changes) fail('تغيّرت حالة الطلب، حدّث الصفحة.', 409);
-    res.json({ ok: true, couriers: list.map(publicQuote) });
+    const capacity=await wallet.available(row.id);
+    res.json({ ok: true, couriers: list.map(q=>publicQuote({...q,available:wallet.cents(q.basePriceSar)<=capacity})) });
   }));
   app.post('/api/invoices/moyasar',asyncH(async(req,res)=>{
     const row=owned(req,res,req.body?.orderId);

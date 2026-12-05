@@ -153,6 +153,16 @@ CREATE TABLE IF NOT EXISTS refund_requests (
 );
 `);
 
+// Capacity reservations survive deploys, restarts and ambiguous provider responses.
+db.exec(`
+CREATE TABLE IF NOT EXISTS wallet_holds (
+  order_id TEXT PRIMARY KEY, amount_cents INTEGER NOT NULL CHECK(amount_cents>=0),
+  state TEXT NOT NULL CHECK(state IN ('held','issuing','debit_pending')),
+  release_below_cents INTEGER, updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS wallet_lock (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, expires INTEGER NOT NULL);
+`);
+
 // ---- settings helpers (defaults match the tested prototype) ----
 const DEFAULT_SETTINGS = {
   margin_type: 'percent',

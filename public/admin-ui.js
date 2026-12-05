@@ -105,3 +105,25 @@ document.addEventListener('admin-loaded',adminTask(async()=>{const results=await
 
 async function loadLabelBranding(){const r=await adminApi('/api/admin/label-branding');document.getElementById('labelBrandingConfirmed').checked=r.confirmed;}
 document.getElementById('saveLabelBranding').addEventListener('click',adminTask(async()=>{await adminApi('/api/admin/label-branding',{method:'POST',body:JSON.stringify({confirmed:document.getElementById('labelBrandingConfirmed').checked})});showAdminOk('تم حفظ إعداد البوليصة.');}));
+
+let walletLoading=false;
+async function loadAdminWallet(){
+  if(walletLoading)return;walletLoading=true;
+  const card=document.getElementById('adminWallet'),button=document.getElementById('walletBtn'),status=document.getElementById('walletStatus');
+  button.disabled=true;status.textContent='جاري التحقق من الرصيد…';
+  try{
+    const {wallet:w,mode}=await adminApi('/api/admin/wallet');
+    document.getElementById('walletBalance').textContent=money(w.balanceSar);
+    document.getElementById('walletAvailable').textContent=money(w.availableSar)+' ر.س';
+    document.getElementById('walletReserved').textContent=money(w.reservedSar)+' ر.س';
+    document.getElementById('walletMode').textContent=mode==='test'?'المحفظة التجريبية':'المحفظة الفعلية';
+    document.getElementById('walletChecked').textContent='آخر تحقق: '+new Date(w.checkedAt).toLocaleString('ar-SA');
+    card.dataset.state=w.newOrdersAllowed?'ready':'low';
+    status.textContent=w.newOrdersAllowed?'استقبال الطلبات متاح؛ تُراجع تكلفة كل شركة قبل الدفع.':'استقبال الطلبات الجديدة متوقف: المتاح أقل من ٣٠ ريال. اشحن المحفظة أو راجع الطلبات المحجوزة.';
+    if(w.pendingDebitSar>0)status.textContent+=' من المبلغ المحجوز '+money(w.pendingDebitSar)+' ريال بانتظار تأكيد الخصم من طرود.';
+  }catch(e){card.dataset.state='error';status.textContent='تعذر تحديث المحفظة. إن ظهر رقم فهو آخر قراءة وليس رصيدًا مؤكدًا الآن. فتح الدفع الجديد متوقف حتى نجاح التحقق.';}
+  finally{walletLoading=false;button.disabled=false;}
+}
+document.getElementById('walletBtn').addEventListener('click',loadAdminWallet);
+document.addEventListener('admin-loaded',loadAdminWallet);
+setInterval(()=>{if(adminToken&&document.body.classList.contains('admin-mode')&&!document.hidden)loadAdminWallet();},60000);

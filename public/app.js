@@ -146,7 +146,10 @@ function renderCouriers() {
     const div = document.createElement('div');
     div.className = 'courier';
     div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span></div><div class="price">${c.priceSar} ريال</div>`;
+    div.setAttribute('aria-disabled',String(c.available===false));
+    if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا؛ اختر شركة أخرى.';div.append(note);}
     div.addEventListener('click', () => {
+      if(c.available===false)return;
       state.selected = c;
       document.querySelectorAll('.courier').forEach((x) => x.classList.remove('selected'));
       div.classList.add('selected');
@@ -166,8 +169,9 @@ function chatShowCouriers() {
   const wrap = document.createElement('div');
   state.couriers.forEach((c) => {
     const b = document.createElement('button');
-    b.className = 'courier-btn';
+    b.className = 'courier-btn';b.disabled=c.available===false;
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span>`;
+    if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
       state.selected = c;
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
@@ -734,12 +738,6 @@ bindSave('saveSettingsBtn', () => adminApi('/api/admin/settings', { method: 'POS
   defaultSort: document.getElementById('setSort').value,
   disabledCouriers: document.getElementById('setDisabled').value.split(',').map((s) => s.trim()).filter(Boolean),
 }) }));
-document.getElementById('walletBtn').addEventListener('click', async () => {
-  try {
-    const r = await adminApi('/api/admin/wallet');
-    document.getElementById('walletBox').textContent = JSON.stringify(r.balance);
-  } catch (e) { showAdminError(e.message); }
-});
 
 route();
 api('/api/health').then(h => {

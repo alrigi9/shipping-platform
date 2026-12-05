@@ -120,10 +120,53 @@ test('cash on delivery is rejected before contacting the shipping provider', asy
   assert.match((await response.json()).error, /الدفع مسبق فقط/);
 });
 
+test('wallet capacity persists, serializes commitments and retains uncertain debits', () => {
+  const script = `
+    const assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+    const {db}=require('./server/db'),torod=require('./server/torod'),wallet=require('./server/wallet');
+    let balance=30,unavailable=false;
+    torod.getWalletBalance=async()=>{await new Promise(r=>setTimeout(r,5));if(unavailable)throw new Error('fixture unavailable');return {wallet_balance:balance};};
+    (async()=>{
+      balance=29.99;await assert.rejects(()=>wallet.assertNewOrder(),e=>e.walletBlocked);
+      balance=30;await wallet.assertNewOrder();
+      const raced=await Promise.allSettled([wallet.reserve('a',20),wallet.reserve('b',20)]);
+      assert.equal(raced.filter(r=>r.status==='fulfilled').length,1);
+      const held=db.prepare('SELECT * FROM wallet_holds').get();assert.equal(held.amount_cents,2000);
+      assert.equal((await wallet.status()).availableSar,10);await assert.rejects(()=>wallet.assertNewOrder());
+      const persisted=execFileSync(process.execPath,['-e',"const {db}=require('./server/db');console.log(db.prepare('SELECT sum(amount_cents) n FROM wallet_holds').get().n);db.close();"],{env:process.env,encoding:'utf8'});assert.equal(persisted.trim(),'2000');
+      unavailable=true;await assert.rejects(()=>wallet.reserve('new',1));assert.equal(db.prepare('SELECT count(*) n FROM wallet_holds').get().n,1);unavailable=false;
+      balance=null;await assert.rejects(()=>wallet.status());balance='not-a-number';await assert.rejects(()=>wallet.status());balance=30;
+      await assert.rejects(()=>wallet.issue(held.order_id,20,async()=>{throw Object.assign(new Error('rejected'),{definitiveRejection:true});}));assert.equal(db.prepare('SELECT state FROM wallet_holds').get().state,'held');
+      await assert.rejects(()=>wallet.issue(held.order_id,20,async()=>{throw new Error('ambiguous');}));wallet.release(held.order_id);assert.equal(db.prepare('SELECT state FROM wallet_holds').get().state,'issuing');
+      // Reconciliation confirms issuance; stale balances keep the debit reserved.
+      wallet.markShipped(held.order_id);assert.equal((await wallet.status()).availableSar,10);assert.equal((await wallet.status()).pendingDebitSar,20);
+      balance=10;assert.equal((await wallet.status()).reservedSar,0);
+      // Another buyer cannot spend the same unchanged provider balance after issue.
+      balance=50;await wallet.reserve('paid-a',30);await wallet.issue('paid-a',30,async()=>({trackingId:'test'}));await assert.rejects(()=>wallet.reserve('paid-b',30));assert.equal((await wallet.status()).availableSar,20);
+      balance=20;assert.equal((await wallet.status()).reservedSar,0);
+      // Confirmed success survives a failed follow-up wallet read.
+      balance=50;await wallet.reserve('paid-c',20);const issued=await wallet.issue('paid-c',20,async()=>{unavailable=true;return {trackingId:'issued'};});assert.equal(issued.trackingId,'issued');assert.equal(db.prepare('SELECT state FROM wallet_holds WHERE order_id=?').get('paid-c').state,'debit_pending');
+      unavailable=false;balance=30;await wallet.status();assert.equal(db.prepare('SELECT count(*) n FROM wallet_holds').get().n,0);
+      db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state,selected_quote) VALUES('legacy','owner','{}','pickup','awaiting_payment',?)").run(JSON.stringify({basePriceSar:20}));
+      balance=40;assert.equal((await wallet.status()).availableSar,20);assert.equal(db.prepare('SELECT amount_cents FROM wallet_holds WHERE order_id=?').get('legacy').amount_cents,2000);
+      // Separate Node processes share the same capacity lock and reservation store.
+      const env={...process.env,DB_PATH:process.env.DB_PATH+'.race'};
+      execFileSync(process.execPath,['-e',"require('./server/db').db.close()"],{env});
+      const worker="require('./server/torod').getWalletBalance=async()=>({wallet_balance:30});require('./server/wallet').reserve(process.argv[1],20).then(()=>console.log('reserved')).catch(e=>{if(!e.walletBlocked)throw e;console.log('blocked')}).finally(()=>require('./server/db').db.close());";
+      const exec=require('node:util').promisify(require('node:child_process').execFile);
+      const workers=await Promise.all(['process-a','process-b'].map(id=>exec(process.execPath,['-e',worker,id],{env})));
+      assert.deepEqual(workers.map(r=>r.stdout.trim()).sort(),['blocked','reserved']);
+      console.log('wallet-pass');db.close();
+    })().catch(e=>{console.error(e);process.exit(1)});
+  `;
+  const output=execFileSync(process.execPath,['-e',script],{encoding:'utf8',env:{...process.env,DB_PATH:path.join(dir,'wallet-test.db')}});
+  assert.match(output,/wallet-pass/);
+});
+
 test('sender pickup, private ownership, server pricing and one-time fulfillment survive hostile requests', async () => {
   const originalFetch = global.fetch;
   const calls = [], invoices = new Map();
-  let orderSeq = 0, paymentSeq = 0, ships = 0, rejectOrder=false, rejectPayment=false, ambiguousPayment=false;
+  let orderSeq = 0, paymentSeq = 0, ships = 0, rejectOrder=false, rejectPayment=false, ambiguousPayment=false, walletBalance=10000, walletUnavailable=false;
   process.env.TOROD_CLIENT_ID = 'isolated-client';
   process.env.TOROD_CLIENT_SECRET = 'isolated-secret';
   process.env.MOYASAR_SECRET_KEY = 'sk_test_isolated';
@@ -133,6 +176,7 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     const u = new URL(url), fields = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body || '{}');
     calls.push({ path: u.pathname, fields });
     if (u.hostname === 'demo.stage.torod.co') {
+      if(u.pathname.endsWith('/get-wallet-balance')){if(walletUnavailable)throw new Error('wallet fixture unavailable');return response({data:{wallet_balance:walletBalance}});}
       if (u.pathname.endsWith('/get-all/regions')) return response({ data: [{ region_id: 1, region_name_ar: 'Region' }] });
       if (u.pathname.endsWith('/get-all/cities')) return response({ data: [{ id: 3, city_name_ar: 'Riyadh' }, { id: 4, city_name_ar: 'Jeddah' }] });
       if (u.pathname.endsWith('/get-all/districts')) return response({ data: [{ id: 1, name_ar: 'District A' }, { id: 2, name_ar: 'District B' }] });
@@ -170,6 +214,14 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     };
     assert.equal((await request('/api/orders', { ...body, senderName: '' })).status, 400);
     assert.equal(calls.length, 0);
+    walletBalance=29.99;
+    assert.equal((await request('/api/orders',body)).status,409);
+    assert.equal(calls.filter(c=>c.path.endsWith('/create/address')||c.path.endsWith('/order/create')).length,0);
+    assert.equal(db.prepare('SELECT count(*) n FROM customer_orders').get().n,0);
+    walletBalance=10000;walletUnavailable=true;
+    assert.equal((await request('/api/orders',body)).status,409);walletUnavailable=false;
+    assert.equal((await request('/api/admin/wallet')).status,401);
+    const walletView=await (await request('/api/admin/wallet',undefined,{'x-admin-token':adminToken})).json();assert.equal(walletView.wallet.balanceSar,10000);
     const created = await request('/api/orders', { ...body, orderNumber:'sh9999999999', sender: { name: 'Forged nested sender' } });
     assert.equal(created.status, 200);
     const cookie = created.headers.get('set-cookie').split(';')[0];
@@ -190,8 +242,15 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal(calls.find(c => c.path.endsWith('/courier/partners')).fields.warehouse, pickup.warehouse);
     const q = quotes.couriers[0];
     assert.equal(q.priceSar, 22.4); // Existing configured 12% margin.
+    walletBalance=19.99;
+    assert.equal((await (await request('/api/couriers',{orderId:id},headers)).json()).couriers[0].available,false);
+    assert.equal((await request('/api/invoices/moyasar',{orderId:id,courierPartnerId:7},headers)).status,409);assert.equal(paymentSeq,0);
+    walletBalance=20; // Exact shipping cost is sufficient even when the sale price is higher.
+    assert.equal((await (await request('/api/couriers',{orderId:id},headers)).json()).couriers[0].available,true);
     const pay = await (await request('/api/invoices/moyasar', { orderId: id, courierPartnerId: 7, amountSar: 0.01 }, headers)).json();
     assert.equal(invoices.get(pay.id).amount, 2240);
+    assert.equal(db.prepare('SELECT amount_cents FROM wallet_holds WHERE order_id=?').get(id).amount_cents,2000);
+    walletBalance=10000;
     assert.equal((await request('/api/invoices/moyasar/' + pay.id)).status, 404);
     assert.equal((await request('/api/invoices/moyasar/..%2Fpayments', undefined, headers)).status, 404);
     assert.equal((await request('/api/shipments')).status, 200);
@@ -203,6 +262,10 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     invoice.currency = 'SAR'; invoice.amount = 1;
     assert.equal((await request('/api/ship', shipBody, headers)).status, 409);
     invoice.amount = 2240;
+    walletBalance=19.99;
+    const insufficientPaid=await request('/api/ship',shipBody,headers);assert.equal(insufficientPaid.status,409);assert.match((await insufficientPaid.json()).error,/لا تدفع مرة أخرى/);assert.equal(ships,0);
+    assert.equal(db.prepare('SELECT shipping_state FROM checkout_meta WHERE order_id=?').get(id).shipping_state,'funding_wait');
+    walletBalance=10000;
     const raced = await Promise.all([request('/api/ship', shipBody, headers), request('/api/ship', shipBody, headers)]);
     assert.deepEqual(raced.map(r => r.status).sort(), [200, 409]);
     assert.equal(ships, 1);
@@ -232,6 +295,7 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     const secondPay=await (await request('/api/invoices/moyasar',{orderId:id2,courierPartnerId:7},h2)).json();
     invoices.get(secondPay.id).status='expired';
     const terminal=await (await request('/api/invoices/moyasar',{orderId:id2,courierPartnerId:7},h2)).json();
+    assert.equal(db.prepare('SELECT 1 FROM wallet_holds WHERE order_id=?').get(id2),undefined);
     assert.equal(terminal.canRenew,true);
     assert.equal(terminal.id,secondPay.id);
     assert.equal(paymentSeq,2,'no second payment created for expired invoice');
@@ -278,13 +342,14 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
 
 test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cancelled and refunded operations',async()=>{
   const originalFetch=global.fetch,providerOrders=new Map(),invoices=new Map();
-  let created=0,invoiceCount=0,shipCount=0,refundCount=0,mode='',client=30,rate=20;
+  let created=0,invoiceCount=0,shipCount=0,refundCount=0,mode='',client=30,rate=20,walletBalance=10000;
   const adminHeaders={'x-admin-token':adminToken};
   const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
   global.fetch=async(url,options={})=>{
     if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);
     const u=new URL(url),b=options.body instanceof FormData?Object.fromEntries(options.body):JSON.parse(options.body||'{}');
     if(u.hostname==='demo.stage.torod.co'){
+      if(u.pathname.endsWith('/get-wallet-balance'))return json({data:{wallet_balance:walletBalance}});
       if(u.pathname.endsWith('/token'))return json({data:{bearer_token:'lifecycle-fixture'}});
       if(u.pathname.endsWith('/get-all/regions'))return json({data:[{region_id:1,region_name_ar:'Region'}]});
       if(u.pathname.endsWith('/get-all/cities'))return json({data:[{id:3,city_name_ar:'Riyadh'},{id:4,city_name_ar:'Jeddah'}]});
@@ -390,6 +455,10 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',refundBody,adminHeaders)).status,200);assert.equal((await view(refunded)).lifecycle.paymentState,'partially_refunded');const rc=refundCount;
     await request('/api/admin/orders/'+refunded.id+'/refund',refundBody,adminHeaders);assert.equal(refundCount,rc);
     mode='refund-timeout';assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',{...refundBody,requestId:'refund-fixture-key-00002',amountSar:total-1},adminHeaders)).status,400);mode='';assert.equal((await view(refunded)).state,'refund_unknown');await sync(refunded);assert.equal((await view(refunded)).state,'refunded');assert.equal((await view(refunded)).lifecycle.refunds.every(r=>r.status==='completed'),true);
+    // Paid capacity loss pauses issuance; background-style sync resumes after funding.
+    const funding=await newOrder();await start(funding);pay(funding);const invoicesBeforeFunding=invoiceCount,shipsBeforeFunding=shipCount;
+    walletBalance=0;assert.equal((await sync(funding)).status,409);assert.equal((await view(funding)).lifecycle.shippingState,'funding_wait');assert.equal(shipCount,shipsBeforeFunding);
+    walletBalance=10000;assert.equal((await sync(funding)).status,200);assert.equal((await view(funding)).state,'shipped');assert.equal(invoiceCount,invoicesBeforeFunding);assert.equal(shipCount,shipsBeforeFunding+1);
     // Webhook state is never trusted; a fresh invoice API response is required.
     const webhookOrder=await newOrder();await start(webhookOrder);
     const secret=(await (await request('/api/admin/webhooks/moyasar-secret',{},adminHeaders)).json()).secret;

@@ -140,6 +140,19 @@
   .city-results { position:absolute; top:100%; left:0; right:0; z-index:15; margin-top:4px; padding:4px; max-height:240px; overflow-y:auto; background:#fff; border:1px solid #a5bdb1; border-radius:8px; box-shadow:0 8px 24px #173e3226; }
   .city-results button { display:block; width:100%; min-height:44px; padding:10px; border:0; background:#fff; text-align:right; font-size:16px; color:#173e32; border-radius:5px; }
   .city-results button:hover,.city-results button[aria-selected="true"] { background:#e6f3ec; }
+  .wallet-card { grid-column:1 / -1; background:#edf7f2; border:1px solid #b4d4c3; border-radius:12px; padding:18px; }
+  .wallet-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .wallet-heading h3 { margin:0 0 4px; }
+  .wallet-balance { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; margin:14px 0; color:#13543d; }
+  .wallet-balance strong { font-size:34px; }
+  .wallet-metrics { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .wallet-metrics div { padding:12px; border-radius:8px; background:#fff; }
+  .wallet-metrics span,.wallet-metrics strong { display:block; margin-bottom:5px; }
+  .wallet-metrics span { font-size:13px; color:#52655b; }
+  .wallet-card[data-state="low"],.wallet-card[data-state="error"] { background:#fff5e9; border-color:#dca65e; }
+  .wallet-card[data-state="low"] #walletStatus,.wallet-card[data-state="error"] #walletStatus { color:#8c3910; font-weight:700; }
+  .courier[aria-disabled="true"],.courier-btn:disabled { opacity:.65; cursor:not-allowed; }
+  .courier-unavailable { display:block; color:#854410; margin-top:5px; font-size:13px; }
 </style>
 </head>
 <body>
@@ -265,6 +278,13 @@
         </div>
       </div>
       <div id="adminPanel" class="admin-layout hidden">
+        <section class="wallet-card" id="adminWallet" aria-labelledby="walletTitle">
+          <div class="wallet-heading"><div><h3 id="walletTitle">محفظة طرود</h3><span id="walletMode" class="small"></span></div><button type="button" class="secondary" id="walletBtn">تحديث الرصيد</button></div>
+          <div class="wallet-balance"><strong id="walletBalance">—</strong><span>ريال سعودي</span></div>
+          <div class="wallet-metrics"><div><span>المتاح للطلبات</span><strong id="walletAvailable">—</strong></div><div><span>محجوز للطلبات المفتوحة</span><strong id="walletReserved">—</strong></div></div>
+          <p id="walletStatus" role="status">جاري التحقق من الرصيد…</p><p id="walletChecked" class="small"></p>
+          <p class="hint">تُوقف الطلبات الجديدة إذا المتاح أقل من ٣٠ ريال. تُحجز تكلفة الشحن قبل فتح الدفع، ويُعاد التحقق قبل الإصدار.</p>
+        </section>
         <aside class="admin-nav" aria-label="أقسام الإدارة">
           <div class="nav-title">إدارة المنصة</div>
           <button class="nav-item active" data-admin-tab="shipments">الشحنات</button>
@@ -301,7 +321,7 @@
               <label for="torodClientSecret">Client Secret</label><input id="torodClientSecret" type="password" autocomplete="new-password">
               <button class="primary" id="saveTorodBtn">حفظ والتحقق من الربط</button>
               <div class="action-row"><button class="secondary" id="saveTorodUnverifiedBtn">حفظ بدون تحقق</button><button class="secondary" id="clearTorodBtn">حذف المفاتيح</button></div>
-              <h3>تحديثات الشحن</h3><p class="hint">أضف رابط إشعارات الشحن في حساب المزود لتحديث الحالة. التحقق يستخدم مفتاح الربط السري، مع إعادة قراءة الحالة من API.</p><input id="shippingWebhookUrl" readonly aria-label="رابط إشعارات الشحن"><h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button><h3>محفظة طرود</h3><button class="secondary" id="walletBtn">عرض الرصيد</button><div id="walletBox" class="small"></div>
+              <h3>تحديثات الشحن</h3><p class="hint">أضف رابط إشعارات الشحن في حساب المزود لتحديث الحالة. التحقق يستخدم مفتاح الربط السري، مع إعادة قراءة الحالة من API.</p><input id="shippingWebhookUrl" readonly aria-label="رابط إشعارات الشحن"><h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button>
             </div><div class="settings-box">
               <h3>التسعير الافتراضي</h3><p class="hint">يُطبق على الشركات التي لم تخصص لها قاعدة تسعير.</p>
               <label for="setMargin">الهامش (%)</label><input id="setMargin" type="number" min="0" step="0.01">
