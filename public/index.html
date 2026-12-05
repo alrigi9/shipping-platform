@@ -131,6 +131,15 @@
   .shipment-section .hint { line-height:1.7; color:#52636d; }
   .shipment-section .row > * { min-width:0; }
   @media(max-width:400px) { .shipment-section { padding:12px; } }
+  .phone-field { display:flex; direction:ltr; align-items:center; border:1px solid #ccc; border-radius:8px; background:#fff; overflow:hidden; }
+  .phone-prefix { padding:11px 12px; direction:ltr; font-size:16px; font-weight:700; color:#23483a; white-space:nowrap; border-right:1px solid #d8e1dc; background:#eef5f1; }
+  .phone-field input { border:0; border-radius:0; min-width:0; direction:ltr; text-align:left; }
+  .phone-field:focus-within { outline:3px solid #2379ad; outline-offset:2px; }
+  .phone-field input:focus-visible { outline:none; }
+  .city-search { position:relative; }
+  .city-results { position:absolute; top:100%; left:0; right:0; z-index:15; margin-top:4px; padding:4px; max-height:240px; overflow-y:auto; background:#fff; border:1px solid #a5bdb1; border-radius:8px; box-shadow:0 8px 24px #173e3226; }
+  .city-results button { display:block; width:100%; min-height:44px; padding:10px; border:0; background:#fff; text-align:right; font-size:16px; color:#173e32; border-radius:5px; }
+  .city-results button:hover,.city-results button[aria-selected="true"] { background:#e6f3ec; }
 </style>
 </head>
 <body>
@@ -149,9 +158,9 @@
         <legend>بيانات المرسل</legend>
         <p class="section-purpose">مكان استلام الشحنة — من أين تُرسل؟</p>
         <label for="senderName">اسم المرسل</label><input id="senderName" name="senderName" required minlength="2" autocomplete="name">
-        <label for="senderPhone">جوال المرسل</label><input id="senderPhone" name="senderPhone" required inputmode="tel" pattern="05[0-9]{8}" placeholder="05xxxxxxxx" autocomplete="tel-national">
+        <label for="senderPhone">جوال المرسل</label><div class="phone-field"><span class="phone-prefix" aria-label="مفتاح السعودية">+966</span><input id="senderPhone" name="senderPhone" type="tel" required inputmode="numeric" pattern="5[0-9]{8}" minlength="9" maxlength="9" placeholder="5xxxxxxxx" autocomplete="tel-national" aria-describedby="senderPhoneHint"></div><div class="hint" id="senderPhoneHint">٩ أرقام تبدأ بـ5، بدون الصفر أو مفتاح الدولة.</div>
         <label for="senderEmail">بريد المرسل</label><input id="senderEmail" name="senderEmail" type="email" required autocomplete="email">
-        <label for="senderCitySelect">مدينة المرسل</label><select id="senderCitySelect" name="senderCityId" required><option value="">اختر المدينة</option></select>
+        <label for="senderCitySearch">مدينة المرسل</label><div class="city-search"><input id="senderCitySearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="senderCityResults" autocomplete="off" placeholder="اكتب اسم المدينة للبحث" required disabled><div id="senderCityResults" class="city-results hidden" role="listbox" aria-label="نتائج المدن"></div></div><select id="senderCitySelect" name="senderCityId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة</option></select>
         <p class="hint" data-city-status role="status"></p><button type="button" class="secondary hidden" data-city-retry>إعادة تحميل المدن</button>
         <label for="senderDistrictSelect">حي المرسل</label><select id="senderDistrictSelect" name="senderDistrictId" required><option value="">اختر المدينة أولًا</option></select>
         <p class="hint" data-district-status="senderDistrictSelect" role="status"></p><button type="button" class="secondary hidden" data-district-retry="senderDistrictSelect">إعادة تحميل الأحياء</button>
@@ -163,18 +172,13 @@
         <p class="section-purpose">مكان توصيل الشحنة — إلى من تُرسل؟</p>
         <label>اسم المستلم</label>
         <input name="recipientName" required minlength="2" placeholder="مثال: محمد عبدالله">
-        <label>جوال المستلم</label>
-        <input name="recipientPhone" required inputmode="tel" placeholder="05xxxxxxxx">
-        <div class="hint">يبدأ بـ 05 ويتكون من 10 أرقام.</div>
+        <label for="recipientPhone">جوال المستلم</label><div class="phone-field"><span class="phone-prefix" aria-label="مفتاح السعودية">+966</span><input id="recipientPhone" name="recipientPhone" type="tel" required inputmode="numeric" pattern="5[0-9]{8}" minlength="9" maxlength="9" placeholder="5xxxxxxxx" autocomplete="tel-national" aria-describedby="recipientPhoneHint"></div><div class="hint" id="recipientPhoneHint">٩ أرقام تبدأ بـ5، بدون الصفر أو مفتاح الدولة.</div>
         <label>البريد الإلكتروني</label>
         <input name="email" type="email" required placeholder="example@mail.com">
         <div id="recipientAddressFields">
         <div class="row">
           <div>
-            <label>المدينة</label>
-            <select name="cityId" id="citySelect" required>
-              <option value="">اختر المدينة</option>
-            </select>
+            <label for="citySearch">مدينة المستلم</label><div class="city-search"><input id="citySearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cityResults" autocomplete="off" placeholder="اكتب اسم المدينة للبحث" required disabled><div id="cityResults" class="city-results hidden" role="listbox" aria-label="نتائج المدن"></div></div><select id="citySelect" name="cityId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة</option></select>
             <p class="hint" data-city-status role="status"></p><button type="button" class="secondary hidden" data-city-retry>إعادة تحميل المدن</button>
           </div>
           <div>
@@ -207,10 +211,6 @@
             <input name="noOfBox" type="number" min="1" max="100" value="1">
           </div>
         </div>
-        <label>طريقة الدفع</label>
-        <select name="payment">
-          <option value="Prepaid" selected>الدفع المسبق (Prepaid)</option>
-        </select>
         </fieldset>
         <button class="primary" type="submit">إنشاء الطلب وعرض شركات الشحن</button>
       </form>
@@ -349,7 +349,7 @@
     <div class="chat-topbar"><h2 id="chatTitle">مساعد الشحن</h2><button id="chatClose" type="button" aria-label="إغلاق المحادثة" title="إغلاق المحادثة">×</button></div>
     <div class="chat" id="chatBox" role="log" aria-label="رسائل المحادثة" aria-live="polite"><div class="card hidden" id="chatSummaryCard"></div></div>
     <div class="chips" id="chatChips"></div>
-    <div class="chat-input"><input id="chatInput" type="text" aria-label="رسالتك" placeholder="اكتب رسالتك…" autocomplete="off"><button id="chatSend">إرسال</button></div>
+    <div class="chat-input"><span id="chatPhonePrefix" class="phone-prefix hidden">+966</span><input id="chatInput" type="text" aria-label="رسالتك" placeholder="اكتب رسالتك…" autocomplete="off"><button id="chatSend">إرسال</button></div>
     <div id="chatError" class="error hidden"></div>
   </div>
 </section>

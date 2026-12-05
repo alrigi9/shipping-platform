@@ -26,9 +26,9 @@ function text(v, label, min = 2, max = 200) {
   return v.trim();
 }
 function mobile(v, label) {
-  const value = text(v, label, 10, 10);
-  if (!/^05\d{8}$/.test(value)) fail(label + ' يجب أن يبدأ بـ 05 ويكون 10 أرقام.');
-  return value;
+  const value = text(v, label, 9, 13);
+  if (!/^(?:0|\+?966)?5[0-9]{8}$/.test(value)) fail(label + ' يجب أن يكون ٩ أرقام تبدأ بـ5 بعد مفتاح السعودية +966.');
+  return '0' + value.replace(/^(?:0|\+?966)/, '');
 }
 function positive(v, label, max = 1e6) {
   const n = Number(v);
@@ -48,7 +48,7 @@ function address(b, prefix, label) {
   };
 }
 function validate(b) {
-  if (b.payment !== 'Prepaid') fail('الدفع مسبق فقط — لا يوجد دفع عند الاستلام (COD).');
+  if (b.payment !== undefined && b.payment !== 'Prepaid') fail('الدفع مسبق فقط — لا يوجد دفع عند الاستلام (COD).');
   const sender = address(b, 'sender', 'المرسل');
   const recipient = address({ ...b, recipientEmail: b.email, recipientCityId: b.cityId, recipientDistrictId: b.districtId, recipientCity: b.city, recipientDistrict: b.district, recipientAddress: b.address }, 'recipient', 'المستلم');
   for (const a of [sender, recipient]) {
@@ -57,7 +57,7 @@ function validate(b) {
   }
   const noOfBox = positive(b.noOfBox || 1, 'عدد الصناديق', 100);
   if (!Number.isInteger(noOfBox)) fail('عدد الصناديق يجب أن يكون عددًا صحيحًا.');
-  return { ...b, sender, recipientName: recipient.name, recipientPhone: recipient.phone, email: recipient.email, city: recipient.city, district: recipient.district, address: recipient.address, cityId: recipient.cityId, districtId: recipient.districtId, itemDescription: text(b.itemDescription, 'وصف الشحنة', 3), orderTotal: positive(b.orderTotal, 'قيمة الشحنة'), weightKg: positive(b.weightKg, 'الوزن', 30), noOfBox };
+  return { ...b, payment: 'Prepaid', sender, recipientName: recipient.name, recipientPhone: recipient.phone, email: recipient.email, city: recipient.city, district: recipient.district, address: recipient.address, cityId: recipient.cityId, districtId: recipient.districtId, itemDescription: text(b.itemDescription, 'وصف الشحنة', 3), orderTotal: positive(b.orderTotal, 'قيمة الشحنة'), weightKg: positive(b.weightKg, 'الوزن', 30), noOfBox };
 }
 function quote(row, partnerId) {
   if (row.quote_expires < Date.now()) fail('انتهت صلاحية عرض السعر؛ حدّث شركات الشحن.');

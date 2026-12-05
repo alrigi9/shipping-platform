@@ -100,6 +100,16 @@ test('retired short-address lookup never contacts a provider, including from old
   global.fetch=(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);providerCalls++;throw new Error('Lookup must remain disabled');};
   try{for(const code of ['invalid','RBJA4250']){const response=await request('/api/address/lookup?shortAddress='+code);assert.equal(response.status,410);assert.match((await response.json()).error,/يدويًا/);}assert.equal(providerCalls,0);}finally{global.fetch=originalFetch;}
 });
+test('Saudi mobiles validate both parties and payment defaults to prepaid', () => {
+  const {validate}=require('../server/checkout');
+  const body={senderName:'Sender',senderPhone:'966500000001',senderEmail:'sender@example.test',senderCityId:3,senderDistrictId:1,senderCity:'Riyadh',senderDistrict:'District',senderAddress:'Street 10',recipientName:'Recipient',recipientPhone:'966500000002',email:'recipient@example.test',cityId:3,districtId:1,city:'Riyadh',district:'District',address:'Street 20',itemDescription:'Clothes',orderTotal:100,weightKg:1};
+  for(const phone of ['500000001','0500000001','966500000001','+966500000001']) {
+    const result=validate({...body,senderPhone:phone,recipientPhone:phone});
+    assert.equal(result.sender.phone,'0500000001');assert.equal(result.recipientPhone,'0500000001');assert.equal(result.payment,'Prepaid');
+  }
+  for(const key of ['senderPhone','recipientPhone'])for(const phone of ['400000001','50000000','5000000001','966400000001','971500000001','5a0000001','5 0000001','٥٠٠٠٠٠٠٠١'])assert.throws(()=>validate({...body,[key]:phone}));
+  for(const payment of ['COD','Bank','',null])assert.throws(()=>validate({...body,payment}));
+});
 test('cash on delivery is rejected before contacting the shipping provider', async () => {
   const response = await request('/api/orders', {
     recipientName: 'Test recipient', recipientPhone: '0500000000',

@@ -348,13 +348,13 @@ document.getElementById('shipBtn').addEventListener('click', () => verifyAndShip
 // Both parties provide a city, district and full street address.
 const BASE_CHAT_STEPS = [
   { key: 'senderName', q: 'نبدأ بالمرسل: وش اسمه الكامل؟', validate: v => v.trim().length >= 2 || 'اكتب اسم المرسل كامل.' },
-  { key: 'senderPhone', q: 'وش جوال المرسل؟', validate: v => /^05\d{8}$/.test(v.trim()) || 'اكتب جوال المرسل: 05 ثم 8 أرقام.' },
+  { key: 'senderPhone', q: 'وش جوال المرسل؟ اكتب ٩ أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب ٩ أرقام تبدأ بـ5.' },
   { key: 'senderEmail', q: 'وش البريد الإلكتروني للمرسل؟', validate: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || 'اكتب بريدًا إلكترونيًا صحيحًا.' },
   { key: 'senderCity', q: 'من أي مدينة تُستلم الشحنة؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المرسل.' },
   { key: 'senderDistrict', q: 'وش حي المرسل؟', validate: v => v.trim().length >= 2 || 'اكتب حي المرسل.' },
   { key: 'senderAddress', q: 'اكتب عنوان استلام الشحنة: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان استلام الشحنة.' },
   { key: 'recipientName', q: 'وش اسم المستلم؟', validate: (v) => v.trim().length >= 2 || 'الاسم قصير — اكتب الاسم كامل.' },
-  { key: 'recipientPhone', q: 'وش رقم جوال المستلم؟ (يبدأ بـ 05 ويتكون من 10 أرقام)', validate: (v) => /^05\d{8}$/.test(v.trim()) || 'رقم الجوال غير صحيح — يجب أن يبدأ بـ 05 ويكون 10 أرقام.' },
+  { key: 'recipientPhone', q: 'وش جوال المستلم؟ اكتب ٩ أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب ٩ أرقام تبدأ بـ5.' },
   { key: 'email', q: 'وش البريد الإلكتروني للمستلم؟', validate: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || 'اكتب بريدًا إلكترونيًا صحيحًا.' },
   { key: 'city', q: 'وش مدينة المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المستلم.' },
   { key: 'district', q: 'وش حي المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب حي المستلم.' },
@@ -362,7 +362,6 @@ const BASE_CHAT_STEPS = [
   { key: 'itemDescription', q: 'وش وصف الشحنة؟ (مثال: ملابس)', validate: (v) => v.trim().length >= 3 || 'اكتب وصف الشحنة.' },
   { key: 'orderTotal', q: 'كم قيمة الطلب بالريال؟', validate: (v) => Number(v) > 0 || 'القيمة يجب أن تكون أكبر من صفر.' },
   { key: 'weightKg', q: 'كم وزن الشحنة بالكيلو؟ (أقصى 30 كغ)', validate: (v) => Number(v) > 0 && Number(v) <= 30 || 'الوزن يجب أن يكون بين 0 و 30 كغ.' },
-  { key: 'payment', q: 'طريقة الدفع مسبق فقط — اضغط "الدفع المسبق" للمتابعة.', validate: (v) => /^prepaid$/i.test(v.trim()) || 'الدفع مسبق فقط — اضغط زر "الدفع المسبق" بالأسفل.' },
 ];
 let chatSteps = [...BASE_CHAT_STEPS];
 const chatAnswers = {};
@@ -401,9 +400,9 @@ function renderChips(items) {
 function chatAsk() {
   if (chatStep < chatSteps.length) {
     chatMsg(chatSteps[chatStep].q, 'bot');
-    if (chatSteps[chatStep].key === 'payment') {
-      renderChips([{ label: 'الدفع المسبق', primary: true, onClick: () => { chatMsg('الدفع المسبق', 'user'); chatAnswer('Prepaid'); } }]);
-    }
+    const input=document.getElementById('chatInput'),phone=/Phone$/.test(chatSteps[chatStep].key);
+    input.inputMode=phone?'numeric':'text';input.maxLength=phone?9:500;input.placeholder=phone?'5xxxxxxxx':'اكتب رسالتك…';input.dir=phone?'ltr':'auto';
+    document.getElementById('chatPhonePrefix').classList.toggle('hidden',!phone);
   }
 }
 // Manual entry: try to resolve the typed city/district names to Torod IDs
@@ -445,7 +444,7 @@ async function chatAnswer(val) {
   const valid = step.validate(val);
   if (valid !== true) { chatMsg(valid, 'bot'); return; }
   let v = val;
-  if (step.key === 'payment') v = 'Prepaid'; // Prepaid only.
+  if (/Phone$/.test(step.key)) v = '966'+v;
   chatAnswers[step.key] = v;
   chatStep += 1;
   if (chatStep < chatSteps.length) { chatAsk(); return; }
@@ -466,7 +465,7 @@ async function chatAnswer(val) {
     orderTotal: Number(chatAnswers.orderTotal),
     weightKg: Number(chatAnswers.weightKg),
     noOfBox: 1,
-    payment: chatAnswers.payment,
+    payment: 'Prepaid',
   };
   chatMsg('تمام، كل البيانات كاملة. جاري إنشاء الطلب وعرض شركات الشحن...', 'bot');
   resetFlow();
@@ -501,6 +500,48 @@ document.getElementById('chatInput').addEventListener('keydown', (e) => { if (e.
 chatMsg('أهلاً بك! أقدر أساعدك تصدر بوليصة شحنة: تجاوب على أسئلتي، تختار شركة الشحن، تدفع، وتوصلك البوليصة هنا في المحادثة.', 'bot');
 renderChips([{ label: 'أبغى شحنة', primary: true, onClick: () => { chatMsg('أبغى شحنة', 'user'); startChatFlow(); } }]);
 
+// Saudi phone input: editable national number, fixed country prefix.
+function nationalMobile(value) {
+  let digits=String(value).replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)-(c>='۰'?1776:1632))).replace(/[^0-9]/g,'');
+  if(digits.startsWith('00966'))digits=digits.slice(5);
+  else if(digits.startsWith('966'))digits=digits.slice(3);
+  else if(digits.startsWith('0'))digits=digits.slice(1);
+  return digits.startsWith('5')?digits.slice(0,9):'';
+}
+function wireMobile(input,active=()=>true) {
+  input.addEventListener('input',()=>{if(active())input.value=nationalMobile(input.value);});
+  input.addEventListener('paste',event=>{if(!active())return;event.preventDefault();input.value=nationalMobile(event.clipboardData.getData('text'));input.dispatchEvent(new Event('input',{bubbles:true}));});
+}
+['senderPhone','recipientPhone'].forEach(id=>wireMobile(document.getElementById(id)));
+wireMobile(document.getElementById('chatInput'),()=>chatStarted&&/Phone$/.test(chatSteps[chatStep]?.key||''));
+
+const citySearches=[];
+function normalizeCityName(value){return String(value).normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').toLowerCase().trim();}
+function setupCitySearch(selectId,inputId,listId) {
+  const select=document.getElementById(selectId),input=document.getElementById(inputId),list=document.getElementById(listId);
+  let options=[],active=-1;
+  const close=()=>{hide(list);input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');active=-1;};
+  const mark=()=>{[...list.querySelectorAll('[role=option]')].forEach((item,index)=>{item.setAttribute('aria-selected',String(index===active));if(index===active){input.setAttribute('aria-activedescendant',item.id);item.scrollIntoView({block:'nearest'});}});};
+  const choose=item=>{select.value=String(item.id);input.value=item.name;input.setCustomValidity('');close();select.dispatchEvent(new Event('change',{bubbles:true}));};
+  function render(){
+    if(input.disabled)return;
+    const query=normalizeCityName(input.value),matches=options.filter(item=>normalizeCityName(item.name+' '+(item.name_en||'')).includes(query)).slice(0,30);
+    list.replaceChildren();active=-1;input.removeAttribute('aria-activedescendant');
+    for(const [index,item] of matches.entries()){const button=document.createElement('button');button.type='button';button.id=listId+'-'+index;button.setAttribute('role','option');button.setAttribute('aria-selected','false');button.tabIndex=-1;button.textContent=item.name;button.addEventListener('pointerdown',e=>e.preventDefault());button.addEventListener('click',()=>choose(item));list.append(button);}
+    if(!matches.length){const empty=document.createElement('div');empty.className='hint';empty.textContent='لا توجد مدينة مطابقة. جرّب اسمًا آخر.';list.append(empty);}
+    show(list);input.setAttribute('aria-expanded','true');
+  }
+  input.addEventListener('focus',render);
+  input.addEventListener('input',()=>{select.value='';input.setCustomValidity('اختر المدينة من نتائج البحث.');select.dispatchEvent(new Event('change',{bubbles:true}));render();});
+  input.addEventListener('keydown',event=>{const items=[...list.querySelectorAll('[role=option]')];if(event.key==='Escape'){close();return;}if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();if(list.classList.contains('hidden'))render();const count=list.querySelectorAll('[role=option]').length;active=count?(active<0?(event.key==='ArrowDown'?0:count-1):(active+(event.key==='ArrowDown'?1:-1)+count)%count):-1;mark();}else if(event.key==='Enter'&&!list.classList.contains('hidden')){event.preventDefault();if(items.length===1&&active<0)active=0;if(active>=0)items[active]?.click();}});
+  input.addEventListener('blur',()=>setTimeout(close,150));
+  document.addEventListener('pointerdown',e=>{if(!input.parentElement.contains(e.target))close();});
+  const control={set(items){options=items;input.disabled=false;input.placeholder='اكتب اسم المدينة للبحث';input.setCustomValidity(select.value?'':'اختر المدينة من نتائج البحث.');},loading(){input.disabled=true;input.placeholder='جاري تحميل المدن…';close();},failed(){input.disabled=true;input.placeholder='تعذر تحميل المدن';close();}};
+  citySearches.push(control);
+}
+setupCitySearch('senderCitySelect','senderCitySearch','senderCityResults');
+setupCitySearch('citySelect','citySearch','cityResults');
+
 // ---------- address catalogs for manual entry ----------
 function fillOptions(sel, items, placeholder) {
   sel.replaceChildren(new Option(placeholder, ''));
@@ -512,15 +553,15 @@ async function loadFormCities() {
   formCitiesRequest=(async()=>{
     const selects=['citySelect','senderCitySelect'].map(id=>document.getElementById(id));
     const statuses=document.querySelectorAll('[data-city-status]'),retries=document.querySelectorAll('[data-city-retry]');
-    for(const sel of selects){sel.disabled=true;fillOptions(sel,[],'جاري تحميل المدن…');}
+    for(const sel of selects){sel.disabled=true;fillOptions(sel,[],'جاري تحميل المدن…');}citySearches.forEach(c=>c.loading());
     statuses.forEach(el=>el.textContent='جاري تحميل المدن…');retries.forEach(hide);
     try {
       const r=await api('/api/cities');
       if(!Array.isArray(r.data)||!r.data.length)throw new Error('لا توجد مدن متاحة حاليًا.');
       for(const sel of selects){fillOptions(sel,r.data,'اختر المدينة');sel.disabled=false;}
-      statuses.forEach(el=>el.textContent='');
+      citySearches.forEach(c=>c.set(r.data));statuses.forEach(el=>el.textContent='');
     } catch(e) {
-      for(const sel of selects)fillOptions(sel,[],'تعذر تحميل المدن');
+      for(const sel of selects)fillOptions(sel,[],'تعذر تحميل المدن');citySearches.forEach(c=>c.failed());
       statuses.forEach(el=>el.textContent='تعذر تحميل المدن. أعد المحاولة.');retries.forEach(show);
     } finally {formCitiesRequest=null;}
   })();
@@ -555,13 +596,13 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
   const citySel = document.getElementById('citySelect');
   const districtSel = document.getElementById('districtSelect');
   const order = {
-    senderName: f.get('senderName').trim(), senderPhone: f.get('senderPhone').trim(), senderEmail: f.get('senderEmail').trim(),
+    senderName: f.get('senderName').trim(), senderPhone: '966'+f.get('senderPhone').trim(), senderEmail: f.get('senderEmail').trim(),
     senderCityId: Number(f.get('senderCityId')), senderDistrictId: Number(f.get('senderDistrictId')),
     senderCity: document.getElementById('senderCitySelect').selectedOptions[0]?.textContent || '',
     senderDistrict: document.getElementById('senderDistrictSelect').selectedOptions[0]?.textContent || '',
     senderAddress: f.get('senderAddress').trim(),
     recipientName: f.get('recipientName').trim(),
-    recipientPhone: f.get('recipientPhone').trim(),
+    recipientPhone: '966'+f.get('recipientPhone').trim(),
     email: (f.get('email') || '').trim(),
     city: citySel.options[citySel.selectedIndex]?.textContent?.trim() || '',
     cityId: Number(f.get('cityId')),
@@ -572,7 +613,7 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
     orderTotal: Number(f.get('orderTotal')),
     weightKg: Number(f.get('weightKg')),
     noOfBox: Number(f.get('noOfBox') || 1),
-    payment: f.get('payment'),
+    payment: 'Prepaid',
   };
   const submit = e.target.querySelector('[type=submit]'); submit.disabled = true;
   // Keep the same request key when a network retry submits unchanged details.
