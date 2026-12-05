@@ -186,6 +186,11 @@
   .parcel-numbers > div { min-width:0; }
   .parcel-numbers label { white-space:nowrap; font-size:clamp(11px,3.2vw,14px); }
   .parcel-numbers input { min-width:0; text-align:right; padding-inline:8px; }
+  .finance-totals .finance-loss strong { color:#a52b25; }
+  .finance-totals .finance-profit strong { color:#0b6e4f; }
+  .finance-totals > p { grid-column:1 / -1; }
+  .finance-totals .finance-card .hint { line-height:1.6; margin-bottom:0; }
+  .wallet-metrics .hint { line-height:1.6; margin-bottom:0; }
 </style>
 </head>
 <body>
@@ -316,11 +321,12 @@
       </div>
       <div id="adminPanel" class="admin-layout hidden">
         <section class="wallet-card" id="adminWallet" aria-labelledby="walletTitle">
-          <div class="wallet-heading"><div><h3 id="walletTitle">محفظة طرود</h3><span id="walletMode" class="small"></span></div><button type="button" class="secondary" id="walletBtn">تحديث الرصيد</button></div>
+          <div class="wallet-heading"><div><h3 id="walletTitle">رصيد الشحن لدى طرود</h3><span id="walletMode" class="small"></span></div><button type="button" class="secondary" id="walletBtn">تحديث الرصيد</button></div>
+          <p class="hint">إجمالي الرصيد الظاهر في حسابك لدى طرود</p>
           <div class="wallet-balance"><strong id="walletBalance" dir="ltr">—</strong><span>ريال سعودي</span></div>
-          <div class="wallet-metrics"><div><span>المتاح للطلبات</span><strong id="walletAvailable" dir="ltr">—</strong></div><div><span>محجوز للطلبات المفتوحة</span><strong id="walletReserved" dir="ltr">—</strong></div></div>
-          <p id="walletStatus" role="status">جاري التحقق من الرصيد…</p><p id="walletChecked" class="small"></p>
-          <p class="hint">تُوقف الطلبات الجديدة إذا المتاح أقل من 30 ريال. تُحجز تكلفة الشحن قبل فتح الدفع، ويُعاد التحقق قبل الإصدار.</p>
+          <div class="wallet-metrics"><div><span>متاح لشحنات جديدة</span><strong id="walletAvailable" dir="ltr">—</strong><p class="hint">المبلغ الذي يمكن استخدامه لطلبات جديدة.</p></div><div><span>مخصص لطلبات حالية</span><strong id="walletReserved" dir="ltr">—</strong><p class="hint">نحتفظ به لتغطية تكلفة طلبات موجودة، فلا نستخدمه لطلب آخر. هذا ليس رسمًا إضافيًا.</p></div></div>
+          <p id="walletStatus" role="status">جاري جلب الرصيد…</p><p id="walletPending" class="hint hidden"></p><p id="walletChecked" class="small"></p>
+          <p class="hint">إذا أصبح المتاح أقل من 30 ريال، تتوقف الطلبات الجديدة تلقائيًا. اشحن محفظتك لدى طرود ثم اضغط «تحديث الرصيد». ولا يُسمح بالدفع لشركة شحن تكلفتها أعلى من الرصيد المتاح.</p>
         </section>
         <aside class="admin-nav" aria-label="أقسام الإدارة">
           <div class="nav-title">إدارة المنصة</div>
@@ -370,11 +376,11 @@
             <div id="factorRecovery" class="hidden"><h3>احفظ رموز الاستعادة الآن</h3><p>تُعرض مرة واحدة، وكل رمز يُستخدم مرة واحدة. احفظها في مدير كلمات المرور خارج هذا الجهاز.</p><textarea id="factorCodes" readonly rows="8" dir="ltr" aria-label="رموز الاستعادة"></textarea><button class="secondary" id="factorSaved">حفظت رموز الاستعادة</button></div>
           </section>
           <section data-admin-panel="shipments">
-            <div class="section-heading"><div><h2>الشحنات</h2><p class="small">متابعة الشحنات وتكلفتها وعائدها في مكان واحد.</p></div><button class="secondary" id="adminRefreshShipments">تحديث</button></div>
-            <div id="financeTotals" class="finance-totals"></div>
-            <p class="hint">الربح تقديري بعد تكلفة الشحن ورسوم الدفع، وقبل المصروفات الأخرى. رسوم ميسر المقدمة عبر API تقديرية أيضًا؛ طابقها مع كشف التسوية. الأرقام غير المتوفرة تظهر بشرطة. الربح المعروض يخصم الاسترداد من العملية التي موّلت الشحنة؛ تكاليف الناقل ورسوم الدفع تبقى تقديرية حتى التسوية.</p>
+            <div class="section-heading"><div><h2>الشحنات</h2><p class="small">اعرف ما دفعه العملاء، وما كلفك الشحن، وما تبقى لك.</p></div><button class="secondary" id="adminRefreshShipments">تحديث</button></div>
+            <p class="hint">ملخص جميع الشحنات، ولا يتغير عند البحث في الجدول.</p><div id="financeTotals" class="finance-totals"></div>
+            <p class="hint">الربح = مبيعات الشحن − تكلفة شركات الشحن − رسوم ميسر. هذه أرقام تقديرية قبل مصروفاتك الأخرى؛ راجع الفواتير النهائية من طرود وميسر للتأكد. الشرطة (—) تعني أن المبلغ غير متوفر، وليست صفرًا.</p>
             <form id="shipmentSearchForm" class="search-row"><input id="shipmentSearch" aria-label="بحث الشحنات" placeholder="رقم الطلب، التتبع، المستلم أو الشركة"><button class="secondary">بحث</button></form>
-            <div class="table-scroll"><table class="admin-table"><thead><tr><th>الطلب / التاريخ</th><th>شركة الشحن / التتبع</th><th>المرسل</th><th>المستلم</th><th>التكلفة</th><th>البيع</th><th>المسترد</th><th>صافي البيع</th><th>شبكة الدفع</th><th>النسبة / الثابت</th><th>رسوم ميسر</th><th>الربح التقديري</th><th>الحالة</th></tr></thead><tbody id="adminShipmentsRows"></tbody></table></div>
+            <div class="table-scroll"><table class="admin-table"><thead><tr><th>الطلب / التاريخ</th><th>شركة الشحن / التتبع</th><th>المرسل</th><th>المستلم</th><th>تكلفة الشحن</th><th>ما دفعه العميل</th><th>ما أُعيد للعميل</th><th>المتبقي بعد الإرجاع</th><th>بطاقة الدفع</th><th>طريقة حساب رسوم ميسر</th><th>رسوم ميسر</th><th>الربح التقديري</th><th>الحالة</th></tr></thead><tbody id="adminShipmentsRows"></tbody></table></div>
             <div class="pagination"><button class="secondary" id="shipmentsPrev">السابق</button><span id="shipmentsPage"></span><button class="secondary" id="shipmentsNext">التالي</button></div>
             <div class="section-heading"><h3>جميع الطلبات ومحاولات الدفع</h3><button class="secondary" id="refreshAllOrders">تحديث الطلبات</button></div>
             <form id="allOrdersSearch" class="search-row"><input id="allOrderQuery" placeholder="رقم الطلب، الفاتورة، عملية ميسر أو التتبع" aria-label="بحث كل الطلبات"><select id="allOrderStatus" aria-label="حالة الطلب"><option value="">كل الحالات</option></select><button class="secondary">بحث</button></form>

@@ -17,10 +17,17 @@ function cell(row, value, detail) {
 async function loadAdminShipments() {
   const r=await adminApi('/api/admin/shipments?page='+adminState.page+'&search='+encodeURIComponent(document.getElementById('shipmentSearch').value));
   const totals=document.getElementById('financeTotals');totals.replaceChildren();
-  for(const [title,value] of [['صافي المبيعات بعد الاسترداد',r.totals.net_sales],['تكلفة الشحن المعروفة',r.totals.costs],['رسوم الدفع المعروفة',r.totals.fees],['الربح التقديري المعروف',r.totals.profits]]){
-    const box=document.createElement('div');box.innerHTML=safeHtml`<span class="small">${title}</span><strong>${money(value)} <small>ر.س</small></strong>`;totals.appendChild(box);
+  const loss=r.totals.profits!=null&&Number(r.totals.profits)<0;
+  for(const [title,value,description,kind] of [
+    ['مبيعات الشحن',r.totals.net_sales,'ما دفعه العملاء للشحن، بعد طرح المبالغ التي أُعيدت لهم.',''],
+    ['تكلفة شركات الشحن',r.totals.costs,'تكلفة تنفيذ الشحنات لدى شركات الشحن، حسب البيانات المتوفرة.',''],
+    ['رسوم ميسر',r.totals.fees,'رسوم معالجة مدفوعات العملاء، حسب البيانات المتوفرة.',''],
+    [loss?'الخسارة التقديرية':'الربح التقديري',loss?Math.abs(r.totals.profits):r.totals.profits,loss?'التكلفة والرسوم أعلى من مبيعات الشحن بهذا المبلغ.':'ما يتبقى من المبيعات بعد تكلفة الشحن ورسوم ميسر.',loss?'finance-loss':'finance-profit']
+  ]){
+    const box=document.createElement('div');box.className='finance-card '+kind;
+    box.innerHTML=safeHtml`<span class="small">${title}</span><strong><bdi dir="ltr">${money(value)}</bdi> <small>ر.س</small></strong><p class="hint">${description}</p>`;totals.appendChild(box);
   }
-  if(r.totals.unknown){const note=document.createElement('p');note.className='hint';note.textContent=`${r.totals.unknown} شحنة لا تتوفر بيانات ربحها، وليست ضمن الربح المعروض.`;totals.appendChild(note);}
+  if(r.totals.unknown){const note=document.createElement('p');note.className='hint';note.textContent=`تنبيه: ${r.totals.unknown} شحنة لم تكتمل بيانات تكلفتها أو رسومها؛ لم تدخل في حساب الربح أو الخسارة أعلاه.`;totals.appendChild(note);}
   const rows=document.getElementById('adminShipmentsRows');rows.replaceChildren();
   for(const s of r.shipments){
     const tr=document.createElement('tr'),f=s.financial;
@@ -118,18 +125,18 @@ let walletLoading=false;
 async function loadAdminWallet(){
   if(walletLoading)return;walletLoading=true;
   const card=document.getElementById('adminWallet'),button=document.getElementById('walletBtn'),status=document.getElementById('walletStatus');
-  button.disabled=true;status.textContent='جاري التحقق من الرصيد…';
+  button.disabled=true;status.textContent='جاري جلب الرصيد…';document.getElementById('walletPending').classList.add('hidden');
   try{
     const {wallet:w,mode}=await adminApi('/api/admin/wallet');
     document.getElementById('walletBalance').textContent=walletMoney(w.balanceSar);
     document.getElementById('walletAvailable').textContent=walletMoney(w.availableSar)+' ر.س';
     document.getElementById('walletReserved').textContent=walletMoney(w.reservedSar)+' ر.س';
-    document.getElementById('walletMode').textContent=mode==='test'?'المحفظة التجريبية':'المحفظة الفعلية';
-    document.getElementById('walletChecked').textContent='آخر تحقق: '+shippingFormat.date(w.checkedAt);
+    document.getElementById('walletMode').textContent=mode==='test'?'وضع الاختبار — هذا رصيد تجريبي':'وضع التشغيل الفعلي';
+    document.getElementById('walletChecked').textContent='آخر تحديث للرصيد: '+shippingFormat.date(w.checkedAt);
     card.dataset.state=w.newOrdersAllowed?'ready':'low';
-    status.textContent=w.newOrdersAllowed?'استقبال الطلبات متاح؛ تُراجع تكلفة كل شركة قبل الدفع.':'استقبال الطلبات الجديدة متوقف: المتاح أقل من 30 ريال. اشحن المحفظة أو راجع الطلبات المحجوزة.';
-    if(w.pendingDebitSar>0)status.textContent+=' من المبلغ المحجوز '+money(w.pendingDebitSar)+' ريال بانتظار تأكيد الخصم من طرود.';
-  }catch(e){card.dataset.state='error';status.textContent='تعذر تحديث المحفظة. إن ظهر رقم فهو آخر قراءة وليس رصيدًا مؤكدًا الآن. فتح الدفع الجديد متوقف حتى نجاح التحقق.';}
+    status.textContent=w.newOrdersAllowed?'يمكن للعملاء إنشاء طلبات جديدة.':'الطلبات الجديدة متوقفة لأن المتاح أقل من 30 ريال. اشحن محفظتك لدى طرود ثم حدّث الرصيد.';
+    if(w.pendingDebitSar>0){const pending=document.getElementById('walletPending');pending.textContent='من المبلغ المخصص للطلبات، '+money(w.pendingDebitSar)+' ريال تخص شحنات صدرت بالفعل. ننتظر ظهور خصمها في رصيد طرود، حتى لا نستخدم المبلغ مرة أخرى.';pending.classList.remove('hidden');}
+  }catch(e){card.dataset.state='error';status.textContent='لم نستطع جلب الرصيد الآن. الأرقام الظاهرة قد تكون قديمة؛ اضغط «تحديث الرصيد» للمحاولة مجددًا. يتحقق النظام من الرصيد قبل السماح بأي دفعة جديدة.';}
   finally{walletLoading=false;button.disabled=false;}
 }
 document.getElementById('walletBtn').addEventListener('click',loadAdminWallet);
