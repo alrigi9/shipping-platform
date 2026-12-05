@@ -35,6 +35,7 @@ function showView(name,{navigate=true}={}) {
   if(!customerRoutes[name])name='home';
   for(const v of Object.keys(customerRoutes))document.getElementById('view-'+v).classList.toggle('hidden',v!==name);
   document.body.classList.toggle('home-mode',name==='home');
+  document.body.classList.toggle('chat-mode',name==='chat');
   if(navigate&&location.hash!==customerRoutes[name])history.pushState(null,'',location.pathname+location.search+customerRoutes[name]);
   if (name !== 'form') hide(document.getElementById('flowCard'));
   if (name === 'shipments') loadShipments();
@@ -42,7 +43,7 @@ function showView(name,{navigate=true}={}) {
   window.scrollTo(0,0);
 }
 document.getElementById('homeCreateBtn').addEventListener('click',()=>showView('form'));
-document.getElementById('homeChatBtn').addEventListener('click',()=>showView('chat'));
+document.getElementById('chatLauncher').addEventListener('click',()=>showView('chat'));
 document.getElementById('goFormBtn').addEventListener('click',()=>showView('form'));
 document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click',()=>showView('home')));
 

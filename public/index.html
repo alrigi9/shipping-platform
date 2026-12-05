@@ -115,11 +115,13 @@
   .home-steps li::before { content:counter(step); position:absolute; right:0; top:0; border:1px solid #bdd2c7; color:#0b6e4f; border-radius:50%; width:29px; height:29px; display:grid; place-items:center; font-weight:700; }
   .home-steps strong { font-size:16px; display:block; margin-bottom:5px; }
   .home-steps p { font-size:14px; line-height:1.7; margin:0; color:#52655b; }
-  .home-alternative { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:22px 4px; }
-  .home-alternative p { margin:0; font-size:14px; color:#52655b; }
-  .home-alternative .view-link { min-height:44px; font-size:14px; flex-shrink:0; }
+  .chat-launcher { position:fixed; left:max(18px,env(safe-area-inset-left)); bottom:calc(18px + env(safe-area-inset-bottom)); width:56px; height:56px; display:grid; place-items:center; border:2px solid #fff; border-radius:50%; background:#0b6e4f; color:#fff; box-shadow:0 4px 16px rgba(0,0,0,.18); cursor:pointer; z-index:20; }
+  .chat-launcher:hover { background:#08563e; }
+  .chat-launcher svg { width:27px; height:27px; }
+  body.admin-mode .chat-launcher, body.chat-mode .chat-launcher { display:none; }
+  footer { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
   .back-home { min-height:44px; margin-bottom:8px; font-size:14px; }
-  @media(max-width:700px) { header { padding:16px; } header h1 { font-size:19px; } header p { font-size:12px; } body.home-mode main { padding-top:18px; } .home-intro { padding:25px 21px; grid-template-columns:1fr; gap:28px; } .home-intro h2 { font-size:30px; } .home-lead { font-size:16px; margin-bottom:20px; } .home-steps { border-inline-start:0; border-top:1px solid #dce6e0; padding:22px 0 0; } .home-steps h3 { margin-bottom:20px; } .home-steps li { padding-bottom:20px; } .home-alternative { padding:14px 4px; flex-wrap:wrap; gap:0; } }
+  @media(max-width:700px) { header { padding:16px; } header h1 { font-size:19px; } header p { font-size:12px; } body.home-mode main { padding-top:18px; } .home-intro { padding:25px 21px; grid-template-columns:1fr; gap:28px; } .home-intro h2 { font-size:30px; } .home-lead { font-size:16px; margin-bottom:20px; } .home-steps { border-inline-start:0; border-top:1px solid #dce6e0; padding:22px 0 0; } .home-steps h3 { margin-bottom:20px; } .home-steps li { padding-bottom:20px; } }
 </style>
 </head>
 <body>
@@ -148,7 +150,6 @@
         </ol>
       </div>
     </div>
-    <div class="home-alternative"><p>تفضّل إدخال البيانات سؤالًا بسؤال؟</p><button class="view-link" id="homeChatBtn">إنشاء شحنة بالمحادثة</button></div>
   </section>
 
   <!-- Optional conversation, opened only by the customer. -->
@@ -375,6 +376,9 @@
   </section>
 </main>
 <footer>منصة الشحن للأفراد</footer>
+<button class="chat-launcher" id="chatLauncher" type="button" aria-label="فتح المحادثة" aria-controls="view-chat" title="مساعد الشحن">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg>
+</button>
 <script src="/app.js"></script>
 <script src="/admin-ui.js"></script>
 <script src="/orders-ui.js"></script>
