@@ -156,6 +156,10 @@ test('Saudi mobiles validate both parties and payment defaults to prepaid', () =
   }
   for(const key of ['senderPhone','recipientPhone'])for(const phone of ['400000001','50000000','5000000001','966400000001','971500000001','5a0000001','5 0000001','٥٠٠٠٠٠٠٠١'])assert.throws(()=>validate({...body,[key]:phone}));
   for(const payment of ['COD','Bank','',null])assert.throws(()=>validate({...body,payment}));
+  for(const email of [undefined,null,'','invalid','customer@example.test']){
+    const result=validate({...body,senderEmail:email,email});
+    assert.equal(result.sender.email,'info@lamha.sa');assert.equal(result.senderEmail,'info@lamha.sa');assert.equal(result.email,'info@lamha.sa');
+  }
 });
 test('cash on delivery is rejected before contacting the shipping provider', async () => {
   const response = await request('/api/orders', {
@@ -253,9 +257,9 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
   };
   try {
     const body = {
-      senderName: 'Sender One', senderPhone: '0500000001', senderEmail: 'sender@example.test',
+      senderName: 'Sender One', senderPhone: '0500000001',
       senderCity: 'Riyadh', senderDistrict: 'District A', senderCityId: 3, senderDistrictId: 1, senderAddress: 'Sender street 10',
-      recipientName: 'Recipient One', recipientPhone: '0500000002', email: 'recipient@example.test',
+      recipientName: 'Recipient One', recipientPhone: '0500000002',
       city: 'Jeddah', district: 'District B', cityId: 4, districtId: 2, address: 'Recipient street 20',
       itemDescription: 'A parcel', orderTotal: 100, weightKg: 1, noOfBox: 1, payment: 'Prepaid',
     };
@@ -279,6 +283,10 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal((await (await request('/api/orders/'+id,undefined,headers)).json()).orderNumber,createdData.orderNumber);
     const pickup = calls.find(c => c.path.endsWith('/create/address')).fields;
     assert.equal(pickup.contact_name, body.senderName);
+    assert.equal(pickup.email,'info@lamha.sa');
+    assert.equal(calls.find(c=>c.path.endsWith('/order/create')).fields.email,'info@lamha.sa');
+    const stored=JSON.parse(db.prepare('SELECT details FROM customer_orders WHERE id=?').get(id).details);
+    assert.equal(stored.sender.email,'info@lamha.sa');assert.equal(stored.email,'info@lamha.sa');
     assert.equal(pickup.phone_number, body.senderPhone);
     assert.equal(pickup.type, 'address_city');
     assert.ok(pickup.address.includes(body.senderAddress));

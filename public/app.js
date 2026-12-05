@@ -283,7 +283,7 @@ async function verifyAndShip(context) {
       orderId: state.orderId, courierPartnerId: state.selected.partnerId, courierName: state.selected.name,
       quotedPriceSar: state.selected.priceSar, payment: o.payment, gateway: state.gateway,
       paymentId: state.paymentId, recipientName: o.recipientName, recipientPhone: o.recipientPhone,
-      email: o.email, city: o.city, district: o.district, address: o.address,
+      city: o.city, district: o.district, address: o.address,
       itemDescription: o.itemDescription, orderTotal: o.orderTotal, weightKg: o.weightKg,
     }) });
     if (context === 'chat') {
@@ -353,13 +353,11 @@ document.getElementById('shipBtn').addEventListener('click', () => verifyAndShip
 const BASE_CHAT_STEPS = [
   { key: 'senderName', q: 'نبدأ بالمرسل: وش اسمه الكامل؟', validate: v => v.trim().length >= 2 || 'اكتب اسم المرسل كامل.' },
   { key: 'senderPhone', q: 'وش جوال المرسل؟ اكتب ٩ أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب ٩ أرقام تبدأ بـ5.' },
-  { key: 'senderEmail', q: 'وش البريد الإلكتروني للمرسل؟', validate: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || 'اكتب بريدًا إلكترونيًا صحيحًا.' },
   { key: 'senderCity', q: 'من أي مدينة تُستلم الشحنة؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المرسل.' },
   { key: 'senderDistrict', q: 'وش حي المرسل؟', validate: v => v.trim().length >= 2 || 'اكتب حي المرسل.' },
   { key: 'senderAddress', q: 'اكتب عنوان استلام الشحنة: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان استلام الشحنة.' },
   { key: 'recipientName', q: 'وش اسم المستلم؟', validate: (v) => v.trim().length >= 2 || 'الاسم قصير — اكتب الاسم كامل.' },
   { key: 'recipientPhone', q: 'وش جوال المستلم؟ اكتب ٩ أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب ٩ أرقام تبدأ بـ5.' },
-  { key: 'email', q: 'وش البريد الإلكتروني للمستلم؟', validate: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || 'اكتب بريدًا إلكترونيًا صحيحًا.' },
   { key: 'city', q: 'وش مدينة المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المستلم.' },
   { key: 'district', q: 'وش حي المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب حي المستلم.' },
   { key: 'address', q: 'اكتب عنوان التوصيل: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان التوصيل.' },
@@ -454,12 +452,11 @@ async function chatAnswer(val) {
   if (chatStep < chatSteps.length) { chatAsk(); return; }
   try { await resolveManualCityDistrict(); } catch (e) { chatMsg(e.message, 'bot'); renderChips([{ label: 'تعديل البيانات في النموذج', onClick: () => showView('form') }]); return; }
   const order = {
-    senderName: chatAnswers.senderName, senderPhone: chatAnswers.senderPhone, senderEmail: chatAnswers.senderEmail,
+    senderName: chatAnswers.senderName, senderPhone: chatAnswers.senderPhone,
     senderCity: chatAnswers.senderCity, senderDistrict: chatAnswers.senderDistrict,
     senderCityId: chatAnswers.senderCityId, senderDistrictId: chatAnswers.senderDistrictId, senderAddress: chatAnswers.senderAddress,
     recipientName: chatAnswers.recipientName,
     recipientPhone: chatAnswers.recipientPhone,
-    email: chatAnswers.email,
     city: chatAnswers.city,
     cityId: Number(chatAnswers.cityId),
     district: chatAnswers.district,
@@ -604,14 +601,13 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
   const citySel = document.getElementById('citySelect');
   const districtSel = document.getElementById('districtSelect');
   const order = {
-    senderName: f.get('senderName').trim(), senderPhone: '966'+f.get('senderPhone').trim(), senderEmail: f.get('senderEmail').trim(),
+    senderName: f.get('senderName').trim(), senderPhone: '966'+f.get('senderPhone').trim(),
     senderCityId: Number(f.get('senderCityId')), senderDistrictId: Number(f.get('senderDistrictId')),
     senderCity: document.getElementById('senderCitySelect').selectedOptions[0]?.textContent || '',
     senderDistrict: document.getElementById('senderDistrictSelect').selectedOptions[0]?.textContent || '',
     senderAddress: f.get('senderAddress').trim(),
     recipientName: f.get('recipientName').trim(),
     recipientPhone: '966'+f.get('recipientPhone').trim(),
-    email: (f.get('email') || '').trim(),
     city: citySel.options[citySel.selectedIndex]?.textContent?.trim() || '',
     cityId: Number(f.get('cityId')),
     district: districtSel.options[districtSel.selectedIndex]?.textContent?.trim() || '',

@@ -6,6 +6,7 @@ const gw = require('./gateways');
 const pricing = require('./pricing');
 const life = require('./lifecycle');
 const wallet = require('./wallet');
+const {SHIPPING_EMAIL} = require('./contact');
 const COOKIE = process.env.NODE_ENV === 'production' ? '__Host-shipping' : 'shipping';
 const fail = (message, status = 400) => { const e = new Error(message); e.status = status; throw e; };
 function owner(req, res, create = false) {
@@ -40,7 +41,7 @@ function address(b, prefix, label) {
   return {
     name: text(b[prefix + 'Name'], 'اسم ' + label),
     phone: mobile(b[prefix + 'Phone'], 'جوال ' + label),
-    email: text(b[prefix + 'Email'], 'بريد ' + label, 3, 254),
+    email: SHIPPING_EMAIL,
     cityId: positive(b[prefix + 'CityId'], 'مدينة ' + label),
     districtId: positive(b[prefix + 'DistrictId'], 'حي ' + label),
     city: text(b[prefix + 'City'], 'مدينة ' + label),
@@ -51,14 +52,13 @@ function address(b, prefix, label) {
 function validate(b) {
   if (b.payment !== undefined && b.payment !== 'Prepaid') fail('الدفع مسبق فقط — لا يوجد دفع عند الاستلام (COD).');
   const sender = address(b, 'sender', 'المرسل');
-  const recipient = address({ ...b, recipientEmail: b.email, recipientCityId: b.cityId, recipientDistrictId: b.districtId, recipientCity: b.city, recipientDistrict: b.district, recipientAddress: b.address }, 'recipient', 'المستلم');
+  const recipient = address({ ...b, recipientCityId: b.cityId, recipientDistrictId: b.districtId, recipientCity: b.city, recipientDistrict: b.district, recipientAddress: b.address }, 'recipient', 'المستلم');
   for (const a of [sender, recipient]) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email)) fail('البريد الإلكتروني غير صحيح.');
     if (!Number.isInteger(a.cityId) || !Number.isInteger(a.districtId)) fail('اختر المدينة والحي من القائمة.');
   }
   const noOfBox = positive(b.noOfBox || 1, 'عدد الصناديق', 100);
   if (!Number.isInteger(noOfBox)) fail('عدد الصناديق يجب أن يكون عددًا صحيحًا.');
-  return { ...b, payment: 'Prepaid', sender, recipientName: recipient.name, recipientPhone: recipient.phone, email: recipient.email, city: recipient.city, district: recipient.district, address: recipient.address, cityId: recipient.cityId, districtId: recipient.districtId, itemDescription: text(b.itemDescription, 'وصف الشحنة', 3), orderTotal: positive(b.orderTotal, 'قيمة الشحنة'), weightKg: positive(b.weightKg, 'الوزن', 30), noOfBox };
+  return { ...b, payment: 'Prepaid', senderEmail: SHIPPING_EMAIL, sender, recipientName: recipient.name, recipientPhone: recipient.phone, email: recipient.email, city: recipient.city, district: recipient.district, address: recipient.address, cityId: recipient.cityId, districtId: recipient.districtId, itemDescription: text(b.itemDescription, 'وصف الشحنة', 3), orderTotal: positive(b.orderTotal, 'قيمة الشحنة'), weightKg: positive(b.weightKg, 'الوزن', 30), noOfBox };
 }
 function quote(row, partnerId) {
   if (row.quote_expires < Date.now()) fail('انتهت صلاحية عرض السعر؛ حدّث شركات الشحن.');

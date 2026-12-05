@@ -11,6 +11,7 @@
  */
 const { db, reserveOrderNumber } = require('./db');
 const crypto = require('crypto');
+const {SHIPPING_EMAIL} = require('./contact');
 
 const BASE = (process.env.TOROD_BASE_URL || 'https://demo.stage.torod.co/en/api/').replace(/\/$/, '') + '/';
 const mode = (process.env.APP_MODE || 'test').toLowerCase();
@@ -120,7 +121,7 @@ async function createPickupAddress(sender) {
     warehouse,
     contact_name: sender.name,
     phone_number: sender.phone,
-    email: sender.email,
+    email: SHIPPING_EMAIL,
     type: 'address_city',
     city_id: sender.cityId,
     address: [sender.city, sender.district, sender.address].join('، '),
@@ -152,7 +153,7 @@ async function createOrder(o, reservedNumber) {
   const phone = String(o.recipientPhone || '').replace(/^0/, '966');
   const json = await authed('POST', 'order/create', {
     name: o.recipientName,
-    email: o.email,
+    email: SHIPPING_EMAIL,
     phone_number: phone,
     item_description: o.itemDescription,
     order_total: o.orderTotal,

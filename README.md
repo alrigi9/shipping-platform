@@ -147,3 +147,13 @@ bash ops/check-image.sh shipping-check "$PWD"
 - [قوائم المدن](https://docs.torod.co/docs/torod-references/753df7841dd2d-get-all-cities)
 
 MIT
+
+
+### Shipping contact email
+
+Sender and recipient email inputs are omitted from the customer form and chat.
+The server fixes both integration emails to `info@lamha.sa` in `server/contact.js`,
+ignoring email values sent by older clients. Existing order history is not rewritten.
+Torod documents email as required for both [Create Address](https://docs.torod.co/docs/torod-references/20aa485a9a164-create-address)
+and [Create Order](https://docs.torod.co/docs/torod-references/ba49bc7f23561-create-order).
+This is the platform contact email, not a customer's personal address.
