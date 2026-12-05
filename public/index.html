@@ -8,14 +8,17 @@
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f6f8; color: #1a1a1a; }
-  header { background: #0b6e4f; color: #fff; padding: 18px max(16px, calc((100% - 960px) / 2)); display:flex; align-items:center; justify-content:space-between; gap:12px; }
-  header h1 { margin: 0; font-size: 20px; }
-  header p { margin: 4px 0 0; font-size: 13px; opacity: .9; }
+  header { background:#fff; color:#173e32; padding:22px max(16px, calc((100% - 616px) / 2)); border-bottom:1px solid #e1e9e5; }
+  header h1 { margin:0; font-size:20px; line-height:1.5; font-weight:700; }
+  header p { margin:4px 0 0; font-size:13px; line-height:1.7; color:#63776e; }
   header .hdr-btn { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.6); border-radius: 8px; padding: 10px 12px; font-size: 14px; cursor: pointer; flex-shrink:0; min-height:44px; }
-  .brand { color:inherit; text-decoration:none; }
+  .brand { display:inline-flex; align-items:center; gap:12px; color:inherit; text-decoration:none; }
+  .brand-mark { display:grid; place-items:center; width:46px; height:46px; flex-shrink:0; background:#edf6f1; color:#0b6e4f; border:1px solid #d9e9e0; border-radius:12px; }
+  .brand-mark svg { width:26px; height:26px; }
   button, input, select, textarea { font-family:inherit; }
   :focus-visible { outline:3px solid #2379ad; outline-offset:3px; }
-  .banner { background: #fff3cd; color: #7a5b00; text-align: center; padding: 8px 12px; font-size: 13px; border-bottom: 1px solid #ffe08a; }
+  .banner { display:flex; align-items:center; justify-content:center; gap:10px; background:#eef5f1; color:#456256; padding:10px 16px; font-size:13px; line-height:1.6; border-bottom:1px solid #dde9e2; }
+  .launch-badge { flex-shrink:0; padding:2px 10px; border:1px solid #c6dcd0; border-radius:20px; color:#255a42; font-size:12px; font-weight:600; background:#fff; }
   main { max-width: 640px; margin: 0 auto; padding: 16px 12px 60px; }
   .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
   label { display: block; font-size: 14px; font-weight: bold; margin: 12px 0 4px; }
@@ -177,9 +180,12 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="#/" aria-label="الرئيسية"><h1>شحن للأفراد من عنوانك</h1></a>
+  <a class="brand" href="#/" aria-label="خدمات الشحن للأفراد — الرئيسية">
+    <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5v8l-9 5-9-5V8l9-5Z"/><path d="m3 8 9 5 9-5M12 13v8M7.5 5.5l9 5v4"/></svg></span>
+    <div><h1>خدمات الشحن للأفراد</h1><p>قارن الأسعار، واختر ما يناسب شحنتك.</p></div>
+  </a>
 </header>
-<div class="banner" id="serviceStatus">المنصة قيد التجهيز للإطلاق.</div>
+<div class="banner" id="serviceStatus"><span class="launch-badge">قريبًا</span><span>نستعد لإطلاق الخدمة</span></div>
 
 <main>
   <section id="paymentReturn" class="card payment-return-card hidden" aria-busy="true" aria-labelledby="paymentReturnTitle">
