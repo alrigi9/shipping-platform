@@ -10,4 +10,10 @@ app.listen(PORT, HOST, () => {
   console.log(`Shipping platform running on http://${HOST}:${PORT} (mode: ${process.env.APP_MODE || 'test'})`);
 });
 
+// Warm the Torod city catalog in the background on boot, so the first
+// visitor's city search is instant instead of waiting for the cold catalog
+// load (4,000+ cities, paginated per region). A failed warm-up is ignored:
+// the catalog still loads on demand when a visitor opens the form.
+require('./torod').getCities().catch(() => {});
+
 require('./lifecycle').startWorker();

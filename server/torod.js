@@ -105,7 +105,14 @@ async function authed(method, endpoint, fields) {
 
 /** One pickup location per sender/order; no shared demo warehouse.
  * Torod's docs require `warehouse` to be alphanumeric only (e.g. ABC001);
- * keep it short (10 chars) — a long code is rejected with 422. */
+ * keep it short (10 chars) — a long code is rejected with 422.
+ * Type is `address_city` (address description + city_id) on purpose:
+ * with type `normal`, Torod validates `locate_address` against the
+ * district and rejects free-text user addresses with 422
+ * ("The address is not match with the district id") — a real street a
+ * customer types by hand does not have to be a Google-mappable address.
+ * `address_city` takes the address as a plain description, so any
+ * customer-typed street works. */
 async function createPickupAddress(sender) {
   const warehouse = 'SP' + crypto.randomBytes(4).toString('hex');
   const json = await authed('POST', 'create/address', {
@@ -114,9 +121,9 @@ async function createPickupAddress(sender) {
     contact_name: sender.name,
     phone_number: sender.phone,
     email: sender.email,
-    type: 'normal',
-    district_id: sender.districtId,
-    locate_address: [sender.city, sender.district, sender.address].join('، '),
+    type: 'address_city',
+    city_id: sender.cityId,
+    address: [sender.city, sender.district, sender.address].join('، '),
   });
   if (json?.status === false || json?.data?.warehouse !== warehouse) {
     throw new Error('لم يؤكد مزود الشحن عنوان استلام المرسل.');
