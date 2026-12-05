@@ -37,7 +37,7 @@ test('health exposes the deployed revision and the homepage loads', async () => 
   assert.equal(health.mode, 'test');
   const home = await request('/');
   assert.equal(home.status, 200);
-  assert.match(await home.text(), /<title>بوليصات شحن للأفراد<\/title>/);
+  assert.match(await home.text(), /<title>ShipChat — شيب شات \| بوليصات شحن بالمحادثة<\/title>/);
 });
 test('districts are searchable by typing like cities', async () => {
   const home = await request('/');
