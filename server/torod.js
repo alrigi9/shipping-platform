@@ -102,7 +102,7 @@ async function createOrder(o) {
     phone_number: phone,
     item_description: o.itemDescription,
     order_total: o.orderTotal,
-    payment: o.payment, // Prepaid | COD | Bank
+    payment: 'Prepaid', // Prepaid only — the platform does not offer COD or Bank.
     weight: o.weightKg,
     no_of_box: o.noOfBox || 1,
     type: 'address_city',
@@ -131,7 +131,6 @@ async function courierPartners(orderId, warehouse, type = 'normal') {
     name: c.name,
     title: c.title || c.name,
     rate: Number(c.rate ?? c.price ?? c.shipping_price ?? 0),
-    codFee: Number(c.cod_fee ?? 0),
     days: parseDays(c.approximate_delivery_time),
     deliveryTime: c.approximate_delivery_time || '',
     pickupStatus: c.pickup_status || '',

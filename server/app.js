@@ -2,9 +2,11 @@
 /**
  * Express app: public API + Admin API + static frontend.
  * Flow: create order (Torod) -> courier list (sorted cheapest first,
- * margin + COD fee applied) -> pay (Moyasar invoice / Tap charge, Prepaid)
- * or COD -> ship (Torod) -> waybill with tracking_id + aws_label + tracking_url.
- * Prepaid orders ship ONLY after the gateway confirms payment.
+ * margin applied) -> pay (Moyasar invoice / Tap charge, Prepaid only)
+ * -> ship (Torod, ONLY after the gateway confirms payment) -> waybill
+ * with tracking_id + aws_label + tracking_url.
+ * Prepaid only — there is no Cash on Delivery (COD) in this platform.
+ * Target audience: individuals (أفراد).
  */
 const path = require('path');
 const express = require('express');
@@ -33,20 +35,23 @@ function isValidShortAddress(s) {
   return !s || /^[A-Za-z]{4}\d{4}$/.test(String(s));
 }
 
-// Price math: margin (percent or fixed SAR) + COD fee for COD orders.
-function applyPricing(couriers, payment) {
+// Price math: courier base rate + platform margin only.
+// Prepaid only — no COD fee is ever added (neither Torod's cod_fee
+// nor the legacy admin cod_fee_sar setting, which is kept in the DB
+// harmlessly but never read here).
+function applyPricing(couriers) {
   const s = getAllSettings();
   const marginType = s.margin_type || 'percent';
   const marginValue = Number(s.margin_value || 0);
-  const codFee = payment === 'COD' ? Number(s.cod_fee_sar || 0) : 0;
   const disabled = new Set(JSON.parse(s.disabled_couriers || '[]'));
   const out = couriers
     .filter((c) => !disabled.has(c.name))
     .map((c) => {
       const base = c.rate;
       const margin = marginType === 'percent' ? (base * marginValue) / 100 : marginValue;
-      const final = Math.round((base + margin + (c.codFee || 0) + codFee) * 100) / 100;
-      return { ...c, basePriceSar: base, priceSar: final, codFeeSar: (c.codFee || 0) + codFee };
+      const final = Math.round((base + margin) * 100) / 100;
+      const { codFee, ...rest } = c;
+      return { ...rest, basePriceSar: base, priceSar: final };
     });
   const sort = s.default_sort || 'cheapest';
   if (sort === 'fastest') out.sort((a, b) => (a.days ?? 99) - (b.days ?? 99) || a.priceSar - b.priceSar);
@@ -78,7 +83,7 @@ app.post('/api/orders', asyncH(async (req, res) => {
   if (!b.itemDescription || b.itemDescription.length < 3) throw new Error('وصف الشحنة مطلوب.');
   if (!(Number(b.orderTotal) > 0)) throw new Error('قيمة الطلب يجب أن تكون أكبر من صفر.');
   if (!(Number(b.weightKg) > 0 && Number(b.weightKg) <= 30)) throw new Error('الوزن يجب أن يكون بين 0 و 30 كغ.');
-  if (!['Prepaid', 'COD', 'Bank'].includes(b.payment)) throw new Error('طريقة الدفع غير صحيحة.');
+  if (b.payment !== 'Prepaid') throw new Error('الدفع مسبق فقط — لا يوجد دفع عند الاستلام (COD) ولا دفع بنكي.');
   const result = await torod.createOrder({
     recipientName: b.recipientName,
     recipientPhone: to966(b.recipientPhone),
@@ -101,7 +106,7 @@ app.post('/api/couriers', asyncH(async (req, res) => {
   if (!b.orderId) throw new Error('رقم الطلب مطلوب.');
   const list = await torod.courierPartners(b.orderId, b.warehouse || torod.WAREHOUSE_DEFAULT, b.type || 'normal');
   if (!list.length) throw new Error('ردّ طرود على قائمة شركات الشحن ما فيه شركات متاحة للعرض لهذا الطلب.');
-  res.json({ ok: true, couriers: applyPricing(list, b.payment || 'Prepaid') });
+  res.json({ ok: true, couriers: applyPricing(list) });
 }));
 
 // Moyasar: create a test invoice, returns hosted payment URL.
@@ -135,20 +140,20 @@ app.get('/api/charges/tap/:id', asyncH(async (req, res) => {
   res.json({ ok: true, ...charge, paid: charge.status === 'CAPTURED' });
 }));
 
-// Ship: Prepaid requires a confirmed payment; COD ships immediately.
+// Ship: a confirmed payment is ALWAYS required before shipping
+// (Moyasar invoice status 'paid', or Tap charge status 'CAPTURED').
+// Prepaid only — there is no COD / immediate shipping path.
 app.post('/api/ship', asyncH(async (req, res) => {
   const b = req.body || {};
   if (!b.orderId || !b.courierPartnerId) throw new Error('رقم الطلب وشركة الشحن مطلوبان.');
-  if (b.payment === 'Prepaid') {
-    if (b.gateway === 'tap') {
-      if (!b.paymentId) throw new Error('رقم دفعة Tap مطلوب قبل الشحن.');
-      const c = await gw.getTapCharge(b.paymentId);
-      if (c.status !== 'CAPTURED') throw new Error('الدفع عبر Tap لم يتم تأكيده بعد — لا يمكن الشحن قبل تأكيد الدفع.');
-    } else {
-      if (!b.paymentId) throw new Error('رقم فاتورة ميسر مطلوب قبل الشحن.');
-      const inv = await gw.getMoyasarInvoice(b.paymentId);
-      if (inv.status !== 'paid') throw new Error('الدفع عبر ميسر لم يتم تأكيده بعد — لا يمكن الشحن قبل تأكيد الدفع.');
-    }
+  if (b.gateway === 'tap') {
+    if (!b.paymentId) throw new Error('رقم دفعة Tap مطلوب قبل الشحن.');
+    const c = await gw.getTapCharge(b.paymentId);
+    if (c.status !== 'CAPTURED') throw new Error('الدفع عبر Tap لم يتم تأكيده بعد — لا يمكن الشحن قبل تأكيد الدفع.');
+  } else {
+    if (!b.paymentId) throw new Error('رقم فاتورة ميسر مطلوب قبل الشحن.');
+    const inv = await gw.getMoyasarInvoice(b.paymentId);
+    if (inv.status !== 'paid') throw new Error('الدفع عبر ميسر لم يتم تأكيده بعد — لا يمكن الشحن قبل تأكيد الدفع.');
   }
   const shipped = await torod.shipOrder(b.orderId, b.warehouse || torod.WAREHOUSE_DEFAULT, Number(b.courierPartnerId), b.type || 'normal');
   if (!shipped.trackingId) throw new Error('طرود لم يرجع رقم تتبع للشحنة.');
@@ -158,7 +163,7 @@ app.post('/api/ship', asyncH(async (req, res) => {
   ).run(
     String(b.orderId), shipped.trackingId, b.courierName || '', Number(b.courierPartnerId),
     b.recipientName || '', b.recipientPhone || '', b.email || '', b.city || '', b.district || '',
-    b.address || '', b.itemDescription || '', Number(b.orderTotal || 0), b.payment || 'COD',
+    b.address || '', b.itemDescription || '', Number(b.orderTotal || 0), 'Prepaid',
     Number(b.weightKg || 0), Number(b.quotedPriceSar || 0), shipped.status,
     shipped.awsLabel, shipped.trackingUrl
   );
