@@ -34,7 +34,7 @@ test('health exposes the deployed revision and the homepage loads', async () => 
   assert.equal(health.mode, 'test');
   const home = await request('/');
   assert.equal(home.status, 200);
-  assert.match(await home.text(), /منصة الشحن/);
+  assert.match(await home.text(), /<title>بوليصات شحن للأفراد<\/title>/);
 });
 test('short admin passwords are rejected without creating an account or session', async () => {
   for (const password of ['', '12345']) {
