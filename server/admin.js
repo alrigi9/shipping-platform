@@ -3,7 +3,7 @@
  * Admin auth + config management.
  * Admin is NOT linked from any public page; it lives only on the hidden
  * route #/admin. First visit creates the owner password (PBKDF2, salted,
- * server-side only). Sessions use HttpOnly cookies and last 12h. All /api/admin/* routes except
+ * server-side only). Sessions use HttpOnly cookies and last 30 days. All /api/admin/* routes except
  * status/setup/login require a valid session. Legacy header tokens migrate to cookies.
  */
 const crypto = require('crypto');
@@ -13,7 +13,7 @@ const { db, getSetting, setSetting, getAllSettings } = require('./db');
 const torod = require('./torod');
 const gw = require('./gateways');
 
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 86400_000;
 const COOKIE=process.env.NODE_ENV==='production'?'__Host-shipping-admin':'shipping-admin';
 const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
 const fault=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -23,7 +23,7 @@ async function hashPassword(password,salt,version=2){
   return (await pbkdf2(password,salt,version===1?100000:220000,64,'sha512')).toString('hex');
 }
 function hasPassword(){return !!db.prepare('SELECT 1 FROM admin_auth WHERE id=1').get();}
-function cookie(res,token){res.cookie(COOKIE,token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:SESSION_TTL_MS});}
+function cookie(res,token,maxAge=SESSION_TTL_MS){res.cookie(COOKIE,token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge});}
 function tokenFor(req){const value=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);return value||req.headers['x-admin-token'];}
 function session(req){const token=tokenFor(req);if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return null;const hashed=digest(token),row=db.prepare('SELECT * FROM admin_sessions WHERE token=? AND token_hash_version=1').get(hashed);if(!row||new Date(row.expires_at)<=new Date())return null;return {token,hashed,row};}
 function authenticated(req){return !!session(req);}
@@ -47,10 +47,11 @@ async function login(password,res,otp){
 function logout(req,res){const token=tokenFor(req);if(typeof token==='string')db.prepare('DELETE FROM admin_sessions WHERE token=?').run(digest(token));res.clearCookie(COOKIE,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/'});}
 function requireSession(req,res,next){
   const current=session(req);if(!current)return res.status(401).json({ok:false,error:'انتهت الجلسة أو غير صالحة — سجل دخول الأدمن.'});
-  if(req.headers['x-admin-token'])cookie(res,current.token); // Upgrade an existing browser session once.
+  if(req.headers['x-admin-token'])cookie(res,current.token,Date.parse(current.row.expires_at)-Date.now()); // Upgrade an existing browser session once.
   req.adminActor=current.hashed.slice(0,16);
-  const sensitive=/^\/api\/admin\/(?:torod|moyasar|settings|fees|couriers|webhooks|security|label-branding|orders\/[^/]+\/(?:refund|cancel|ship|attach-invoice))/.test(req.originalUrl);
-  if(sensitive&&!['GET','HEAD'].includes(req.method)&&Date.now()-Date.parse(current.row.created_at.replace(' ','T')+'Z')>15*60_000)return res.status(403).json({ok:false,error:'سجّل دخول الإدارة مجددًا لتأكيد هويتك قبل هذه العملية الحساسة.'});
+  req.adminSessionHash=current.hashed;
+  const sensitive=/^\/api\/admin\/(?:authentica|sessions|torod|moyasar|settings|fees|couriers|webhooks|security|label-branding|orders\/[^/]+\/(?:refund|cancel|ship|attach-invoice))/.test(req.originalUrl);
+  if(sensitive&&!['GET','HEAD'].includes(req.method)&&Date.now()-Date.parse(current.row.created_at.replace(' ','T')+'Z')>15*60_000)return res.status(403).json({ok:false,error:'أكد هويتك من حماية الإدارة ← تأكيد الهوية، ثم أعد هذه العملية الحساسة.'});
   const mustChange=db.prepare('SELECT must_change_password FROM admin_auth WHERE id=1').get()?.must_change_password;
   if(mustChange&&!['GET','HEAD'].includes(req.method)&&!req.originalUrl.split('?')[0].endsWith('/change-password'))return res.status(403).json({ok:false,error:'حدّث كلمة مرور الأدمن إلى عبارة من 15 حرفًا على الأقل قبل تعديل النظام.'});
   next();

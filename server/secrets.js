@@ -33,7 +33,7 @@ function migrate(db){
       const row=db.prepare('SELECT * FROM '+table+' WHERE id=1').get();if(!row)continue;
       for(const column of columns){const value=row[column],context=table+'.'+column;if(value&&!String(value).startsWith(PREFIX))db.prepare('UPDATE '+table+' SET '+column+'=? WHERE id=1').run(seal(value,context));else if(value)open(value,context);}
     }
-    for(const name of ['moyasar_webhook_secret','moyasar_webhook_verification','admin_totp_secret','admin_totp_pending','admin_recovery_codes']){
+    for(const name of ['moyasar_webhook_secret','moyasar_webhook_verification','admin_totp_secret','admin_totp_pending','admin_recovery_codes','authentica_token']){
       const row=db.prepare('SELECT value FROM settings WHERE key=?').get(name);if(row?.value&&!row.value.startsWith(PREFIX))db.prepare('UPDATE settings SET value=? WHERE key=?').run(seal(row.value,'settings.'+name),name);else if(row?.value)open(row.value,'settings.'+name);
     }
   }).immediate();

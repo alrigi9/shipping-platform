@@ -91,6 +91,7 @@ app.get('/api/address/lookup', (req, res) => res.status(410).json({
   ok: false, error: 'البحث بالعنوان المختصر غير متاح حاليًا. أدخل المدينة والحي والعنوان يدويًا.',
 }));
 
+require('./customer-auth').mount(app,asyncH);
 require('./checkout').mount(app, asyncH, applyPricing);
 app.use('/api/webhooks',limit(120,60_000,600));
 require('./lifecycle-routes').publicRoutes(app,asyncH);
@@ -98,11 +99,7 @@ require('./lifecycle-routes').publicRoutes(app,asyncH);
 // ---------- Admin API ----------
 app.get('/api/admin/status', (req, res) => res.json({ ok: true, hasPassword: admin.hasPassword(), authenticated:admin.authenticated(req),mfaEnabled:require('./admin-factor').enabled(), mode: gw.APP_MODE }));
 
-// First-time admin setup works directly from #/admin while no password
-// exists yet — no setup link/token is required. The setup is one-time-only:
-// once a password exists, this route refuses (409) and the owner must log
-// in and change it from inside Admin. Short/empty passwords are rejected
-// by setupPassword with a clear Arabic message. Attempts are rate-limited.
+// Initial setup requires the private server setup token and closes after the account exists.
 app.post('/api/admin/setup', asyncH(async (req, res) => {
   if (admin.hasPassword()) {
     return res.status(409).json({ ok: false, error: 'تم إعداد حساب الأدمن مسبقاً — سجل دخولك لتغيير كلمة المرور من داخل الأدمن.' });
@@ -127,7 +124,9 @@ app.use('/api/admin',(req,res,next)=>{
   if(!['GET','HEAD'].includes(req.method))res.on('finish',()=>{try{db.prepare('INSERT INTO admin_audit(actor,action,target,status) VALUES(?,?,?,?)').run(req.adminActor||'admin',req.method,target,res.statusCode);}catch{console.error('[audit] Could not record admin action');}});
   next();
 });
+app.post('/api/admin/reauth',limit(5,15*60_000,30),asyncH(async(req,res)=>{if(!await admin.verifyPassword(req.body?.password))return res.status(401).json({ok:false,error:'كلمة المرور غير صحيحة.'});const factor=require('./admin-factor');if(factor.enabled()&&!factor.verify(req.body?.otp))return res.status(401).json({ok:false,error:'رمز التحقق الإضافي غير صحيح.'});db.prepare("UPDATE admin_sessions SET created_at=datetime('now') WHERE token=?").run(req.adminSessionHash);res.json({ok:true});}));
 app.get('/api/admin/audit',(req,res)=>res.json({ok:true,events:db.prepare('SELECT * FROM admin_audit ORDER BY id DESC LIMIT 100').all()}));
+require('./authentica-routes')(app,asyncH);
 require('./lifecycle-routes').adminRoutes(app,asyncH);
 app.get('/api/admin/security',(req,res)=>res.json({ok:true,mfaEnabled:require('./admin-factor').enabled(),mustChangePassword:!!db.prepare('SELECT must_change_password FROM admin_auth WHERE id=1').get()?.must_change_password}));
 app.post('/api/admin/security/enroll',limit(5,15*60_000,20),asyncH(async(req,res)=>{

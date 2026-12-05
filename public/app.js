@@ -121,6 +121,7 @@ async function createOrderAndShowCouriers(order, errorEl, inChat) {
   hideError(errorEl);
   try {
     await sessionReady;
+    if(window.ensureCustomerVerification&&!await window.ensureCustomerVerification(order.senderPhone))return;
     const fingerprint=JSON.stringify(order);
     if(!state.requestId||state.requestHash!==fingerprint){state.requestId=requestKey();state.requestHash=fingerprint;saveFlow();}
     const res = await api('/api/orders', { method: 'POST', headers:{'Idempotency-Key':state.requestId}, body: JSON.stringify(order) });
@@ -724,7 +725,7 @@ document.getElementById('adminLoginBtn').addEventListener('click', async () => {
     document.getElementById('adminPass').value='';document.getElementById('adminOtp').value='';await loadAdmin();if(r.mustChangePassword){show(document.getElementById('adminChangeBox'));showAdminError('حدّث كلمة المرور إلى عبارة طويلة من 15 حرفًا على الأقل قبل تعديل الإعدادات.');}
   } catch (e) { showAdminError(e.message); }
 });
-function clearAdminSecrets(){for(const id of ['adminNewPass','adminSetupToken','adminPass','adminOtp','adminCurrentPass','adminNextPass','factorPassword','factorSecret','factorOtp','factorCodes','torodClientId','torodClientSecret','moyasarPk','moyasarSk','webhookSecretValue']){const el=document.getElementById(id);if(el)el.value='';}}
+function clearAdminSecrets(){for(const id of ['adminNewPass','adminSetupToken','adminPass','adminOtp','adminCurrentPass','adminNextPass','authenticaToken','authenticaCode','adminReauthPassword','adminReauthOtp','factorPassword','factorSecret','factorOtp','factorCodes','torodClientId','torodClientSecret','moyasarPk','moyasarSk','webhookSecretValue']){const el=document.getElementById(id);if(el)el.value='';}}
 window.addEventListener('pagehide',clearAdminSecrets);
 document.getElementById('adminLogoutBtn').addEventListener('click', async () => {
   clearAdminSecrets();

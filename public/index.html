@@ -176,6 +176,12 @@
   .saved-key bdi { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:17px; letter-spacing:1px; }
   .wallet-balance strong,.wallet-metrics strong { unicode-bidi:isolate; font-variant-numeric:tabular-nums; }
   .wallet-balance strong { font-size:clamp(28px,7vw,38px); letter-spacing:-.5px; }
+  .otp-check { display:flex; align-items:center; gap:10px; margin:18px 0; } .otp-check input { width:22px; height:22px; flex-shrink:0; margin:0; }
+  .otp-balance { font-size:18px; } .otp-balance strong { font-size:34px; color:#0b6e4f; }
+  .otp-event { border:1px solid #dce6e0; padding:12px; border-radius:10px; margin:10px 0; overflow-wrap:anywhere; } .otp-event p { margin:5px 0; }
+  .customer-account-bar { display:flex; align-items:center; flex-wrap:wrap; gap:16px; margin-top:12px; } .admin-mode .customer-account-bar { display:none; }
+  #customerOtpDialog { box-sizing:border-box; width:calc(100% - 32px); max-width:430px; max-height:85dvh; overflow:auto; border:1px solid #dce6e0; border-radius:18px; padding:24px; color:#173e32; }
+  #customerOtpDialog::backdrop { background:rgba(15,35,30,.5); } .otp-close { float:left; font-size:24px; padding:0 12px; } #customerOtpMessage { white-space:pre-line; }
 </style>
 </head>
 <body>
@@ -184,6 +190,7 @@
     <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5v8l-9 5-9-5V8l9-5Z"/><path d="m3 8 9 5 9-5M12 13v8M7.5 5.5l9 5v4"/></svg></span>
     <div><h1>خدمات الشحن للأفراد</h1><p>قارن الأسعار، واختر ما يناسب شحنتك.</p></div>
   </a>
+<div id="customerAccountBar" class="customer-account-bar hidden"><button id="customerLogin" class="secondary">تسجيل الدخول</button><a id="customerOrdersLink" href="#/orders" class="hidden">طلباتي</a></div>
 </header>
 <div class="banner" id="serviceStatus"><span class="launch-badge">قريبًا</span><span>نستعد لإطلاق الخدمة</span></div>
 
@@ -321,6 +328,7 @@
           <button class="nav-item active" data-admin-tab="shipments">الشحنات</button>
           <button class="nav-item" data-admin-tab="torod">ربط طرود</button>
           <button class="nav-item" data-admin-tab="moyasar">ربط ميسر</button>
+          <button class="nav-item" data-admin-tab="authentica">ربط Authentica</button>
           <div class="nav-bottom">
             <button class="nav-item" data-admin-tab="security">حماية الإدارة</button>
             <button class="nav-item" id="adminChangePassBtn">تغيير كلمة المرور</button>
@@ -333,8 +341,29 @@
             <label>كلمة المرور الجديدة</label><input id="adminNextPass" type="password" autocomplete="new-password">
             <button class="primary" id="adminChangeSubmit">حفظ كلمة المرور الجديدة</button>
           </div>
+          <section data-admin-panel="authentica" class="hidden">
+            <h2>ربط Authentica</h2><p class="hint">التحقق برسائل SMS فقط. حفظ التوكن والتحقق من الاتصال لا يرسلان رسالة.</p>
+            <div id="authenticaMessage" role="status"></div>
+            <div class="settings-box"><h3>بيانات الربط</h3><p id="authenticaStatus"></p>
+              <label for="authenticaToken">توكن التطبيق</label><div class="saved-key" id="authenticaTokenSaved"></div><input id="authenticaToken" type="password" autocomplete="new-password" dir="ltr">
+              <label for="authenticaTemplate">رقم قالب SMS</label><input id="authenticaTemplate" type="number" min="1" step="1" value="1" inputmode="numeric"><p class="hint">اختر رقم القالب من لوحة Authentica. لغة الرسالة تتبع القالب المختار.</p>
+              <label for="authenticaLimit">الحد الأعلى لمحاولات الإرسال خلال 24 ساعة</label><input id="authenticaLimit" type="number" min="1" max="1000" value="100" inputmode="numeric">
+              <label class="otp-check"><input id="authenticaEnabled" type="checkbox"> تفعيل التحقق بالجوال للعملاء</label><p class="hint">يتطلب نجاح تجربة إرسال الرمز والتحقق منه. تغيير التوكن أو القالب يتطلب اختبار الربط مجددًا.</p>
+              <button id="authenticaSave" type="button" class="primary">حفظ والتحقق من الاتصال</button><button id="authenticaClear" type="button" class="secondary">حذف الربط وإيقاف إرسال العملاء</button>
+            </div>
+            <div class="settings-box"><div class="section-heading"><h3>رصيد الرسائل</h3><button id="authenticaBalanceBtn" class="secondary">تحديث الرصيد</button></div><p class="otp-balance"><strong id="authenticaBalance" dir="ltr">—</strong> وحدة رصيد</p><p id="authenticaBalanceTime" class="hint"></p><p class="hint">الرصيد حسب Authentica، وليس بالريال. تتبع تكلفة كل رسالة وفاتورتها من حسابك لدى المزود.</p></div>
+            <div class="settings-box"><h3>اختبار إرسال SMS</h3><label for="authenticaPhone">رقم جوالك للاختبار</label><div class="phone-field"><span class="phone-prefix">+966</span><input id="authenticaPhone" inputmode="numeric" type="tel" maxlength="9" placeholder="5xxxxxxxx" dir="ltr"></div>
+              <label class="otp-check"><input id="authenticaConfirmCost" type="checkbox"> أعلم أن الاختبار يرسل رسالة فعلية ويستهلك رصيدًا</label>
+              <button id="authenticaSend" class="secondary">إرسال رمز اختبار</button><p id="authenticaTestStatus" role="status"></p>
+              <label for="authenticaCode">رمز التحقق الذي وصلك</label><input id="authenticaCode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" dir="ltr"><button id="authenticaVerify" class="primary">التحقق من رمز الاختبار</button>
+            </div>
+            <div class="settings-box"><h3>استهلاك OTP</h3><div id="authenticaStats" class="finance-totals"></div><p class="hint">العدادات تخص الرسائل الصادرة من هذا الموقع منذ الربط. قبول الإرسال لا يعني تأكيد وصول الرسالة. حد الرقم: 3 محاولات خلال 24 ساعة، وبين الرسائل دقيقة؛ لا إعادة إرسال تلقائية.</p>
+              <form id="authenticaSearch" class="search-row"><input id="authenticaSearchPhone" type="search" placeholder="بحث برقم الجوال" aria-label="بحث سجل الرسائل"><button class="secondary">بحث وتحديث</button></form>
+              <div id="authenticaEvents"></div><div class="pagination"><button id="authenticaPrev" class="secondary">السابق</button><span id="authenticaPage"></span><button id="authenticaNext" class="secondary">التالي</button></div>
+            </div>
+          </section>
           <section data-admin-panel="security" class="hidden">
-            <h2>حماية الإدارة</h2><p id="adminFactorStatus" role="status"></p>
+            <h2>حماية الإدارة</h2><div class="settings-box"><h3>الجلسات المحفوظة</h3><p>جلسة الإدارة 30 يومًا، والعميل 90 يومًا. تسجيل الخروج أو إلغاء الجلسة ينهي الوصول قبل ذلك. تطبيق تحقق الإدارة لا يستهلك رسائل SMS.</p><p id="adminSessionCount"></p><button id="adminRevokeOthers" class="secondary">تسجيل خروج جلسات الإدارة الأخرى</button><details><summary>تأكيد الهوية لتعديل الإعدادات الحساسة</summary><label for="adminReauthPassword">كلمة المرور</label><input id="adminReauthPassword" type="password" autocomplete="current-password"><label for="adminReauthOtp">رمز تطبيق التحقق أو الاستعادة، إن كان مفعّلًا</label><input id="adminReauthOtp" autocomplete="one-time-code"><button id="adminReauth" class="secondary">تأكيد الهوية</button><p class="hint">يسمح بالتعديلات الحساسة لمدة 15 دقيقة دون تسجيل خروج.</p></details></div><p id="adminFactorStatus" role="status"></p>
             <div id="adminFactorSetup"><p class="hint">اربط تطبيق تحقق لحماية دخول الإدارة. لن يُفعّل حتى تؤكد رمز التطبيق وتحفظ رموز الاستعادة.</p>
             <label for="factorPassword">كلمة المرور الحالية</label><input id="factorPassword" type="password" autocomplete="current-password">
             <button class="secondary" id="factorBegin">بدء ربط تطبيق التحقق</button>
@@ -416,9 +445,12 @@
 <button class="chat-launcher" id="chatLauncher" type="button" aria-label="فتح المحادثة" aria-controls="view-chat" aria-expanded="false" title="مساعد الشحن">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg>
 </button>
+<dialog id="customerOtpDialog" aria-labelledby="customerOtpTitle"><form method="dialog"><button class="secondary otp-close" aria-label="إغلاق التحقق">×</button></form><h2 id="customerOtpTitle">تأكيد رقم الجوال</h2><p>نحتفظ بتسجيل دخولك على هذا الجهاز لمدة تصل إلى 90 يومًا لتقليل رسائل التحقق.</p><label for="customerOtpPhone">رقم الجوال</label><div class="phone-field"><span class="phone-prefix">+966</span><input id="customerOtpPhone" type="tel" inputmode="numeric" maxlength="9" placeholder="5xxxxxxxx" dir="ltr"></div><button id="customerOtpSend" class="primary">إرسال رمز التحقق</button><div id="customerOtpCodeBox" class="hidden"><label for="customerOtpCode">رمز التحقق</label><input id="customerOtpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" dir="ltr"><button id="customerOtpVerify" class="primary">تأكيد ومتابعة</button></div><p id="customerOtpMessage" role="status"></p><div id="customerLogoutBox" class="hidden"><button id="customerLogout" class="secondary">تسجيل الخروج من هذا الجهاز</button><button id="customerLogoutAll" class="secondary">تسجيل الخروج من كل الأجهزة</button></div></dialog>
 <script src="/app.js"></script>
 <script src="/admin-ui.js"></script>
 <script src="/order-statuses.js"></script>
 <script src="/orders-ui.js"></script>
+<script src="/authentica-ui.js"></script>
+<script src="/customer-auth.js"></script>
 </body>
 </html>

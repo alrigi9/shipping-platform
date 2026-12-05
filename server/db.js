@@ -173,7 +173,7 @@ CREATE TABLE IF NOT EXISTS rate_limits(bucket TEXT PRIMARY KEY,used INTEGER NOT 
 // Secrets are protected with a key mounted separately from the database.
 require('./secrets').migrate(db);
 for (const file of [dbPath,dbPath+'-wal',dbPath+'-shm']) { try { fs.chmodSync(file,0o600); } catch(e) { if(e.code!=='ENOENT')throw e; } }
-const protectedSettings=new Set(['moyasar_webhook_secret','moyasar_webhook_verification','admin_totp_secret','admin_totp_pending','admin_recovery_codes']);
+const protectedSettings=new Set(['moyasar_webhook_secret','moyasar_webhook_verification','admin_totp_secret','admin_totp_pending','admin_recovery_codes','authentica_token']);
 
 // ---- settings helpers (defaults match the tested prototype) ----
 const DEFAULT_SETTINGS = {

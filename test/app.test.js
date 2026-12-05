@@ -706,3 +706,85 @@ test('legacy admin sessions migrate once and stored hashes cannot authenticate',
   const check=`const assert=require('assert/strict'),a=require('./server/admin'),{db}=require('./server/db');const stored=db.prepare('SELECT token,token_hash_version FROM admin_sessions').get();assert.equal(stored.token_hash_version,1);assert.equal(a.authenticated({headers:{'x-admin-token':'c'.repeat(64)}}),true);assert.equal(a.authenticated({headers:{'x-admin-token':stored.token}}),false);console.log('migrated');db.close();`;
   for(let i=0;i<2;i++)assert.equal(execFileSync(process.execPath,['-e',check],{env,encoding:'utf8'}).trim(),'migrated');
 });
+
+test('Authentica encrypts configuration, gates activation, budgets sends and never retries an ambiguous send',()=>{
+ const script=`
+ const assert=require('node:assert/strict'),crypto=require('node:crypto'),a=require('./server/authentica'),{db,getSetting}=require('./server/db');
+ let sends=0,mode='ok';
+ global.fetch=async(url,options)=>{assert.ok(url.startsWith('https://api.authentica.sa/api/v2/'));assert.equal(options.redirect,'error');const body=JSON.parse(options.body||'{}');if(url.endsWith('/balance'))return {ok:options.headers['X-Authorization']!=='rejected-token',status:401,json:async()=>({success:true,data:{balance:100}})};if(url.endsWith('/send-otp')){sends++;assert.equal(body.method,'sms');assert.equal(body.template_id,31);assert.equal(body.phone.startsWith('+9665'),true);assert.equal(body.email,undefined);if(mode==='unknown')throw new Error('fixture timeout');return {ok:true,json:async()=>({success:true,data:null})};}return {ok:true,json:async()=>({status:body.otp==='123456'})};};
+ (async()=>{
+  await a.save({token:'fixture-api-token',templateId:31,dailyLimit:10});assert.match(db.prepare("SELECT value FROM settings WHERE key='authentica_token'").get().value,/^enc:v1:/);assert.equal(getSetting('authentica_token'),'fixture-api-token');assert.equal(JSON.stringify(a.view()).includes('fixture-api-token'),false);
+  await assert.rejects(a.save({token:'rejected-token',templateId:31,dailyLimit:10}));assert.equal(getSetting('authentica_token'),'fixture-api-token');
+  await assert.rejects(a.save({templateId:31,dailyLimit:10,enabled:true}));
+  await assert.rejects(a.send({number:'551234567',purpose:'customer',binding:'x',ip:'1',requestId:crypto.randomUUID()}));assert.equal(sends,0);
+  const input={number:'551234567',purpose:'admin_test',binding:'admin',ip:'1',requestId:crypto.randomUUID()};const event=await a.send(input);await a.send(input);assert.equal(sends,1);
+  await assert.rejects(a.send({...input,requestId:crypto.randomUUID()}),e=>e.status===429);
+  await assert.rejects(a.verify({id:event.challengeId,otp:'123456',binding:'other',purpose:'admin_test'}));
+  await assert.rejects(a.verify({id:event.challengeId,otp:'000000',binding:'admin',purpose:'admin_test'}));
+  await a.verify({id:event.challengeId,otp:'123456',binding:'admin',purpose:'admin_test'});assert.equal(a.config().tested,true);
+  await assert.rejects(a.verify({id:event.challengeId,otp:'123456',binding:'admin',purpose:'admin_test'}));
+  await a.save({templateId:31,dailyLimit:10,enabled:true});assert.equal(a.config().enabled,true);
+  mode='unknown';const timeout={...input,number:'551234568',requestId:crypto.randomUUID()};await assert.rejects(a.send(timeout));const retry=await a.send(timeout);assert.equal(sends,2);assert.equal(retry.status,'unknown');
+  const rows=a.history().rows;assert.equal(rows.length,2);assert.equal(JSON.stringify(rows).includes('123456"'),false);assert.equal(a.history().stats.verified,1);
+  await a.save({templateId:31,dailyLimit:2,enabled:true});await assert.rejects(a.send({...input,number:'551234569',requestId:crypto.randomUUID()}),e=>e.status===429);assert.equal(sends,2);
+  await assert.rejects(a.save({templateId:2,dailyLimit:10,enabled:true}));await a.save({templateId:2,dailyLimit:10,enabled:false});assert.equal(a.config().tested,false);assert.equal(a.config().enabled,false);
+  const competing=await Promise.allSettled([a.save({token:'concurrent-token-a',templateId:2,dailyLimit:10}),a.save({token:'concurrent-token-b',templateId:2,dailyLimit:10})]);assert.equal(competing.filter(r=>r.status==='fulfilled').length,1);assert.equal(competing.filter(r=>r.status==='rejected')[0].reason.status,409);console.log('authentica-pass');db.close();
+ })().catch(e=>{console.error(e);process.exit(1)});`;
+ assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'otp-provider.db')},encoding:'utf8'}),/authentica-pass/);
+});
+
+test('customer OTP sessions are bound, persistent and revocable; sessions reuse OTP and do not claim historical phone orders',()=>{
+ const script=`
+ const assert=require('node:assert/strict'),crypto=require('node:crypto'),app=require('./server/app'),otp=require('./server/authentica'),auth=require('./server/customer-auth'),{db,setSetting}=require('./server/db');
+ const realFetch=global.fetch;let sends=0,verifies=0;
+ global.fetch=async(url,options)=>{if(!String(url).startsWith('https://api.authentica.sa/'))return realFetch(url,options);const b=JSON.parse(options.body||'{}');if(url.endsWith('/send-otp')){sends++;return{ok:true,json:async()=>({success:true})};}if(url.endsWith('/verify-otp')){verifies++;return{ok:true,json:async()=>({status:b.otp==='123456'})};}return{ok:true,json:async()=>({success:true,data:{balance:100}})};};
+ const server=app.listen(0,'127.0.0.1',async()=>{try{
+ const call=async(route,body,cookie='')=>{const r=await fetch('http://127.0.0.1:'+server.address().port+route,{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{'Content-Type':'application/json',cookie}});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0],rawCookie:r.headers.get('set-cookie')};};
+ await otp.save({token:'fixture-api-token',templateId:1,dailyLimit:100});setSetting('authentica_tested','true');await otp.save({templateId:1,dailyLimit:100,enabled:true});
+ const first=await call('/api/customer/session'),second=await call('/api/customer/session');assert.equal(first.body.authenticated,false);
+ const send=await call('/api/customer/otp/send',{phone:'551234567',requestId:crypto.randomUUID()},first.cookie);assert.equal(send.status,200);
+ const body={challengeId:send.body.challengeId,otp:'123456'};
+ assert.equal((await call('/api/customer/otp/verify',body,second.cookie)).status,400);assert.equal(verifies,0);
+ const login=await call('/api/customer/otp/verify',body,first.cookie);assert.equal(login.status,200);assert.match(login.rawCookie,/Max-Age=7776000/);assert.match(login.rawCookie,/HttpOnly/);assert.match(login.rawCookie,/SameSite=Strict/);
+ const token=login.cookie.split('=')[1];assert.equal(db.prepare('SELECT 1 FROM customer_sessions WHERE token_hash=?').get(token),undefined);
+ assert.equal((await call('/api/customer/session',undefined,login.cookie)).body.authenticated,true);
+ const reused=await call('/api/customer/otp/send',{phone:'551234567',requestId:crypto.randomUUID()},login.cookie);assert.equal(reused.body.authenticated,true);assert.equal(sends,1);
+ auth.assertSender({headers:{cookie:login.cookie}},'0551234567');assert.throws(()=>auth.assertSender({headers:{cookie:login.cookie}},'0551234568'));
+ const account=auth.session({headers:{cookie:login.cookie}});assert.equal(account.phone,'+966551234567');assert.notEqual(account.owner_hash,crypto.createHash('sha256').update(account.phone).digest('hex'));
+ const guestToken='a'.repeat(64),guestHash=otp.hash(guestToken);db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state) VALUES('legacy-phone-order',?,?,'','created')").run(guestHash,JSON.stringify({sender:{phone:'0551234567'}}));assert.equal((await call('/api/orders/legacy-phone-order',undefined,login.cookie)).status,404);assert.equal((await call('/api/orders/legacy-phone-order',undefined,login.cookie+'; shipping='+guestToken)).status,200);
+ db.prepare('UPDATE otp_events SET created_at=created_at-61000').run();const newSend=await call('/api/customer/otp/send',{phone:'551234567',requestId:crypto.randomUUID()},second.cookie);const login2=await call('/api/customer/otp/verify',{challengeId:newSend.body.challengeId,otp:'123456'},second.cookie);assert.equal(login2.status,200);assert.equal(auth.session({headers:{cookie:login2.cookie}}).owner_hash,account.owner_hash);
+ await call('/api/customer/logout',{all:true},login.cookie);assert.equal((await call('/api/customer/session',undefined,login2.cookie)).body.authenticated,false);
+ const stale=crypto.randomBytes(32).toString('hex');db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(otp.hash(stale),account.account_id,1,1,Date.now()-1);assert.equal(auth.session({headers:{cookie:'shipping-customer='+stale}}),null);
+ console.log('customer-auth-pass');server.close(()=>{db.close();});
+ }catch(e){console.error(e);process.exit(1)}});`;
+ assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'otp-customer.db')},encoding:'utf8'}),/customer-auth-pass/);
+});
+
+test('admin sessions persist 30 days, sensitive changes still need reauthentication and other sessions can be revoked',()=>{
+ const script=`
+ const assert=require('node:assert/strict'),app=require('./server/app'),{db}=require('./server/db');
+ const server=app.listen(0,'127.0.0.1',async()=>{try{
+ const call=async(route,body,cookie='')=>{const r=await fetch('http://127.0.0.1:'+server.address().port+route,{...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),headers:{'Content-Type':'application/json',cookie}});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0],rawCookie:r.headers.get('set-cookie')};};
+ const password='fixture-long-admin-password';const setup=await call('/api/admin/setup',{password,setupToken:process.env.ADMIN_SETUP_TOKEN});assert.match(setup.rawCookie,/Max-Age=2592000/);const another=await call('/api/admin/login',{password});assert.equal((await call('/api/admin/sessions',undefined,setup.cookie)).body.sessions.length,2);
+ db.prepare("UPDATE admin_sessions SET created_at=datetime('now','-1 day')").run();assert.equal((await call('/api/admin/authentica',{},setup.cookie)).status,403);assert.equal((await call('/api/admin/sessions',undefined,setup.cookie)).status,200);
+ assert.equal((await call('/api/admin/reauth',{password:'wrong'},setup.cookie)).status,401);assert.equal((await call('/api/admin/reauth',{password},setup.cookie)).status,200);
+ assert.equal((await call('/api/admin/sessions/revoke-others',{},setup.cookie)).status,200);assert.equal((await call('/api/admin/sessions',undefined,another.cookie)).status,401);assert.equal((await call('/api/admin/sessions',undefined,setup.cookie)).body.sessions.length,1);
+ console.log('remembered-admin-pass');server.close(()=>db.close());
+ }catch(e){console.error(e);process.exit(1)}});`;
+ assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'remembered-admin.db')},encoding:'utf8'}),/remembered-admin-pass/);
+});
+
+test('OTP verification enforces expiry, five attempts, concurrent send reservation and cross-purpose isolation',()=>{
+ const script=`
+ const assert=require('node:assert/strict'),crypto=require('node:crypto'),a=require('./server/authentica'),{db,setSetting}=require('./server/db');let sent=0,checked=0;
+ global.fetch=async(url,options)=>{if(url.endsWith('/balance'))return{ok:true,json:async()=>({success:true,data:{balance:100}})};if(url.endsWith('/send-otp')){sent++;await new Promise(r=>setTimeout(r,20));return{ok:true,json:async()=>({success:true})};}checked++;return{ok:true,json:async()=>({status:JSON.parse(options.body).otp==='123456'})};};
+ (async()=>{await a.save({token:'fixture-only-token',templateId:1,dailyLimit:50});setSetting('authentica_tested','true');await a.save({templateId:1,dailyLimit:50,enabled:true});
+ const input={number:'555111111',purpose:'customer',binding:'device',ip:'fixture',requestId:crypto.randomUUID()};const results=await Promise.all([a.send(input),a.send(input)]);assert.equal(sent,1);assert.equal(results[0].challengeId,results[1].challengeId);const v={id:results[0].challengeId,otp:'000000',binding:'device',purpose:'customer'};
+ await assert.rejects(a.verify({...v,purpose:'admin_test',otp:'123456'}));assert.equal(checked,0);
+ for(let i=0;i<5;i++)await assert.rejects(a.verify(v));await assert.rejects(a.verify({...v,otp:'123456'}),e=>e.status===429);assert.equal(checked,5);
+ const other=await a.send({...input,number:'555111112',requestId:crypto.randomUUID()});db.prepare('UPDATE otp_events SET expires_at=? WHERE id=?').run(Date.now()-1,other.challengeId);await assert.rejects(a.verify({...v,id:other.challengeId,otp:'123456'}));assert.equal(checked,5);
+ for(let i=0;i<2;i++){db.prepare('UPDATE otp_events SET created_at=created_at-61000 WHERE phone=?').run('+966555111111');await a.send({...input,requestId:crypto.randomUUID()});}
+ db.prepare('UPDATE otp_events SET created_at=created_at-61000 WHERE phone=?').run('+966555111111');await assert.rejects(a.send({...input,requestId:crypto.randomUUID()}),e=>e.status===429);
+ assert.equal(JSON.stringify(a.history()).includes('fixture-only-token'),false);console.log('otp-limits-pass');db.close();})().catch(e=>{console.error(e);process.exit(1)});`;
+ assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'otp-limits.db')},encoding:'utf8'}),/otp-limits-pass/);
+});

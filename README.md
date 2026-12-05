@@ -178,7 +178,10 @@ an `ADMIN_SETUP_TOKEN` supplied privately by the operator. Never reopen anonymou
 
 In **حماية الإدارة**, enroll a TOTP authenticator and confirm its code before enabling it.
 Activation revokes previous sessions and displays one-use recovery codes once.
-Keep those codes offline or in a password manager. SMS account login is not installed yet.
+Keep those codes offline or in a password manager. Administrator login uses passwords and
+optional TOTP, not paid SMS. New admin sessions last 30 days; sensitive writes require
+reauthentication within 15 minutes. Use the security panel to reauthenticate without logging
+out and to revoke other sessions. Older sessions retain their original expiry.
 
 Install `ops/backup-server.sh`, `ops/backup-crypto.cjs` and the backup systemd units for
 15-minute encrypted local backups. `/etc/shipping-platform/backup.key` is a separate
@@ -194,3 +197,42 @@ identifiers. Customer cancellation endpoints reject requests; cancellation/refun
 administrator operations. The waybill button is hidden while branding approval is pending.
 Production dependency audits block high/critical advisories in CI, with weekly dependency
 update proposals. Browser headers restrict scripts to this origin and prevent framing.
+
+
+## Authentica SMS and remembered customers
+
+Open **ربط Authentica** in Admin. Enter the application token and SMS template ID from
+Authentica, then save and verify the balance connection. The token is encrypted as a
+protected setting and only its last four characters are returned to the browser.
+Balance is provider credits, not SAR. Saving, balance refresh and browsing logs send no SMS.
+
+Use your own phone for an explicit, chargeable test send and enter the received OTP.
+Only after a successful send/verify test can customer verification be enabled and saved.
+Changing the token or template invalidates pending challenges and requires a new test.
+Removing the integration disables new SMS, preserves audit history and does not delete orders.
+There is no automatic fallback channel: requests explicitly use `method: "sms"`.
+
+Customers open the shipment form directly, with optional login in the header. Before a
+new order is created, the enabled integration requires verification of the sender phone.
+The form is retained while the verification dialog is open; SMS is only sent by clicking
+its send button. A verified customer session lasts up to 90 days and skips SMS for the
+same sender phone. Sessions use HttpOnly/Secure production cookies and hashed server tokens,
+survive application redeploys, and support current-device or all-device logout.
+Existing guest orders remain accessible using the original browser cookie; they are never
+claimed merely because their sender phone matches a newly verified account. Authenticated
+new orders belong to the verified account, so that account can access them after another
+verified login. Saved address books and merchant roles remain future features.
+
+Limits apply transactionally in SQLite before sending: rolling 24-hour global budget
+(default 100 attempts, configurable 1–1000), three sends per phone per 24 hours, a 60-second
+phone cooldown and ten sends per IP per hour. Repeated request IDs do not issue another
+provider call, including after a timeout. Failed/unknown sends count against the budget
+conservatively. Codes are never logged or stored; challenges expire in five minutes and
+allow five verification calls, are bound to browser/admin session and purpose, and are
+consumed once. Confirm compatible OTP expiry and SMS template settings in Authentica.
+
+The admin history records local request ID, destination, template, purpose, timestamp,
+send status, verification outcome/attempts and a sanitized error category. Provider
+acceptance is not proof of SMS delivery. Statistics cover requests made by this application,
+not all historical usage of the Authentica account; individual billed costs/delivery receipts
+are not returned by the documented send endpoint. No production test SMS is sent by CI.

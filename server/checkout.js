@@ -9,17 +9,19 @@ const wallet = require('./wallet');
 const {SHIPPING_EMAIL} = require('./contact');
 const COOKIE = process.env.NODE_ENV === 'production' ? '__Host-shipping' : 'shipping';
 const fail = (message, status = 400) => { const e = new Error(message); e.status = status; throw e; };
-function owner(req, res, create = false) {
+function guestOwner(req, res, create = false) {
   let token = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
   if (!/^[a-f0-9]{64}$/.test(token || '')) {
     if (!create) return null;
     token = crypto.randomBytes(32).toString('hex');
-    res.cookie(COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: 30 * 86400_000 });
+    res.cookie(COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: 90 * 86400_000 });
   }
   return crypto.createHash('sha256').update(token).digest('hex');
 }
+function owner(req,res,create=false){return require('./customer-auth').session(req)?.owner_hash||guestOwner(req,res,create);}
+function ownerHashes(req,res){return [owner(req,res)||'',guestOwner(req,res)||''];}
 function owned(req, res, id) {
-  const row = db.prepare('SELECT * FROM customer_orders WHERE id = ? AND owner_hash = ?').get(String(id || ''), owner(req, res) || '');
+  const row = db.prepare('SELECT * FROM customer_orders WHERE id = ? AND owner_hash IN (?,?)').get(String(id || ''), ...ownerHashes(req,res));
   if (!row) fail('الطلب غير موجود أو لا يخص جلستك.', 404);
   return row;
 }
@@ -91,9 +93,9 @@ function customerView(row){
 function mount(app, asyncH, applyPricing) {
   app.get('/api/session',(req,res)=>{owner(req,res,true);res.json({ok:true});});
   app.get('/api/orders', (req, res) => {
-    const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),ownerHash=owner(req,res)||'';
-    const rows=db.prepare('SELECT * FROM customer_orders WHERE owner_hash=? ORDER BY created_at DESC,rowid DESC LIMIT 50 OFFSET ?').all(ownerHash,(page-1)*50);
-    const total=db.prepare('SELECT count(*) n FROM customer_orders WHERE owner_hash=?').get(ownerHash).n;
+    const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),hashes=ownerHashes(req,res);
+    const rows=db.prepare('SELECT * FROM customer_orders WHERE owner_hash IN (?,?) ORDER BY created_at DESC,rowid DESC LIMIT 50 OFFSET ?').all(...hashes,(page-1)*50);
+    const total=db.prepare('SELECT count(*) n FROM customer_orders WHERE owner_hash IN (?,?)').get(...hashes).n;
     res.json({ok:true,page,total,orders:rows.map(customerView)});
   });
   app.get('/api/orders/:id/label', asyncH(async (req, res) => {
@@ -105,7 +107,9 @@ function mount(app, asyncH, applyPricing) {
   }));
   app.get('/api/orders/:id', (req, res) => res.json({ ok: true, ...customerView(owned(req, res, req.params.id)) }));
   app.post('/api/orders', asyncH(async (req, res) => {
-    const details=validate(req.body||{}),ownerHash=owner(req,res,true);
+    const details=validate(req.body||{});
+    require('./customer-auth').assertSender(req,details.sender.phone);
+    const ownerHash=owner(req,res,true);
     const key=req.get('Idempotency-Key')||'';
     if(!/^[a-zA-Z0-9_-]{16,80}$/.test(key))fail('حدّث الصفحة ثم أعد إرسال الطلب؛ معرف المحاولة مطلوب.');
     // Ignore untrusted metadata when deciding whether this is the same request.
@@ -157,7 +161,7 @@ function mount(app, asyncH, applyPricing) {
     res.json({ok:true,...result,...(result.alreadyShipped?{result:publicResult(life.rowFor(row.id),JSON.parse(life.rowFor(row.id).result))}:{})});
   }));
   app.get('/api/invoices/moyasar/:id',asyncH(async(req,res)=>{
-    const row=db.prepare('SELECT o.* FROM customer_orders o LEFT JOIN invoice_attempts i ON i.order_id=o.id WHERE (o.payment_id=? OR i.invoice_id=?) AND o.owner_hash=?').get(req.params.id,req.params.id,owner(req,res)||'');
+    const row=db.prepare('SELECT o.* FROM customer_orders o LEFT JOIN invoice_attempts i ON i.order_id=o.id WHERE (o.payment_id=? OR i.invoice_id=?) AND o.owner_hash IN (?,?)').get(req.params.id,req.params.id,...ownerHashes(req,res));
     if(!row)fail('الدفع غير موجود أو لا يخص جلستك.',404);
     await life.sync(row.id,'customer');res.json({ok:true,id:req.params.id,...customerView(life.rowFor(row.id))});
   }));
@@ -167,7 +171,7 @@ function mount(app, asyncH, applyPricing) {
     const result=await life.ship(row.id);res.json({ok:true,...publicResult(life.rowFor(row.id),result)});
   }));
   app.get('/api/shipments', (req, res) => {
-    const rows = db.prepare(`SELECT s.*,json_extract(o.details,'$.orderNumber') order_number FROM shipments s JOIN customer_orders o ON o.id=s.order_id WHERE o.owner_hash=? ORDER BY s.id DESC LIMIT 100`).all(owner(req, res) || '');
+    const rows = db.prepare(`SELECT s.*,json_extract(o.details,'$.orderNumber') order_number FROM shipments s JOIN customer_orders o ON o.id=s.order_id WHERE o.owner_hash IN (?,?) ORDER BY s.id DESC LIMIT 100`).all(...ownerHashes(req,res));
     res.json({ ok: true, shipments: rows.map(s => ({ id:s.id,order_id:s.order_id,order_number:s.order_number||s.order_id,tracking_id:s.tracking_id,courier_name:String(s.courier_name||'').replace(/torod|طرود/ig,'شركة الشحن'),recipient_name:s.recipient_name,recipient_phone:s.recipient_phone,price_sar:s.price_sar,payment:s.payment,status:s.status,aws_label:s.aws_label?`/api/orders/${encodeURIComponent(s.order_id)}/label`:'',tracking_url:'' })) });
   });
 }
