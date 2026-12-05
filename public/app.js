@@ -30,12 +30,36 @@ async function api(path, opts = {}) {
 }
 
 // ---------- customer navigation ----------
-const customerRoutes={home:'#/',form:'#/new',shipments:'#/orders',chat:'#/chat'};
+const customerRoutes={home:'#/',form:'#/new',shipments:'#/orders'};
+const chatPanel=document.getElementById('view-chat'),chatLauncher=document.getElementById('chatLauncher');
+function fitChatPanel(){
+  const viewport=window.visualViewport;
+  chatPanel.style.setProperty('--chat-viewport-height',(viewport?.height||window.innerHeight)+'px');
+  chatPanel.style.setProperty('--chat-keyboard-offset',Math.max(0,window.innerHeight-(viewport?.height||window.innerHeight)-(viewport?.offsetTop||0))+'px');
+}
+function openChat(){
+  if(document.body.classList.contains('admin-mode'))return;
+  fitChatPanel();show(chatPanel);document.body.classList.add('chat-mode');chatLauncher.setAttribute('aria-expanded','true');
+  document.getElementById('chatClose').focus({preventScroll:true});
+}
+function closeChat(restoreFocus=true){
+  const wasOpen=!chatPanel.classList.contains('hidden');
+  hide(chatPanel);document.body.classList.remove('chat-mode');chatLauncher.setAttribute('aria-expanded','false');
+  if(location.hash==='#/chat')history.replaceState(null,'',location.pathname+location.search+'#/');
+  if(wasOpen&&restoreFocus)chatLauncher.focus({preventScroll:true});
+}
+document.getElementById('chatClose').addEventListener('click',()=>closeChat());
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!chatPanel.classList.contains('hidden')){e.preventDefault();closeChat();}});
+document.addEventListener('pointerdown',e=>{if(!chatPanel.classList.contains('hidden')&&!chatPanel.contains(e.target)&&!chatLauncher.contains(e.target))closeChat(false);});
+window.addEventListener('resize',fitChatPanel);
+window.visualViewport?.addEventListener('resize',fitChatPanel);
+window.visualViewport?.addEventListener('scroll',fitChatPanel);
 function showView(name,{navigate=true}={}) {
+  if(name==='chat')return openChat();
+  closeChat(false);
   if(!customerRoutes[name])name='home';
   for(const v of Object.keys(customerRoutes))document.getElementById('view-'+v).classList.toggle('hidden',v!==name);
   document.body.classList.toggle('home-mode',name==='home');
-  document.body.classList.toggle('chat-mode',name==='chat');
   if(navigate&&location.hash!==customerRoutes[name])history.pushState(null,'',location.pathname+location.search+customerRoutes[name]);
   if (name !== 'form') hide(document.getElementById('flowCard'));
   if (name === 'shipments') loadShipments();
@@ -526,7 +550,7 @@ async function chatAnswer(val) {
     <p>${order.city} — ${order.district} — ${order.address}</p>
     <p>الوصف: ${order.itemDescription} — القيمة: ${order.orderTotal} ريال — الوزن: ${order.weightKg} كغ</p>
     <p>الدفع: مسبق</p>`;
-  show(card);
+  chatBox.appendChild(card);show(card);chatBox.scrollTop=chatBox.scrollHeight;
 }
 async function chatSend() {
   const input = document.getElementById('chatInput');
@@ -686,12 +710,14 @@ function route() {
   document.body.classList.toggle('admin-mode', isAdmin);
   document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
   if (isAdmin) {
+    closeChat(false);
     Object.keys(customerRoutes).forEach((v) => document.getElementById('view-' + v).classList.add('hidden'));
     document.body.classList.remove('home-mode');
     hide(document.getElementById('flowCard'));
     initAdmin();
   } else {
     showView(Object.keys(customerRoutes).find(v=>customerRoutes[v]===hashRoute)||'home',{navigate:false});
+    if(hashRoute==='#/chat')openChat();
   }
 }
 window.addEventListener('hashchange', route);
