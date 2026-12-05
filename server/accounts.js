@@ -62,6 +62,7 @@ async function pickupFor(row){
 async function carriers(){const all=require('./carrier-policy').onlyAllowedCouriers(await torod.allCouriers());return all.map(c=>({id:String(c.id??c.partnerId),name:String(c.name||c.courier_name||'شركة الشحن')}));}
 function mount(app,asyncH){
  app.use('/api/account',(req,res,next)=>{try{req.account=current(req);next();}catch(e){next(e);}});
+ app.use('/api/account',require('./limits')(180,60000,2000));
  app.get('/api/account',(req,res)=>res.json({ok:true,profile:profile(req.account),addresses:addresses(req.account),staffRole:require('./operations').staff(req)?.role||null}));
  app.post('/api/account/profile',asyncH(async(req,res)=>{const name=text(req.body?.name,'اسم الحساب',100),kind=req.body?.kind;if(!['individual','merchant'].includes(kind))fail('نوع الحساب غير صحيح.');db.prepare('INSERT INTO account_profiles(account_id,name,kind) VALUES(?,?,?) ON CONFLICT(account_id) DO UPDATE SET name=excluded.name,kind=excluded.kind').run(req.account.account_id,name,kind);res.json({ok:true,profile:profile(req.account)});}));
  app.get('/api/account/addresses',(req,res)=>res.json({ok:true,addresses:addresses(req.account)}));

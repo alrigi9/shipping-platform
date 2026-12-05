@@ -26,7 +26,7 @@ CSV exports are capped at 10000 shipments, take Gregorian from/to dates in Saudi
 
 ## Background monitoring
 
-The existing durable order state, idempotency and per-order leases remain the source of truth. Reconciliation now records a heartbeat, stops polling terminal delivered/returned/cancelled shipments, and backs off failures up to 6 hours. It never blindly replays an uncertain payment or shipment write. The admin monitoring page shows counts, configured integrations, unresolved pickups and worker health. Notifications are in-app only; no SMS alerts are sent.
+The existing durable order state, idempotency and per-order leases remain the source of truth. Reconciliation now records a heartbeat and backs off failures up to 6 hours. Delivered or refunded shipments remain eligible for financial reconciliation, because delivery does not resolve a pending refund or cancellation. It never blindly replays an uncertain payment or shipment write. The admin monitoring page shows counts, configured integrations, unresolved pickups and worker health. Notifications are in-app only; no SMS alerts are sent.
 
 ## Isolated preview
 
