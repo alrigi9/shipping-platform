@@ -1,0 +1,107 @@
+'use strict';
+// All values from providers and customers are rendered as text or escaped HTML.
+const adminState = { page: 1, couriers: [], rules: {}, rates: new Map() };
+const money = n => n == null ? '—' : Number(n).toLocaleString('ar-SA', {minimumFractionDigits:2,maximumFractionDigits:2});
+const networkNames = {mada:'مدى',visa:'فيزا',mastercard:'ماستركارد',unknown:'غير معروف'};
+function adminTab(name) {
+  document.querySelectorAll('[data-admin-panel]').forEach(el=>el.classList.toggle('hidden',el.dataset.adminPanel!==name));
+  document.querySelectorAll('[data-admin-tab]').forEach(el=>{el.classList.toggle('active',el.dataset.adminTab===name);el.setAttribute('aria-pressed',String(el.dataset.adminTab===name));});
+  hide(document.getElementById('adminChangeBox'));
+}
+document.querySelectorAll('[data-admin-tab]').forEach(el=>el.addEventListener('click',()=>adminTab(el.dataset.adminTab)));
+function cell(row, value, detail) {
+  const td=document.createElement('td'); td.textContent=value ?? '—';
+  if(detail){const small=document.createElement('small');small.textContent=detail;td.appendChild(small);}
+  row.appendChild(td);return td;
+}
+async function loadAdminShipments() {
+  const r=await adminApi('/api/admin/shipments?page='+adminState.page+'&search='+encodeURIComponent(document.getElementById('shipmentSearch').value));
+  const totals=document.getElementById('financeTotals');totals.replaceChildren();
+  for(const [title,value] of [['إجمالي المبيعات',r.totals.sales],['تكلفة الشحن المعروفة',r.totals.costs],['رسوم الدفع المعروفة',r.totals.fees],['الربح التقديري المعروف',r.totals.profits]]){
+    const box=document.createElement('div');box.innerHTML=safeHtml`<span class="small">${title}</span><strong>${money(value)} <small>ر.س</small></strong>`;totals.appendChild(box);
+  }
+  if(r.totals.unknown){const note=document.createElement('p');note.className='hint';note.textContent=`${r.totals.unknown} شحنة لا تتوفر بيانات ربحها، وليست ضمن الربح المعروض.`;totals.appendChild(note);}
+  const rows=document.getElementById('adminShipmentsRows');rows.replaceChildren();
+  for(const s of r.shipments){
+    const tr=document.createElement('tr'),f=s.financial;
+    cell(tr,s.order_id,s.created_at);cell(tr,s.courier_name,s.tracking_id);cell(tr,s.sender?.name,s.sender?.phone);cell(tr,s.recipient_name,s.recipient_phone);
+    cell(tr,money(f?.costSar));cell(tr,money(s.price_sar));cell(tr,networkNames[f?.network]||f?.network||'غير معروف');
+    cell(tr,f?.percent==null?'—':`${f.percent}% + ${money(f.fixed)} ر.س`);
+    cell(tr,money(f?.feeSar),f?.feeSource==='provider_estimate'?'تقدير ميسر':f?.feeSource==='configured_estimate'?'حسب الإعدادات':'غير متوفر');
+    cell(tr,money(f?.profitSar));const last=cell(tr,s.status);
+    if(s.aws_label){const download=document.createElement('button');download.className='view-link';download.textContent='معاينة البوليصة';download.addEventListener('click',adminTask(async()=>{const response=await fetch('/api/admin/shipments/'+encodeURIComponent(s.order_id)+'/label',{headers:adminHeaders()});if(!response.ok){const error=await response.json();throw new Error(error.error||'تعذر تحميل البوليصة.');}const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download='waybill.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}));last.appendChild(download);}
+    rows.appendChild(tr);
+  }
+  if(!r.shipments.length){const tr=document.createElement('tr');cell(tr,'لا توجد شحنات مطابقة.').colSpan=11;rows.appendChild(tr);}
+  document.getElementById('shipmentsPage').textContent=`صفحة ${r.page} — ${r.total} شحنة`;
+  document.getElementById('shipmentsPrev').disabled=r.page<=1;document.getElementById('shipmentsNext').disabled=r.page*50>=r.total;
+  const pending=await adminApi('/api/admin/orders/review'),box=document.getElementById('reviewOrders');box.replaceChildren();
+  for(const order of pending.orders){const item=document.createElement('div');item.className='ship';item.textContent=`${order.id} — ${order.state} — ${order.payment_status||'لا يوجد تأكيد دفع'} — ${order.payment_id||'لم يرجع رقم دفع'}`;box.appendChild(item);}
+  if(!pending.orders.length)box.textContent='لا توجد طلبات تحتاج مراجعة حاليًا.';
+}
+const adminTask=fn=>async event=>{event?.preventDefault();try{await fn();}catch(e){showAdminError(e.message);}};
+document.getElementById('adminRefreshShipments').addEventListener('click',adminTask(loadAdminShipments));
+document.getElementById('shipmentSearchForm').addEventListener('submit',adminTask(async()=>{adminState.page=1;await loadAdminShipments();}));
+document.getElementById('shipmentsPrev').addEventListener('click',adminTask(async()=>{adminState.page=Math.max(1,adminState.page-1);await loadAdminShipments();}));
+document.getElementById('shipmentsNext').addEventListener('click',adminTask(async()=>{adminState.page++;await loadAdminShipments();}));
+for(const network of ['mada','visa','mastercard']){
+  const row=document.createElement('div');row.className='fee-row';
+  row.innerHTML=safeHtml`<strong>${networkNames[network]}</strong><div><label for="${network}Percent">النسبة (%)</label><input id="${network}Percent" type="number" min="0" max="100" step="0.01" placeholder="غير محددة"></div><div><label for="${network}Fixed">الثابت (ريال)</label><input id="${network}Fixed" type="number" min="0" max="1000" step="0.01" placeholder="غير محدد"></div>`;
+  document.getElementById('feeFields').appendChild(row);
+}
+async function loadFees(){
+  const {fees}=await adminApi('/api/admin/fees');
+  for(const network of ['mada','visa','mastercard']){document.getElementById(network+'Percent').value=fees[network]?.percent??'';document.getElementById(network+'Fixed').value=fees[network]?.fixed??'';}
+  document.getElementById('feeTaxIncluded').checked=fees.taxIncluded;document.getElementById('feeTaxPercent').value=fees.taxPercent;
+  document.getElementById('feeTaxPercent').disabled=fees.taxIncluded;
+}
+document.getElementById('feeTaxIncluded').addEventListener('change',e=>{document.getElementById('feeTaxPercent').disabled=e.target.checked;});
+document.getElementById('feesForm').addEventListener('submit',adminTask(async()=>{
+  const body={taxIncluded:document.getElementById('feeTaxIncluded').checked,taxPercent:Number(document.getElementById('feeTaxPercent').value)};
+  for(const network of ['mada','visa','mastercard']){
+    const percent=document.getElementById(network+'Percent').value,fixed=document.getElementById(network+'Fixed').value;
+    if((percent==='')!==(fixed===''))throw new Error('أدخل النسبة والمبلغ الثابت معًا لشبكة '+networkNames[network]);
+    body[network]=percent===''?null:{percent:Number(percent),fixed:Number(fixed)};
+  }
+  await adminApi('/api/admin/fees',{method:'POST',body:JSON.stringify(body)});showAdminOk('تم حفظ رسوم ميسر. تُطبق على عروض الأسعار الجديدة.');
+}));
+function renderCourierPricing(){
+  const box=document.getElementById('courierPricingRows');box.replaceChildren();
+  for(const c of adminState.couriers){
+    const id=String(c.id),rule=adminState.rules[id],rate=adminState.rates.get(id),tr=document.createElement('tr');
+    cell(tr,c.name);cell(tr,rate?money(rate.rate):'استعلم عن المسار');
+    const select=document.createElement('select');select.setAttribute('aria-label','طريقة تسعير '+c.name);
+    for(const [value,label] of [['percent','زيادة بنسبة %'],['fixed','زيادة بمبلغ ريال'],['sale','سعر بيع ثابت ريال']])select.add(new Option(label,value));
+    select.value=rule?.type||'percent';cell(tr,'').appendChild(select);
+    const input=document.createElement('input');input.type='number';input.min='0';input.step='0.01';input.value=rule?.value??document.getElementById('setMargin').value;input.setAttribute('aria-label','قيمة تسعير '+c.name);cell(tr,'').appendChild(input);
+    const sale=cell(tr,'—');
+    const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=rule?.enabled!==false;enabled.setAttribute('aria-label','إتاحة '+c.name);cell(tr,'').appendChild(enabled);
+    const preview=()=>{const value=Number(input.value);sale.textContent=rate&&input.value!==''&&Number.isFinite(value)?money(select.value==='sale'?value:Number(rate.rate)+(select.value==='percent'?Number(rate.rate)*value/100:value)):'—';};select.addEventListener('change',preview);input.addEventListener('input',preview);preview();
+    const save=document.createElement('button');save.className='secondary';save.textContent='حفظ';
+    save.addEventListener('click',adminTask(async()=>{
+      if(input.value==='')throw new Error('أدخل قيمة التسعير.');
+      save.disabled=true;try{const r=await adminApi('/api/admin/couriers/'+encodeURIComponent(id)+'/pricing',{method:'POST',body:JSON.stringify({type:select.value,value:Number(input.value),enabled:enabled.checked})});adminState.rules[id]=r.rule;showAdminOk('تم حفظ تسعير '+c.name+' للعروض الجديدة.');}finally{save.disabled=false;}
+    }));cell(tr,'').appendChild(save);box.appendChild(tr);
+  }
+  if(!adminState.couriers.length){const tr=document.createElement('tr');cell(tr,'لم يرجع المزود شركات شحن.').colSpan=7;box.appendChild(tr);}
+}
+document.getElementById('loadCouriersBtn').addEventListener('click',adminTask(async()=>{
+  const button=document.getElementById('loadCouriersBtn');button.disabled=true;
+  try{
+    const catalog=await adminApi('/api/admin/couriers');adminState.couriers=catalog.couriers;adminState.rules=catalog.rules;renderCourierPricing();
+    const results=await Promise.allSettled([adminApi('/api/admin/pickups'),api('/api/cities')]);
+    if(results[0].status==='fulfilled'){const pickups=results[0].value.pickups;fillOptions(document.getElementById('ratePickup'),pickups.map(p=>({id:p.warehouse,name:p.name+' — '+(p.city||'')})),pickups.length?'اختر عنوان الاستلام':'لا توجد عناوين استلام مسجلة بعد');}
+    if(results[1].status==='fulfilled')fillOptions(document.getElementById('rateCity'),results[1].value.data,'اختر المدينة');
+    const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw new Error('تم جلب الشركات؛ تعذر تحميل خيارات استعلام الأسعار: '+failed.map(r=>r.reason.message).join('، '));
+    document.getElementById('ratesStatus').textContent=`تم جلب ${catalog.couriers.length} شركة. اختر مسارًا لاستعلام التكلفة.`;
+  }finally{button.disabled=false;}
+}));
+document.getElementById('ratesForm').addEventListener('submit',adminTask(async()=>{
+  const r=await adminApi('/api/admin/rates',{method:'POST',body:JSON.stringify({warehouse:document.getElementById('ratePickup').value,cityId:Number(document.getElementById('rateCity').value),weight:Number(document.getElementById('rateWeight').value),orderTotal:Number(document.getElementById('rateValue').value),boxes:Number(document.getElementById('rateBoxes').value)})});
+  adminState.rates=new Map(r.rates.map(rate=>[String(rate.partnerId||rate.id),rate]));renderCourierPricing();
+  document.getElementById('ratesStatus').textContent=`عرض سعر للمسار المحدد: ${r.rates.length} شركة متاحة — ${new Date(r.quotedAt).toLocaleString('ar-SA')}. الشركات الأخرى بلا عرض لهذا المسار.`;
+}));
+document.addEventListener('admin-loaded',adminTask(async()=>{const results=await Promise.allSettled([loadAdminShipments(),loadFees(),loadLabelBranding()]);for(const result of results)if(result.status==='rejected')showAdminError(result.reason.message);}));
+
+async function loadLabelBranding(){const r=await adminApi('/api/admin/label-branding');document.getElementById('labelBrandingConfirmed').checked=r.confirmed;}
+document.getElementById('saveLabelBranding').addEventListener('click',adminTask(async()=>{await adminApi('/api/admin/label-branding',{method:'POST',body:JSON.stringify({confirmed:document.getElementById('labelBrandingConfirmed').checked})});showAdminOk('تم حفظ إعداد البوليصة.');}));

@@ -47,7 +47,6 @@
   .apay-btn { background: #000; color: #fff; border: none; border-radius: 10px; padding: 14px; width: 100%; font-size: 18px; font-weight: bold; cursor: pointer; margin-top: 8px; }
   .apay-btn:disabled { opacity: .35; cursor: default; }
   .pay-card-btn { background: #0b6e4f; color: #fff; border: none; border-radius: 10px; padding: 13px; width: 100%; font-size: 16px; cursor: pointer; margin-top: 8px; }
-  .pay-tap-btn { background: #fff; color: #1a1a1a; border: 1px solid #ccc; border-radius: 10px; padding: 12px; width: 100%; font-size: 15px; cursor: pointer; margin-top: 8px; }
   .pay-note { font-size: 12px; color: #666; margin-top: 6px; }
   .waybill-card { background: #e6f4ea; border: 1px solid #a8dab5; border-radius: 10px; padding: 12px; margin-top: 8px; font-size: 15px; line-height: 1.7; }
   .waybill-card a { color: #0b6e4f; font-weight: bold; }
@@ -58,6 +57,35 @@
   .row > * { flex: 1; }
   .small { font-size: 13px; color: #555; }
   footer { text-align: center; color: #888; font-size: 12px; padding: 20px; }
+
+  body.admin-mode main { max-width: 1440px; }
+  body.admin-mode #shipmentsBtn { display:none; }
+  .admin-layout { display:grid; grid-template-columns:200px minmax(0,1fr); gap:24px; }
+  .admin-nav { background:#f1f6f3; border:1px solid #dce6e0; border-radius:10px; padding:14px; align-self:start; position:sticky; top:16px; }
+  .nav-title { color:#5c7168; font-size:12px; padding:8px 10px 18px; }
+  .nav-item { display:block; width:100%; border:0; border-radius:7px; background:none; text-align:right; padding:13px 12px; font-size:15px; cursor:pointer; color:#294c3b; margin-bottom:5px; }
+  .nav-item.active { background:#0b6e4f; color:white; font-weight:700; }
+  .nav-bottom { border-top:1px solid #dce6e0; margin-top:30px; padding-top:14px; }
+  .admin-content { min-width:0; } .admin-content h2 { margin:4px 0 8px; font-size:24px; } .admin-content h3 { font-size:17px; }
+  .section-heading { display:flex; gap:12px; align-items:center; justify-content:space-between; margin-bottom:15px; }
+  .finance-totals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+  .finance-totals > div { border:1px solid #dce6e0; padding:16px 12px; border-radius:9px; background:#fafcfb; }
+  .finance-totals strong { display:block; font-size:22px; margin-top:8px; font-variant-numeric:tabular-nums; }
+  .search-row,.action-row,.pagination { display:flex; gap:8px; margin:14px 0; align-items:center; } .search-row input { max-width:440px; } .pagination { justify-content:center; }
+  .table-scroll { overflow-x:auto; border:1px solid #dce6e0; border-radius:8px; }
+  .admin-table { border-collapse:collapse; width:100%; text-align:right; font-size:13px; }
+  .admin-table th { background:#f1f6f3; color:#436151; font-weight:600; white-space:nowrap; padding:12px; }
+  .admin-table td { padding:13px 12px; border-top:1px solid #e8eee9; min-width:100px; vertical-align:top; }
+  .admin-table td small { display:block; margin-top:5px; color:#6c7972; }
+  .admin-table input[type=number] { min-width:90px; } .admin-table select { min-width:160px; }
+  .admin-table input[type=checkbox],.check-label input { width:auto; }
+  .settings-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
+  .settings-box { padding:18px; border:1px solid #dce6e0; border-radius:9px; }
+  .rates-form { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:14px; align-items:end; }
+  .fee-row { display:grid; grid-template-columns:80px 1fr 1fr; gap:10px; align-items:center; margin-bottom:10px; } .fee-row label { font-size:12px; }
+  .check-label { display:flex; align-items:center; gap:8px; font-weight:400; }
+  #adminGate { max-width:420px; margin:30px auto; } #reviewOrders .ship { background:#fffaf0; }
+  @media(max-width:760px) { .admin-layout { grid-template-columns:1fr; gap:16px; } .admin-nav { position:static; display:flex; flex-wrap:wrap; gap:5px; padding:8px; } .admin-nav .nav-title { width:100%; padding:5px; } .nav-item { width:auto; flex:1; white-space:nowrap; font-size:13px; padding:10px; } .nav-bottom { display:flex; width:100%; margin:0; padding:5px 0 0; } .finance-totals { grid-template-columns:repeat(2,minmax(0,1fr)); } .settings-grid { grid-template-columns:1fr; } .rates-form { grid-template-columns:repeat(2,minmax(0,1fr)); } .admin-content h2 { font-size:21px; } .settings-box { padding:12px; } }
 </style>
 </head>
 <body>
@@ -66,7 +94,7 @@
   <h1>منصة الشحن</h1>
   <p>بوليصات شحن للأفراد — الدفع مسبق فقط</p>
 </header>
-<div class="banner">وضع تجريبي — لا دفعات ولا شحنات حقيقية. الشحنات تجريبية من طرود Sandbox.</div>
+<div class="banner" id="serviceStatus">المنصة قيد التجهيز للإطلاق.</div>
 
 <main>
   <!-- ============ Chat-first landing: full-screen WhatsApp-like chat ============ -->
@@ -90,13 +118,22 @@
       <button class="view-link" id="backToChatBtn">← رجوع للمحادثة</button>
       <h2 style="margin-top:0">إنشاء شحنة جديدة</h2>
       <form id="webForm">
+        <h3>بيانات المرسل — مكان استلام الشحنة</h3>
+        <label for="senderName">اسم المرسل</label><input id="senderName" name="senderName" required minlength="2" autocomplete="name">
+        <label for="senderPhone">جوال المرسل</label><input id="senderPhone" name="senderPhone" required inputmode="tel" pattern="05[0-9]{8}" placeholder="05xxxxxxxx" autocomplete="tel-national">
+        <label for="senderEmail">بريد المرسل</label><input id="senderEmail" name="senderEmail" type="email" required autocomplete="email">
+        <label for="senderCitySelect">مدينة المرسل</label><select id="senderCitySelect" name="senderCityId" required><option value="">اختر المدينة</option></select>
+        <label for="senderDistrictSelect">حي المرسل</label><select id="senderDistrictSelect" name="senderDistrictId" required><option value="">اختر الحي</option></select>
+        <label for="senderAddress">عنوان استلام الشحنة</label><input id="senderAddress" name="senderAddress" required minlength="5" placeholder="الشارع ورقم المبنى والتفاصيل اللازمة للاستلام">
+        <p class="hint">تُستلم هذه الشحنة من المرسل المكتوب هنا. أدخل بياناته لكل شحنة.</p>
+        <h3>بيانات المستلم — مكان توصيل الشحنة</h3>
         <label>اسم المستلم</label>
         <input name="recipientName" required minlength="2" placeholder="مثال: محمد عبدالله">
         <label>جوال المستلم</label>
         <input name="recipientPhone" required inputmode="tel" placeholder="05xxxxxxxx">
         <div class="hint">يبدأ بـ 05 ويتكون من 10 أرقام.</div>
         <label>البريد الإلكتروني</label>
-        <input name="email" type="email" placeholder="example@mail.com">
+        <input name="email" type="email" required placeholder="example@mail.com">
         <label>طريقة إدخال العنوان</label>
         <div class="row">
           <button type="button" class="secondary" id="addrAutoBtn">العنوان الوطني — يعبّي نفسه</button>
@@ -108,20 +145,20 @@
           <button type="button" class="primary" id="formLookupBtn">ابحث وعبّي العنوان</button>
           <div id="formLookupResult" class="ok hidden"></div>
           <div id="formLookupError" class="error hidden"></div>
-          <div class="hint">نكتب الرمز المختصر، والمدينة والحي والعنوان تنعبّى تلقائياً من طرود — راجعها قبل الإرسال، وتقدر تعدلها.</div>
+          <div class="hint">نكتب الرمز المختصر، والمدينة والحي والعنوان تنعبّى تلقائياً — راجعها قبل الإرسال، وتقدر تعدلها.</div>
         </div>
         <div id="addrManualPanel" class="hidden">
         <div class="row">
           <div>
             <label>المدينة</label>
             <select name="cityId" id="citySelect" required>
-              <option value="3" selected>الرياض</option>
+              <option value="">اختر المدينة</option>
             </select>
           </div>
           <div>
             <label>الحي</label>
             <select name="districtId" id="districtSelect" required>
-              <option value="1" selected>الأمل</option>
+              <option value="">اختر الحي</option>
             </select>
           </div>
         </div>
@@ -134,11 +171,11 @@
         <div class="row">
           <div>
             <label>قيمة الطلب (ريال)</label>
-            <input name="orderTotal" type="number" min="1" step="0.01" required value="100">
+            <input name="orderTotal" type="number" min="1" step="0.01" required placeholder="قيمة المحتويات">
           </div>
           <div>
             <label>الوزن (كغ)</label>
-            <input name="weightKg" type="number" min="0.1" max="30" step="0.1" required value="1">
+            <input name="weightKg" type="number" min="0.1" max="30" step="0.1" required placeholder="الوزن الفعلي">
           </div>
           <div>
             <label>عدد الصناديق</label>
@@ -169,13 +206,12 @@
   <!-- ============ Courier / payment / waybill (used by the form flow) ============ -->
   <section id="flowCard" class="card hidden">
     <h2 style="margin-top:0">اختر شركة الشحن</h2>
-    <p class="small">مرتبة من الأرخص للأغلى — السعر النهائي يشمل هامش المنصة.</p>
+    <p class="small">مرتبة من الأرخص للأغلى — الأسعار النهائية بالريال السعودي.</p>
     <div id="courierList"></div>
     <div id="paySection" class="hidden">
       <button class="apay-btn" id="flowApayBtn"> Pay — ادفع عبر Apple Pay</button>
       <div id="flowApayNote" class="pay-note hidden">Apple Pay غير متوفر على هذا الجهاز/المتصفح — استخدم البطاقة بالأسفل.</div>
       <button class="pay-card-btn" id="flowCardBtn">ادفع بالبطاقة — مدى / فيزا / ماستركارد</button>
-      <button class="pay-tap-btn" id="flowTapBtn">أو ادفع عبر Tap (بديل)</button>
       <p class="pay-note">الدفع عبر ميسر — صفحة دفع آمنة. Apple Pay يظهر في صفحة ميسر إذا كان مفعّلاً في حساب التاجر.</p>
       <button class="primary hidden" id="shipBtn">تحقق من الدفع والشحن وإصدار البوليصة</button>
     </div>
@@ -202,58 +238,84 @@
           <button class="primary" id="adminLoginBtn">دخول</button>
         </div>
       </div>
-      <div id="adminPanel" class="hidden">
-        <div class="row">
-          <button class="secondary" id="adminLogoutBtn">تسجيل الخروج</button>
-          <button class="secondary" id="adminChangePassBtn">تغيير كلمة المرور</button>
+      <div id="adminPanel" class="admin-layout hidden">
+        <aside class="admin-nav" aria-label="أقسام الإدارة">
+          <div class="nav-title">إدارة المنصة</div>
+          <button class="nav-item active" data-admin-tab="shipments">الشحنات</button>
+          <button class="nav-item" data-admin-tab="torod">ربط طرود</button>
+          <button class="nav-item" data-admin-tab="moyasar">ربط ميسر</button>
+          <div class="nav-bottom">
+            <button class="nav-item" id="adminChangePassBtn">تغيير كلمة المرور</button>
+            <button class="nav-item" id="adminLogoutBtn">تسجيل الخروج</button>
+          </div>
+        </aside>
+        <div class="admin-content">
+          <div id="adminChangeBox" class="card hidden">
+            <label>كلمة المرور الحالية</label><input id="adminCurrentPass" type="password" autocomplete="current-password">
+            <label>كلمة المرور الجديدة</label><input id="adminNextPass" type="password" autocomplete="new-password">
+            <button class="primary" id="adminChangeSubmit">حفظ كلمة المرور الجديدة</button>
+          </div>
+          <section data-admin-panel="shipments">
+            <div class="section-heading"><div><h2>الشحنات</h2><p class="small">متابعة الشحنات وتكلفتها وعائدها في مكان واحد.</p></div><button class="secondary" id="adminRefreshShipments">تحديث</button></div>
+            <div id="financeTotals" class="finance-totals"></div>
+            <p class="hint">الربح تقديري بعد تكلفة الشحن ورسوم الدفع، وقبل المصروفات الأخرى. رسوم ميسر المقدمة عبر API تقديرية أيضًا؛ طابقها مع كشف التسوية. الأرقام غير المتوفرة تظهر بشرطة.</p>
+            <form id="shipmentSearchForm" class="search-row"><input id="shipmentSearch" aria-label="بحث الشحنات" placeholder="رقم الطلب، التتبع، المستلم أو الشركة"><button class="secondary">بحث</button></form>
+            <div class="table-scroll"><table class="admin-table"><thead><tr><th>الطلب / التاريخ</th><th>شركة الشحن / التتبع</th><th>المرسل</th><th>المستلم</th><th>التكلفة</th><th>البيع</th><th>شبكة الدفع</th><th>النسبة / الثابت</th><th>رسوم ميسر</th><th>الربح التقديري</th><th>الحالة</th></tr></thead><tbody id="adminShipmentsRows"></tbody></table></div>
+            <div class="pagination"><button class="secondary" id="shipmentsPrev">السابق</button><span id="shipmentsPage"></span><button class="secondary" id="shipmentsNext">التالي</button></div>
+            <h3>طلبات تحتاج متابعة</h3><p class="hint">الطلبات المعلقة أو المدفوعات غير المكتملة. راجعها لدى المزود قبل أي محاولة دفع أو إصدار جديدة.</p><div id="reviewOrders"></div>
+          </section>
+          <section data-admin-panel="torod" class="hidden">
+            <h2>ربط طرود</h2><p class="small">المفاتيح وشركات الشحن وتسعير البيع.</p>
+            <div class="settings-grid"><div class="settings-box">
+              <h3>بيانات الربط</h3><div id="torodStatus" class="small"></div>
+              <label for="torodClientId">Client ID</label><input id="torodClientId" autocomplete="off">
+              <label for="torodClientSecret">Client Secret</label><input id="torodClientSecret" type="password" autocomplete="new-password">
+              <button class="primary" id="saveTorodBtn">حفظ والتحقق من الربط</button>
+              <div class="action-row"><button class="secondary" id="saveTorodUnverifiedBtn">حفظ بدون تحقق</button><button class="secondary" id="clearTorodBtn">حذف المفاتيح</button></div>
+              <h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button><h3>محفظة طرود</h3><button class="secondary" id="walletBtn">عرض الرصيد</button><div id="walletBox" class="small"></div>
+            </div><div class="settings-box">
+              <h3>التسعير الافتراضي</h3><p class="hint">يُطبق على الشركات التي لم تخصص لها قاعدة تسعير.</p>
+              <label for="setMargin">الهامش (%)</label><input id="setMargin" type="number" min="0" step="0.01">
+              <label for="setSort">الترتيب الافتراضي</label><select id="setSort"><option value="cheapest">الأرخص أولاً</option><option value="fastest">الأسرع أولاً</option></select>
+              <label for="setDisabled">شركات معطلة سابقًا (مفصولة بفاصلة)</label><input id="setDisabled">
+              <button class="primary" id="saveSettingsBtn">حفظ الإعدادات</button>
+            </div></div>
+            <div class="section-heading"><h3>شركات الشحن وأسعار البيع</h3><button class="secondary" id="loadCouriersBtn">جلب الشركات والأسعار</button></div>
+            <p class="hint">التكلفة تتغير حسب مسار الشحنة ووزنها. الاستعلام التالي يعرض عرض سعر دون إصدار شحنة، من أحد عناوين الاستلام المسجلة. بيانات المرسل في كل طلب عميل تبقى مستقلة.</p>
+            <form id="ratesForm" class="rates-form">
+              <div><label for="ratePickup">عنوان الاستلام</label><select id="ratePickup" required><option value="">حمّل العناوين أولًا</option></select></div>
+              <div><label for="rateCity">مدينة التوصيل</label><select id="rateCity" required><option value="">اختر المدينة</option></select></div>
+              <div><label for="rateWeight">الوزن (كغ)</label><input id="rateWeight" type="number" min="0.1" max="30" step="0.1" required></div>
+              <div><label for="rateValue">قيمة المحتويات</label><input id="rateValue" type="number" min="0.01" step="0.01" required></div>
+              <div><label for="rateBoxes">عدد الصناديق</label><input id="rateBoxes" type="number" min="1" max="100" step="1" value="1" required></div>
+              <button class="secondary" type="submit">استعلام الأسعار</button>
+            </form><p id="ratesStatus" class="small" role="status"></p>
+            <div class="table-scroll"><table class="admin-table"><thead><tr><th>الشركة</th><th>التكلفة (ريال)</th><th>طريقة البيع</th><th>القيمة</th><th>البيع (ريال)</th><th>متاحة</th><th>حفظ</th></tr></thead><tbody id="courierPricingRows"><tr><td colspan="7">اضغط جلب الشركات بعد ضبط الربط.</td></tr></tbody></table></div>
+          </section>
+          <section data-admin-panel="moyasar" class="hidden">
+            <h2>ربط ميسر</h2><p class="small">بوابة الدفع ورسوم الشبكات حسب عقدك.</p>
+            <div class="settings-grid"><div class="settings-box">
+              <h3>بيانات الربط</h3><div id="moyasarStatus" class="small"></div>
+              <label for="moyasarPk">Publishable Key</label><input id="moyasarPk" autocomplete="off">
+              <label for="moyasarSk">Secret Key</label><input id="moyasarSk" type="password" autocomplete="new-password">
+              <button class="primary" id="saveMoyasarBtn">حفظ والتحقق من الربط</button>
+              <div class="action-row"><button class="secondary" id="saveMoyasarUnverifiedBtn">حفظ بدون تحقق</button><button class="secondary" id="clearMoyasarBtn">حذف المفاتيح</button></div>
+            </div><div class="settings-box">
+              <h3>رسوم الدفع</h3><p class="hint">لكل عملية: نسبة من مبلغ البيع + مبلغ ثابت. اترك الحقلين فارغين إذا لم تعرف الرسم؛ لا يُفترض أنه صفر. الرسوم لا تُضاف تلقائيًا إلى سعر العميل.</p>
+              <form id="feesForm"><div id="feeFields"></div>
+                <label class="check-label"><input id="feeTaxIncluded" type="checkbox" checked> الرسوم المدخلة شاملة ضريبة الخدمة</label>
+                <label for="feeTaxPercent">ضريبة رسوم الخدمة (%) — عند عدم شمولها</label><input id="feeTaxPercent" type="number" min="0" max="100" step="0.01" value="0">
+                <button class="primary" type="submit">حفظ رسوم ميسر</button>
+              </form>
+            </div></div>
+          </section>
         </div>
-        <div id="adminChangeBox" class="hidden">
-          <label>كلمة المرور الحالية</label>
-          <input id="adminCurrentPass" type="password">
-          <label>كلمة المرور الجديدة</label>
-          <input id="adminNextPass" type="password">
-          <button class="primary" id="adminChangeSubmit">حفظ كلمة المرور الجديدة</button>
-        </div>
-
-        <h3>مفاتيح طرود (Sandbox)</h3>
-        <div id="torodStatus" class="small"></div>
-        <label>Client ID</label><input id="torodClientId">
-        <label>Client Secret</label><input id="torodClientSecret" type="password">
-        <button class="primary" id="saveTorodBtn">حفظ مفاتيح طرود والتحقق منها</button>
-        <button class="secondary" id="saveTorodUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
-        <button class="secondary" id="clearTorodBtn" style="margin-top:8px">حذف المفاتيح</button>
-
-        <h3>مفاتيح ميسر (تجريبي)</h3>
-        <div id="moyasarStatus" class="small"></div>
-        <label>Publishable Key (pk_test_...)</label><input id="moyasarPk">
-        <label>Secret Key (sk_test_...)</label><input id="moyasarSk" type="password">
-        <button class="primary" id="saveMoyasarBtn">حفظ مفاتيح ميسر والتحقق منها</button>
-        <button class="secondary" id="saveMoyasarUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
-        <button class="secondary" id="clearMoyasarBtn" style="margin-top:8px">حذف المفاتيح</button>
-
-        <h3>مفتاح Tap (تجريبي — بديل)</h3>
-        <div id="tapStatus" class="small"></div>
-        <label>Secret Key (sk_test_...)</label><input id="tapSk" type="password">
-        <button class="primary" id="saveTapBtn">حفظ مفتاح Tap والتحقق منه</button>
-        <button class="secondary" id="saveTapUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
-        <button class="secondary" id="clearTapBtn" style="margin-top:8px">حذف المفتاح</button>
-
-        <h3>إعدادات المنصة</h3>
-        <label>الهامش (%)</label><input id="setMargin" type="number" min="0" step="0.5" value="0">
-        <label>الترتيب الافتراضي</label>
-        <select id="setSort"><option value="cheapest">الأرخص أولاً</option><option value="fastest">الأسرع أولاً</option></select>
-        <label>شركات معطلة (افصل بينها بفاصلة)</label><input id="setDisabled" placeholder="مثال: SMSA, Aramex">
-        <button class="primary" id="saveSettingsBtn">حفظ الإعدادات</button>
-
-        <h3>رصيد محفظة طرود</h3>
-        <button class="secondary" id="walletBtn">عرض الرصيد</button>
-        <div id="walletBox" class="small"></div>
-
       </div>
     </div>
   </section>
 </main>
-<footer>منصة تجريبية — طرود Sandbox + ميسر / Tap تجريبي</footer>
+<footer>منصة الشحن للأفراد</footer>
 <script src="/app.js"></script>
+<script src="/admin-ui.js"></script>
 </body>
 </html>
