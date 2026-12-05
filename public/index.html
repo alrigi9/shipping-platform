@@ -133,6 +133,18 @@
   main { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
   .back-home { min-height:44px; margin-bottom:8px; font-size:14px; }
   @media(max-width:700px) { header { padding:16px; } header h1 { font-size:19px; } header p { font-size:12px; } body.home-mode main { padding-top:18px; } .home-intro { padding:25px 21px; grid-template-columns:1fr; gap:28px; } .home-intro h2 { font-size:30px; } .home-lead { font-size:16px; margin-bottom:20px; } .home-steps { border-inline-start:0; border-top:1px solid #dce6e0; padding:22px 0 0; } .home-steps h3 { margin-bottom:20px; } .home-steps li { padding-bottom:20px; } }
+  .shipment-section { min-width:0; margin:20px 0 28px; padding:16px; border:1px solid; border-inline-start-width:4px; border-radius:12px; }
+  .shipment-section legend { max-width:100%; padding:6px 12px; border:1px solid; border-radius:7px; font-size:18px; font-weight:700; }
+  .sender-section { background:#f0f8f3; border-color:#badac8; border-inline-start-color:#0b6e4f; }
+  .sender-section legend { background:#e0f0e6; color:#14563c; border-color:#badac8; }
+  .recipient-section { background:#f0f6fd; border-color:#bed3ed; border-inline-start-color:#2964a5; }
+  .recipient-section legend { background:#e0ecfa; color:#224e80; border-color:#bed3ed; }
+  .parcel-section { background:#f8f9fa; border-color:#d6dce0; border-inline-start-color:#76858f; }
+  .parcel-section legend { background:#edf0f2; color:#3e4c56; border-color:#d6dce0; }
+  .section-purpose { margin:0 0 16px; font-size:14px; line-height:1.7; color:#40556a; }
+  .shipment-section .hint { line-height:1.7; color:#52636d; }
+  .shipment-section .row > * { min-width:0; }
+  @media(max-width:400px) { .shipment-section { padding:12px; } }
 </style>
 </head>
 <body>
@@ -169,7 +181,9 @@
       <button class="view-link back-home" data-home>الرجوع للرئيسية</button>
       <h2 style="margin-top:0">إنشاء شحنة جديدة</h2>
       <form id="webForm">
-        <h3>بيانات المرسل — مكان استلام الشحنة</h3>
+        <fieldset class="shipment-section sender-section">
+        <legend>بيانات المرسل</legend>
+        <p class="section-purpose">مكان استلام الشحنة — من أين تُرسل؟</p>
         <label for="senderName">اسم المرسل</label><input id="senderName" name="senderName" required minlength="2" autocomplete="name">
         <label for="senderPhone">جوال المرسل</label><input id="senderPhone" name="senderPhone" required inputmode="tel" pattern="05[0-9]{8}" placeholder="05xxxxxxxx" autocomplete="tel-national">
         <label for="senderEmail">بريد المرسل</label><input id="senderEmail" name="senderEmail" type="email" required autocomplete="email">
@@ -177,7 +191,10 @@
         <label for="senderDistrictSelect">حي المرسل</label><select id="senderDistrictSelect" name="senderDistrictId" required><option value="">اختر الحي</option></select>
         <label for="senderAddress">عنوان استلام الشحنة</label><input id="senderAddress" name="senderAddress" required minlength="5" placeholder="الشارع ورقم المبنى والتفاصيل اللازمة للاستلام">
         <p class="hint">تُستلم هذه الشحنة من المرسل المكتوب هنا. أدخل بياناته لكل شحنة.</p>
-        <h3>بيانات المستلم — مكان توصيل الشحنة</h3>
+        </fieldset>
+        <fieldset class="shipment-section recipient-section">
+        <legend>بيانات المستلم</legend>
+        <p class="section-purpose">مكان توصيل الشحنة — إلى من تُرسل؟</p>
         <label>اسم المستلم</label>
         <input name="recipientName" required minlength="2" placeholder="مثال: محمد عبدالله">
         <label>جوال المستلم</label>
@@ -217,6 +234,9 @@
         <input name="address" required minlength="5" placeholder="اسم الحي والشارع ورقم المبنى">
         </div>
         <input type="hidden" name="shortAddress" id="formShortAddressHidden" value="">
+        </fieldset>
+        <fieldset class="shipment-section parcel-section">
+        <legend>تفاصيل الشحنة</legend>
         <label>وصف الشحنة</label>
         <input name="itemDescription" required minlength="3" placeholder="مثال: ملابس">
         <div class="row">
@@ -237,6 +257,7 @@
         <select name="payment">
           <option value="Prepaid" selected>الدفع المسبق (Prepaid)</option>
         </select>
+        </fieldset>
         <button class="primary" type="submit">إنشاء الطلب وعرض شركات الشحن</button>
       </form>
       <div id="webError" class="error hidden"></div>
