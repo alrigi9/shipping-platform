@@ -146,10 +146,7 @@ function renderCouriers() {
     const div = document.createElement('div');
     div.className = 'courier';
     div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span></div><div class="price">${c.priceSar} ريال</div>`;
-    div.setAttribute('aria-disabled',String(c.available===false));
-    if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا؛ اختر شركة أخرى.';div.append(note);}
     div.addEventListener('click', () => {
-      if(c.available===false)return;
       state.selected = c;
       document.querySelectorAll('.courier').forEach((x) => x.classList.remove('selected'));
       div.classList.add('selected');
@@ -169,9 +166,8 @@ function chatShowCouriers() {
   const wrap = document.createElement('div');
   state.couriers.forEach((c) => {
     const b = document.createElement('button');
-    b.className = 'courier-btn';b.disabled=c.available===false;
+    b.className = 'courier-btn';
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span>`;
-    if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
       state.selected = c;
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
@@ -521,7 +517,7 @@ wireMobile(document.getElementById('chatInput'),()=>chatStarted&&/Phone$/.test(c
 
 const citySearches=[];
 function normalizeCityName(value){return String(value).normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').toLowerCase().trim();}
-function setupCitySearch(selectId,inputId,listId) {
+function setupCitySearch(selectId,inputId,listId,labels) {
   const select=document.getElementById(selectId),input=document.getElementById(inputId),list=document.getElementById(listId);
   let options=[],active=-1;
   const close=()=>{hide(list);input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');active=-1;};
@@ -532,19 +528,22 @@ function setupCitySearch(selectId,inputId,listId) {
     const query=normalizeCityName(input.value),matches=options.filter(item=>normalizeCityName(item.name+' '+(item.name_en||'')).includes(query)).slice(0,30);
     list.replaceChildren();active=-1;input.removeAttribute('aria-activedescendant');
     for(const [index,item] of matches.entries()){const button=document.createElement('button');button.type='button';button.id=listId+'-'+index;button.setAttribute('role','option');button.setAttribute('aria-selected','false');button.tabIndex=-1;button.textContent=item.name;button.addEventListener('pointerdown',e=>e.preventDefault());button.addEventListener('click',()=>choose(item));list.append(button);}
-    if(!matches.length){const empty=document.createElement('div');empty.className='hint';empty.textContent='لا توجد مدينة مطابقة. جرّب اسمًا آخر.';list.append(empty);}
+    if(!matches.length){const empty=document.createElement('div');empty.className='hint';empty.textContent=labels.empty;list.append(empty);}
     show(list);input.setAttribute('aria-expanded','true');
   }
   input.addEventListener('focus',render);
-  input.addEventListener('input',()=>{select.value='';input.setCustomValidity('اختر المدينة من نتائج البحث.');select.dispatchEvent(new Event('change',{bubbles:true}));render();});
+  input.addEventListener('input',()=>{select.value='';input.setCustomValidity(labels.pick);select.dispatchEvent(new Event('change',{bubbles:true}));render();});
   input.addEventListener('keydown',event=>{const items=[...list.querySelectorAll('[role=option]')];if(event.key==='Escape'){close();return;}if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();if(list.classList.contains('hidden'))render();const count=list.querySelectorAll('[role=option]').length;active=count?(active<0?(event.key==='ArrowDown'?0:count-1):(active+(event.key==='ArrowDown'?1:-1)+count)%count):-1;mark();}else if(event.key==='Enter'&&!list.classList.contains('hidden')){event.preventDefault();if(items.length===1&&active<0)active=0;if(active>=0)items[active]?.click();}});
   input.addEventListener('blur',()=>setTimeout(close,150));
   document.addEventListener('pointerdown',e=>{if(!input.parentElement.contains(e.target))close();});
-  const control={set(items){options=items;input.disabled=false;input.placeholder='اكتب اسم المدينة للبحث';input.setCustomValidity(select.value?'':'اختر المدينة من نتائج البحث.');},loading(){input.disabled=true;input.placeholder='جاري تحميل المدن…';close();},failed(){input.disabled=true;input.placeholder='تعذر تحميل المدن';close();}};
-  citySearches.push(control);
+  return {input,set(items){options=items;input.disabled=false;input.placeholder=labels.search;input.setCustomValidity(select.value?'':labels.pick);},loading(){input.disabled=true;input.placeholder=labels.loading;close();},failed(){input.disabled=true;input.placeholder=labels.failed;close();},waiting(){input.disabled=true;input.value='';select.value='';input.placeholder=labels.waiting;close();}};
 }
-setupCitySearch('senderCitySelect','senderCitySearch','senderCityResults');
-setupCitySearch('citySelect','citySearch','cityResults');
+const cityLabels={search:'اكتب اسم المدينة للبحث',pick:'اختر المدينة من نتائج البحث.',loading:'جاري تحميل المدن…',failed:'تعذر تحميل المدن',empty:'لا توجد مدينة مطابقة. جرّب اسمًا آخر.',waiting:'جاري تحميل المدن…'};
+const districtLabels={search:'اكتب اسم الحي للبحث',pick:'اختر الحي من نتائج البحث.',loading:'جاري تحميل الأحياء…',failed:'تعذر تحميل الأحياء',empty:'لا يوجد حي مطابق. جرّب اسمًا آخر.',waiting:'اختر المدينة أولًا'};
+citySearches.push(setupCitySearch('senderCitySelect','senderCitySearch','senderCityResults',cityLabels));
+citySearches.push(setupCitySearch('citySelect','citySearch','cityResults',cityLabels));
+// Districts are searchable by typing, exactly like cities: type the district name, pick from the matches.
+const districtSearches={senderDistrictSelect:setupCitySearch('senderDistrictSelect','senderDistrictSearch','senderDistrictResults',districtLabels),districtSelect:setupCitySearch('districtSelect','districtSearch','districtResults',districtLabels)};
 
 // ---------- address catalogs for manual entry ----------
 function fillOptions(sel, items, placeholder) {
@@ -572,18 +571,19 @@ async function loadFormCities() {
   return formCitiesRequest;
 }
 async function loadFormDistricts(cityId, target='districtSelect') {
-  const sel=document.getElementById(target),status=document.querySelector('[data-district-status="'+target+'"]'),retry=document.querySelector('[data-district-retry="'+target+'"]');
+  const sel=document.getElementById(target),status=document.querySelector('[data-district-status="'+target+'"]'),retry=document.querySelector('[data-district-retry="'+target+'"]'),control=districtSearches[target];
   sel.dataset.cityId=String(cityId);sel.disabled=true;hide(retry);status.textContent='';
   fillOptions(sel,[],cityId?'جاري تحميل الأحياء…':'اختر المدينة أولًا');
-  if(!cityId)return;
+  if(!cityId){control.waiting();return;}
+  control.loading();
   try {
     const r=await api('/api/districts?city_id='+cityId);
     if(sel.dataset.cityId!==String(cityId))return;
-    if(!Array.isArray(r.data)||!r.data.length){fillOptions(sel,[],'لا توجد أحياء متاحة');status.textContent='لا توجد أحياء متاحة لهذه المدينة حاليًا.';show(retry);return;}
-    fillOptions(sel,r.data,'اختر الحي');sel.disabled=false;
+    if(!Array.isArray(r.data)||!r.data.length){fillOptions(sel,[],'لا توجد أحياء متاحة');control.failed();status.textContent='لا توجد أحياء متاحة لهذه المدينة حاليًا.';show(retry);return;}
+    fillOptions(sel,r.data,'اختر الحي');sel.disabled=false;control.set(r.data);
   } catch(e) {
     if(sel.dataset.cityId!==String(cityId))return;
-    fillOptions(sel,[],'تعذر تحميل الأحياء');status.textContent='تعذر تحميل الأحياء. أعد المحاولة.';show(retry);
+    fillOptions(sel,[],'تعذر تحميل الأحياء');control.failed();status.textContent='تعذر تحميل الأحياء. أعد المحاولة.';show(retry);
   }
 }
 document.querySelectorAll('[data-city-retry]').forEach(button=>button.addEventListener('click',loadFormCities));
@@ -664,13 +664,6 @@ async function initAdmin() {
 function showAdminError(msg) { hide(document.getElementById('adminOk')); const el = document.getElementById('adminError'); el.textContent = msg; show(el); }
 function showAdminOk(msg) { hide(document.getElementById('adminError')); const el = document.getElementById('adminOk'); el.textContent = msg; show(el); }
 
-function renderSavedCredential(id,masked) {
-  const input=document.getElementById(id),box=document.getElementById(id+'Saved');
-  box.replaceChildren();box.dataset.saved=String(!!masked);
-  const label=document.createElement('span');label.textContent=masked?'محفوظ — آخر ٤ خانات':'غير محفوظ';box.append(label);
-  if(masked){const value=document.createElement('bdi');value.dir='ltr';value.textContent=masked;box.append(value);}
-  input.value='';input.placeholder=masked?'أدخل مفتاحًا جديدًا فقط إذا أردت تغييره':'أدخل المفتاح للربط';
-}
 async function loadAdmin() {
   try {
     const [t, m, s] = await Promise.all([
@@ -679,16 +672,12 @@ async function loadAdmin() {
     ]);
     hide(document.getElementById('adminError'));
     show(document.getElementById('adminPanel')); hide(document.getElementById('adminGate'));
-    const connectionStatus=c=>`${c.configured?'المفاتيح محفوظة':'الربط غير مكتمل'} — ${c.verified?'تم التحقق':'لم يتم التحقق'} — ${c.mode==='live'?'بيئة فعلية':'بيئة تجريبية'}`;
-    document.getElementById('torodStatus').textContent=connectionStatus(t);
-    document.getElementById('moyasarStatus').textContent=connectionStatus(m);
-    renderSavedCredential('torodClientId',t.maskedClientId);
-    renderSavedCredential('torodClientSecret',t.maskedClientSecret);
-    renderSavedCredential('moyasarPk',m.maskedPublishableKey);
-    renderSavedCredential('moyasarSk',m.maskedSecretKey);
+    document.getElementById('torodStatus').textContent = t.configured ? `مضبوط: ${t.maskedClientId || ''} — ${t.verified ? 'تم التحقق' : 'لم يتم التحقق'} — ${t.baseUrl}` : 'غير مضبوط';
+    document.getElementById('moyasarStatus').textContent = m.configured ? `مضبوط: ${m.maskedPublishableKey || ''} — ${m.verified ? 'تم التحقق' : 'لم يتم التحقق'}` : 'غير مضبوط';
     document.getElementById('setMargin').value = s.marginValue;
     document.getElementById('setSort').value = s.defaultSort;
     document.getElementById('setDisabled').value = (s.disabledCouriers || []).join(', ');
+    for (const id of ['torodClientId','torodClientSecret','moyasarPk','moyasarSk']) document.getElementById(id).value = '';
     document.dispatchEvent(new Event('admin-loaded'));
   } catch (e) {
     adminToken = ''; sessionStorage.removeItem('adminToken');
@@ -749,6 +738,12 @@ bindSave('saveSettingsBtn', () => adminApi('/api/admin/settings', { method: 'POS
   defaultSort: document.getElementById('setSort').value,
   disabledCouriers: document.getElementById('setDisabled').value.split(',').map((s) => s.trim()).filter(Boolean),
 }) }));
+document.getElementById('walletBtn').addEventListener('click', async () => {
+  try {
+    const r = await adminApi('/api/admin/wallet');
+    document.getElementById('walletBox').textContent = JSON.stringify(r.balance);
+  } catch (e) { showAdminError(e.message); }
+});
 
 route();
 api('/api/health').then(h => {

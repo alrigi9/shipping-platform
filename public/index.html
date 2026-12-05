@@ -140,24 +140,6 @@
   .city-results { position:absolute; top:100%; left:0; right:0; z-index:15; margin-top:4px; padding:4px; max-height:240px; overflow-y:auto; background:#fff; border:1px solid #a5bdb1; border-radius:8px; box-shadow:0 8px 24px #173e3226; }
   .city-results button { display:block; width:100%; min-height:44px; padding:10px; border:0; background:#fff; text-align:right; font-size:16px; color:#173e32; border-radius:5px; }
   .city-results button:hover,.city-results button[aria-selected="true"] { background:#e6f3ec; }
-  .wallet-card { grid-column:1 / -1; background:#edf7f2; border:1px solid #b4d4c3; border-radius:12px; padding:18px; }
-  .wallet-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; }
-  .wallet-heading h3 { margin:0 0 4px; }
-  .wallet-balance { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; margin:14px 0; color:#13543d; }
-  .wallet-balance strong { font-size:34px; }
-  .wallet-metrics { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-  .wallet-metrics div { padding:12px; border-radius:8px; background:#fff; }
-  .wallet-metrics span,.wallet-metrics strong { display:block; margin-bottom:5px; }
-  .wallet-metrics span { font-size:13px; color:#52655b; }
-  .wallet-card[data-state="low"],.wallet-card[data-state="error"] { background:#fff5e9; border-color:#dca65e; }
-  .wallet-card[data-state="low"] #walletStatus,.wallet-card[data-state="error"] #walletStatus { color:#8c3910; font-weight:700; }
-  .courier[aria-disabled="true"],.courier-btn:disabled { opacity:.65; cursor:not-allowed; }
-  .courier-unavailable { display:block; color:#854410; margin-top:5px; font-size:13px; }
-  .saved-key { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; margin:6px 0; border:1px solid #c6dfd1; border-radius:8px; background:#eef7f2; color:#18533c; font-size:14px; }
-  .saved-key[data-saved="false"] { background:#f4f5f6; color:#63716a; border-color:#dbe2de; }
-  .saved-key bdi { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:17px; letter-spacing:1px; }
-  .wallet-balance strong,.wallet-metrics strong { unicode-bidi:isolate; font-variant-numeric:tabular-nums; }
-  .wallet-balance strong { font-size:clamp(28px,7vw,38px); letter-spacing:-.5px; }
 </style>
 </head>
 <body>
@@ -180,7 +162,7 @@
         <label for="senderEmail">بريد المرسل</label><input id="senderEmail" name="senderEmail" type="email" required autocomplete="email">
         <label for="senderCitySearch">مدينة المرسل</label><div class="city-search"><input id="senderCitySearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="senderCityResults" autocomplete="off" placeholder="اكتب اسم المدينة للبحث" required disabled><div id="senderCityResults" class="city-results hidden" role="listbox" aria-label="نتائج المدن"></div></div><select id="senderCitySelect" name="senderCityId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة</option></select>
         <p class="hint" data-city-status role="status"></p><button type="button" class="secondary hidden" data-city-retry>إعادة تحميل المدن</button>
-        <label for="senderDistrictSelect">حي المرسل</label><select id="senderDistrictSelect" name="senderDistrictId" required><option value="">اختر المدينة أولًا</option></select>
+        <label for="senderDistrictSearch">حي المرسل</label><div class="city-search"><input id="senderDistrictSearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="senderDistrictResults" autocomplete="off" placeholder="اختر المدينة أولًا" required disabled><div id="senderDistrictResults" class="city-results hidden" role="listbox" aria-label="نتائج الأحياء"></div></div><select id="senderDistrictSelect" name="senderDistrictId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة أولًا</option></select>
         <p class="hint" data-district-status="senderDistrictSelect" role="status"></p><button type="button" class="secondary hidden" data-district-retry="senderDistrictSelect">إعادة تحميل الأحياء</button>
         <label for="senderAddress">عنوان استلام الشحنة</label><input id="senderAddress" name="senderAddress" required minlength="5" placeholder="الشارع ورقم المبنى والتفاصيل اللازمة للاستلام">
         <p class="hint">تُستلم هذه الشحنة من المرسل المكتوب هنا. أدخل بياناته لكل شحنة.</p>
@@ -200,8 +182,8 @@
             <p class="hint" data-city-status role="status"></p><button type="button" class="secondary hidden" data-city-retry>إعادة تحميل المدن</button>
           </div>
           <div>
-            <label>الحي</label>
-            <select name="districtId" id="districtSelect" required>
+            <label for="districtSearch">الحي</label>
+            <div class="city-search"><input id="districtSearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="districtResults" autocomplete="off" placeholder="اختر المدينة أولًا" required disabled><div id="districtResults" class="city-results hidden" role="listbox" aria-label="نتائج الأحياء"></div></div><select name="districtId" id="districtSelect" hidden aria-hidden="true" tabindex="-1">
               <option value="">اختر المدينة أولًا</option>
             </select>
             <p class="hint" data-district-status="districtSelect" role="status"></p><button type="button" class="secondary hidden" data-district-retry="districtSelect">إعادة تحميل الأحياء</button>
@@ -283,13 +265,6 @@
         </div>
       </div>
       <div id="adminPanel" class="admin-layout hidden">
-        <section class="wallet-card" id="adminWallet" aria-labelledby="walletTitle">
-          <div class="wallet-heading"><div><h3 id="walletTitle">محفظة طرود</h3><span id="walletMode" class="small"></span></div><button type="button" class="secondary" id="walletBtn">تحديث الرصيد</button></div>
-          <div class="wallet-balance"><strong id="walletBalance" dir="ltr">—</strong><span>ريال سعودي</span></div>
-          <div class="wallet-metrics"><div><span>المتاح للطلبات</span><strong id="walletAvailable" dir="ltr">—</strong></div><div><span>محجوز للطلبات المفتوحة</span><strong id="walletReserved" dir="ltr">—</strong></div></div>
-          <p id="walletStatus" role="status">جاري التحقق من الرصيد…</p><p id="walletChecked" class="small"></p>
-          <p class="hint">تُوقف الطلبات الجديدة إذا المتاح أقل من ٣٠ ريال. تُحجز تكلفة الشحن قبل فتح الدفع، ويُعاد التحقق قبل الإصدار.</p>
-        </section>
         <aside class="admin-nav" aria-label="أقسام الإدارة">
           <div class="nav-title">إدارة المنصة</div>
           <button class="nav-item active" data-admin-tab="shipments">الشحنات</button>
@@ -321,12 +296,12 @@
           <section data-admin-panel="torod" class="hidden">
             <h2>ربط طرود</h2><p class="small">المفاتيح وشركات الشحن وتسعير البيع.</p>
             <div class="settings-grid"><div class="settings-box">
-              <h3>بيانات الربط</h3><div id="torodStatus" class="small"></div><p class="hint">نعرض آخر ٤ خانات للتعرّف على المفاتيح المحفوظة. الحقول أدناه لتغييرها فقط؛ لا تحتاج إعادة إدخالها.</p>
-              <label for="torodClientId">Client ID</label><div id="torodClientIdSaved" class="saved-key" role="status"></div><input id="torodClientId" autocomplete="off" dir="ltr" placeholder="أدخل مفتاحًا جديدًا لتغيير المحفوظ">
-              <label for="torodClientSecret">Client Secret</label><div id="torodClientSecretSaved" class="saved-key" role="status"></div><input id="torodClientSecret" type="password" autocomplete="new-password" dir="ltr" placeholder="أدخل مفتاحًا جديدًا لتغيير المحفوظ">
-              <button class="primary" id="saveTorodBtn">حفظ المفاتيح الجديدة والتحقق</button>
+              <h3>بيانات الربط</h3><div id="torodStatus" class="small"></div>
+              <label for="torodClientId">Client ID</label><input id="torodClientId" autocomplete="off">
+              <label for="torodClientSecret">Client Secret</label><input id="torodClientSecret" type="password" autocomplete="new-password">
+              <button class="primary" id="saveTorodBtn">حفظ والتحقق من الربط</button>
               <div class="action-row"><button class="secondary" id="saveTorodUnverifiedBtn">حفظ بدون تحقق</button><button class="secondary" id="clearTorodBtn">حذف المفاتيح</button></div>
-              <h3>تحديثات الشحن</h3><p class="hint">أضف رابط إشعارات الشحن في حساب المزود لتحديث الحالة. التحقق يستخدم مفتاح الربط السري، مع إعادة قراءة الحالة من API.</p><input id="shippingWebhookUrl" readonly aria-label="رابط إشعارات الشحن"><h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button>
+              <h3>تحديثات الشحن</h3><p class="hint">أضف رابط إشعارات الشحن في حساب المزود لتحديث الحالة. التحقق يستخدم مفتاح الربط السري، مع إعادة قراءة الحالة من API.</p><input id="shippingWebhookUrl" readonly aria-label="رابط إشعارات الشحن"><h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button><h3>محفظة طرود</h3><button class="secondary" id="walletBtn">عرض الرصيد</button><div id="walletBox" class="small"></div>
             </div><div class="settings-box">
               <h3>التسعير الافتراضي</h3><p class="hint">يُطبق على الشركات التي لم تخصص لها قاعدة تسعير.</p>
               <label for="setMargin">الهامش (%)</label><input id="setMargin" type="number" min="0" step="0.01">
@@ -349,10 +324,10 @@
           <section data-admin-panel="moyasar" class="hidden">
             <h2>ربط ميسر</h2><p class="small">بوابة الدفع ورسوم الشبكات حسب عقدك.</p>
             <div class="settings-grid"><div class="settings-box">
-              <h3>بيانات الربط</h3><div id="moyasarStatus" class="small"></div><p class="hint">نعرض آخر ٤ خانات فقط. الحقول أدناه لتغيير المفاتيح المحفوظة.</p>
-              <label for="moyasarPk">Publishable Key</label><div id="moyasarPkSaved" class="saved-key" role="status"></div><input id="moyasarPk" autocomplete="off" dir="ltr" placeholder="أدخل مفتاحًا جديدًا لتغيير المحفوظ">
-              <label for="moyasarSk">Secret Key</label><div id="moyasarSkSaved" class="saved-key" role="status"></div><input id="moyasarSk" type="password" autocomplete="new-password" dir="ltr" placeholder="أدخل مفتاحًا جديدًا لتغيير المحفوظ">
-              <button class="primary" id="saveMoyasarBtn">حفظ المفاتيح الجديدة والتحقق</button>
+              <h3>بيانات الربط</h3><div id="moyasarStatus" class="small"></div>
+              <label for="moyasarPk">Publishable Key</label><input id="moyasarPk" autocomplete="off">
+              <label for="moyasarSk">Secret Key</label><input id="moyasarSk" type="password" autocomplete="new-password">
+              <button class="primary" id="saveMoyasarBtn">حفظ والتحقق من الربط</button>
               <div class="action-row"><button class="secondary" id="saveMoyasarUnverifiedBtn">حفظ بدون تحقق</button><button class="secondary" id="clearMoyasarBtn">حذف المفاتيح</button></div>
             </div><div class="settings-box">
               <h3>تحديثات الدفع التلقائية</h3><p class="hint">أضف الرابط والسر في إعدادات Webhooks لدى ميسر واختر أحداث الدفع والاسترداد. المتابعة الدورية تعمل أيضًا عند ضبط مفاتيح المزودين.</p><input id="moyasarWebhookUrl" readonly aria-label="رابط إشعارات ميسر"><button class="secondary" type="button" id="webhookSecretBtn">إنشاء / تغيير سر الإشعارات</button><input id="webhookSecretValue" type="password" readonly aria-label="سر إشعارات ميسر"><p id="webhookVerification" class="small"></p><button class="secondary" type="button" id="refreshWebhooksBtn">تحديث رمز التحقق</button>
