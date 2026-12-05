@@ -702,8 +702,13 @@ function route() {
     hide(document.getElementById('flowCard'));
     initAdmin();
   } else {
-    showView(hashRoute.startsWith('#/receive/')?'receive':Object.keys(customerRoutes).find(v=>customerRoutes[v]===hashRoute)||'form',{navigate:false});
-    if(hashRoute==='#/chat')openChat();
+    // Chat-first: opening the site (no hash, "#/" or "#/chat") shows the
+    // full-screen chat. The classic form stays reachable at "#/new".
+    const target = hashRoute === '#/chat' || hashRoute === '' || hashRoute === '#/'
+      ? 'chat'
+      : hashRoute.startsWith('#/receive/') ? 'receive'
+      : Object.keys(customerRoutes).find(v => customerRoutes[v] === hashRoute) || 'form';
+    showView(target, { navigate: false });
   }
 }
 window.addEventListener('hashchange', route);
@@ -810,8 +815,11 @@ bindSave('saveSettingsBtn', () => adminApi('/api/admin/settings', { method: 'POS
 
 route();
 api('/api/health').then(h => {
-  const banner = document.getElementById('serviceStatus');
-  banner.classList.toggle('hidden', h.ready === true);
+  const badge = document.getElementById('serviceStatus');
+  if (!badge) return;
+  // Test mode: show the subtle "وضع تجريبي" badge; live mode: hide it.
+  badge.textContent = h.mode === 'live' ? '' : 'وضع تجريبي';
+  badge.classList.toggle('hidden', h.mode === 'live');
 }).catch(() => {});
 async function loadPendingOrders() {
   if(location.hash.startsWith('#/admin')||window.paymentReturnActive)return;
