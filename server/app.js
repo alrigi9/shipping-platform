@@ -2,7 +2,7 @@
 /**
  * Express app: public API + Admin API + static frontend.
  * Flow: create order (Torod) -> courier list (sorted cheapest first,
- * margin applied) -> pay (Moyasar invoice / Tap charge, Prepaid only)
+ * margin applied) -> pay (Moyasar invoice, Prepaid only)
  * -> ship (Torod, ONLY after the gateway confirms payment) -> waybill
  * with tracking_id + aws_label + tracking_url.
  * Prepaid only — there is no Cash on Delivery (COD) in this platform.
@@ -11,7 +11,7 @@
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
-const { db, getAllSettings } = require('./db');
+const { db, getAllSettings, getSetting, setSetting } = require('./db');
 const torod = require('./torod');
 const gw = require('./gateways');
 const admin = require('./admin');
@@ -51,32 +51,15 @@ function isValidShortAddress(s) {
 // Prepaid only — no COD fee is ever added (neither Torod's cod_fee
 // nor the legacy admin cod_fee_sar setting, which is kept in the DB
 // harmlessly but never read here).
-function applyPricing(couriers) {
-  const s = getAllSettings();
-  const marginType = s.margin_type || 'percent';
-  const marginValue = Number(s.margin_value || 0);
-  const disabled = new Set(JSON.parse(s.disabled_couriers || '[]'));
-  const out = couriers
-    .filter((c) => !disabled.has(c.name))
-    .map((c) => {
-      const base = c.rate;
-      const margin = marginType === 'percent' ? (base * marginValue) / 100 : marginValue;
-      const final = Math.round((base + margin) * 100) / 100;
-      const { codFee, ...rest } = c;
-      return { ...rest, basePriceSar: base, priceSar: final };
-    });
-  const sort = s.default_sort || 'cheapest';
-  if (sort === 'fastest') out.sort((a, b) => (a.days ?? 99) - (b.days ?? 99) || a.priceSar - b.priceSar);
-  else out.sort((a, b) => a.priceSar - b.priceSar);
-  return out;
-}
+const pricing = require('./pricing');
+const { applyPricing } = pricing;
 
 // ---------- public API ----------
 app.get('/api/health', (req, res) => {
   const t = torod.getConfig();
-  const paymentKeys = [gw.moyasarConfig().secretKey, gw.tapConfig().secretKey];
+  const paymentKeys = [gw.moyasarConfig().secretKey];
   const ready = gw.APP_MODE === 'live' && !!t.clientId && !!t.clientSecret && paymentKeys.some(key => key.startsWith('sk_live_'));
-  res.json({ ok: true, ready, mode: gw.APP_MODE, torodBase: torod.BASE, revision: process.env.APP_REVISION || 'development' });
+  res.json({ ok: true, ready, mode: gw.APP_MODE, revision: process.env.APP_REVISION || 'development' });
 });
 
 app.get('/api/cities', asyncH(async (req, res) => {
@@ -163,19 +146,45 @@ app.post('/api/admin/moyasar/unverified', asyncH(async (req, res) => {
 }));
 app.delete('/api/admin/moyasar', (req, res) => { admin.clearMoyasarKeys(); res.json({ ok: true }); });
 
-app.get('/api/admin/tap', (req, res) => res.json({ ok: true, ...admin.tapView() }));
-app.post('/api/admin/tap', asyncH(async (req, res) => {
-  const r = await admin.saveTapKeys(req.body?.secretKey, { verify: req.body?.verify !== false });
-  res.json({ ok: true, ...r, ...admin.tapView() });
-}));
-app.post('/api/admin/tap/unverified', asyncH(async (req, res) => {
-  const r = await admin.saveTapKeys(req.body?.secretKey, { verify: false });
-  res.json({ ok: true, ...r, ...admin.tapView() });
-}));
-app.delete('/api/admin/tap', (req, res) => { admin.clearTapKeys(); res.json({ ok: true }); });
-
 app.get('/api/admin/settings', (req, res) => res.json({ ok: true, ...admin.getSettingsView() }));
 app.post('/api/admin/settings', (req, res) => res.json({ ok: true, ...admin.saveSettingsView(req.body || {}) }));
+
+app.get('/api/admin/label-branding',(req,res)=>res.json({ok:true,confirmed:getSetting('label_branding_confirmed')==='true'}));
+app.post('/api/admin/label-branding',(req,res)=>{setSetting('label_branding_confirmed',req.body?.confirmed===true?'true':'false');res.json({ok:true});});
+app.get('/api/admin/shipments/:id/label',asyncH(async(req,res)=>{
+  const row=db.prepare('SELECT aws_label FROM shipments WHERE order_id=?').get(req.params.id);
+  if(!row?.aws_label)return res.status(404).json({ok:false,error:'البوليصة غير متاحة.'});
+  const pdf=await require('./label').download(row.aws_label);
+  res.set({'Content-Type':'application/pdf','Content-Disposition':'attachment; filename=waybill.pdf','Content-Security-Policy':"sandbox; default-src 'none'"});res.send(pdf);
+}));
+app.get('/api/admin/fees', (req,res) => res.json({ok:true,fees:pricing.fees()}));
+app.post('/api/admin/fees', (req,res,next) => {try{res.json({ok:true,fees:pricing.saveFees(req.body||{})});}catch(e){next(e)}});
+app.get('/api/admin/couriers', asyncH(async(req,res)=>res.json({ok:true,couriers:await torod.allCouriers(),rules:pricing.rules()})));
+app.get('/api/admin/pickups', asyncH(async(req,res)=>res.json({ok:true,pickups:await torod.pickupLocations()})));
+app.post('/api/admin/couriers/:id/pricing',(req,res,next)=>{try{res.json({ok:true,rule:pricing.saveRule(req.params.id,req.body||{})});}catch(e){next(e)}});
+app.post('/api/admin/rates',asyncH(async(req,res)=>{
+  const b=req.body||{};
+  if(typeof b.warehouse!=='string'||!b.warehouse||b.warehouse.length>100) throw new Error('اختر عنوان الاستلام.');
+  for(const [key,max] of [['cityId',1000000],['weight',30],['orderTotal',1000000],['boxes',100]]) if(!Number.isFinite(Number(b[key]))||Number(b[key])<=0||Number(b[key])>max) throw new Error('أكمل بيانات استعلام الأسعار.');
+  if(!Number.isInteger(Number(b.cityId))||!Number.isInteger(Number(b.boxes))) throw new Error('المدينة وعدد الصناديق غير صالحين.');
+  const rates=await torod.quoteWithoutOrder({warehouse:b.warehouse,cityId:Number(b.cityId),weight:Number(b.weight),orderTotal:Number(b.orderTotal),boxes:Number(b.boxes)});
+  res.json({ok:true,rates:rates.map(rate=>({...rate,priced:pricing.applyPricing([rate])[0]||null})),quotedAt:new Date().toISOString()});
+}));
+app.get('/api/admin/shipments',(req,res)=>{
+  const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1)));
+  const search=String(req.query.search||'').slice(0,80);
+  const term='%'+search+'%';
+  const where='(s.order_id LIKE ? OR s.tracking_id LIKE ? OR s.recipient_name LIKE ? OR s.courier_name LIKE ?)';
+  const args=[term,term,term,term];
+  const rows=db.prepare(`SELECT s.*,f.details financial,o.details customer,o.state order_state FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id LEFT JOIN customer_orders o ON o.id=s.order_id WHERE ${where} ORDER BY s.id DESC LIMIT 50 OFFSET ?`).all(...args,(page-1)*50);
+  const total=db.prepare(`SELECT count(*) n FROM shipments s WHERE ${where}`).get(...args).n;
+  const totals=db.prepare(`SELECT count(*) count, sum(s.price_sar) sales, sum(json_extract(f.details,'$.costSar')) costs, sum(json_extract(f.details,'$.feeSar')) fees, sum(json_extract(f.details,'$.profitSar')) profits, sum(CASE WHEN json_extract(f.details,'$.profitSar') IS NULL THEN 1 ELSE 0 END) unknown FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id`).get();
+  res.json({ok:true,page,total,totals,shipments:rows.map(({financial,customer,...s})=>({...s,financial:financial?JSON.parse(financial):null,sender:customer?JSON.parse(customer).sender:null}))});
+});
+app.get('/api/admin/orders/review',(req,res)=>{
+  const rows=db.prepare(`SELECT o.id,o.state,o.gateway,o.payment_id,o.created_at,p.status payment_status FROM customer_orders o LEFT JOIN payments p ON p.id=o.payment_id WHERE o.state IN ('payment_creating','shipping') OR (o.state='awaiting_payment' AND p.status IN ('failed','declined','expired','canceled','cancelled','refunded','voided','abandoned','timedout')) ORDER BY o.created_at DESC LIMIT 100`).all();
+  res.json({ok:true,orders:rows});
+});
 
 app.get('/api/admin/wallet', asyncH(async (req, res) => {
   const balance = await torod.getWalletBalance();
@@ -189,13 +198,15 @@ app.get('/api/admin/overview', asyncH(async (req, res) => {
 
 // ---------- static frontend (public site — NO admin link anywhere here) ----------
 app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use('/api', (req,res)=>res.status(404).json({ok:false,error:'المسار غير موجود.'}));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
 // ---------- error handler ----------
 app.use((err, req, res, next) => {
   // eslint-disable-next-line no-console
   console.error('[error]', err.message);
-  res.status(err.status && err.status >= 400 ? err.status : 400).json({ ok: false, error: errMsg(err) });
+  const message = !req.path.startsWith('/api/admin') && /torod|طرود|https?:\/\//i.test(errMsg(err)) ? 'تعذر إكمال الطلب لدى مزود الشحن. حاول لاحقًا أو تواصل مع إدارة المنصة.' : errMsg(err);
+  res.status(err.status && err.status >= 400 && err.status < 600 ? err.status : 400).json({ ok: false, error: message });
 });
 
 module.exports = app;

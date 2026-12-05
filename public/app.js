@@ -2,7 +2,7 @@
 /* Frontend: CHAT-FIRST website.
    Landing = full-screen WhatsApp-like chat: tap "أبغى شحنة", answer
    step-by-step (validated), pick a courier inside the chat, pay inside
-   the chat (Apple Pay first via Moyasar, then card, Tap as backup), and
+   the chat (Apple Pay first via Moyasar, then card), and
    get the waybill inside the chat. Classic form is a secondary option
    behind "أو عبّي النموذج". Prepaid only — no COD. Price = courier
    rate + platform margin only. Admin is hidden (#/admin), not linked
@@ -12,7 +12,13 @@ function safeHtml(strings, ...values) {
   return strings.reduce((out, part, i) => out + part + (i < values.length ? escape(values[i]) : ''), '');
 }
 function safeUrl(value) {
-  try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; } catch { return ''; }
+  if (typeof value !== 'string' || !value.trim()) return '';
+  try {
+    const u = new URL(value, location.origin);
+    if (u.username || u.password) return '';
+    if (u.origin === location.origin && /^\/api\/orders\/[^/]+\/label$/.test(u.pathname)) return u.href;
+    return u.protocol === 'https:' && !/torod/i.test(u.hostname) ? u.href : '';
+  } catch { return ''; }
 }
 const $ = (s) => document.querySelector(s);
 const show = (el) => el.classList.remove('hidden');
@@ -51,7 +57,7 @@ const state = {
   orderId: null,    // Torod order id
   couriers: [],
   selected: null,   // chosen courier
-  paymentId: null,  // Moyasar invoice id or Tap charge id
+  paymentId: null,  // Moyasar invoice id
   gateway: 'moyasar',
 };
 try { Object.assign(state, JSON.parse(sessionStorage.getItem('shippingFlow') || '{}')); } catch {}
@@ -160,7 +166,6 @@ function chatShowPayment() {
     <button class="apay-btn" data-pay="apple" ${apayOk ? '' : 'disabled'}> Pay — ادفع عبر Apple Pay</button>
     ${apayOk ? '' : '<div class="pay-note">Apple Pay غير متوفر على هذا الجهاز/المتصفح — استخدم البطاقة بالأسفل.</div>'}
     <button class="pay-card-btn" data-pay="card">ادفع بالبطاقة — مدى / فيزا / ماستركارد</button>
-    <button class="pay-tap-btn" data-pay="tap">أو ادفع عبر Tap (بديل)</button>
     <div class="pay-note">الدفع عبر ميسر — صفحة دفع آمنة. Apple Pay يظهر في صفحة ميسر إذا كان مفعّلاً في حساب التاجر وتم توثيق الدومين لـ Apple Pay.</div>
     <button class="primary hidden" data-pay="verify">تحقق من الدفع والشحن وإصدار البوليصة</button>`;
   const verifyBtn = bubble.querySelector('[data-pay="verify"]');
@@ -169,9 +174,6 @@ function chatShowPayment() {
   });
   bubble.querySelector('[data-pay="card"]').addEventListener('click', async () => {
     await startPayment('moyasar', 'chat', verifyBtn, false);
-  });
-  bubble.querySelector('[data-pay="tap"]').addEventListener('click', async () => {
-    await startPayment('tap', 'chat', verifyBtn, false);
   });
   verifyBtn.addEventListener('click', () => verifyAndShip('chat'));
 }
@@ -182,34 +184,13 @@ function chatShowPayment() {
 async function startPayment(gateway, context, verifyBtn, viaApplePay) {
   const err = context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError');
   hideError(err);
-  state.gateway = gateway;
   try {
-    if (gateway === 'tap') {
-      const r = await api('/api/charges/tap', { method: 'POST', body: JSON.stringify({
-        orderId: state.orderId, courierPartnerId: state.selected.partnerId,
-        recipientName: state.order.recipientName, email: state.order.email,
-        recipientPhone: state.order.recipientPhone,
-        returnUrl: window.location.origin + window.location.pathname,
-      }) });
-      state.paymentId = r.id; saveFlow();
-      if (safeUrl(r.url)) {
-        const link = document.createElement('a'); link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة الدفع';
-        (context === 'chat' ? chatBubble('') : document.getElementById('paySection')).appendChild(link);
-        window.open(safeUrl(r.url), '_blank', 'noopener,noreferrer');
-      }
-      if (context === 'chat') {
-        chatMsg('تم إنشاء رابط الدفع عبر Tap — ادفع في النافذة الجديدة، ثم اضغط "تحقق من الدفع والشحن" بالأسفل.', 'bot');
-        show(verifyBtn);
-      } else {
-        showOk('تم إنشاء رابط الدفع عبر Tap — ادفع في النافذة الجديدة، ثم اضغط "تحقق من الدفع والشحن" بالأسفل.');
-        show(document.getElementById('shipBtn'));
-      }
-    } else {
       const r = await api('/api/invoices/moyasar', { method: 'POST', body: JSON.stringify({
         orderId: state.orderId, courierPartnerId: state.selected.partnerId,
         description: `Shipment ${state.orderId} via ${state.selected.name}`,
       }) });
-      state.paymentId = r.id; saveFlow();
+      state.paymentId = r.id; state.gateway = 'moyasar'; saveFlow();
+      if (r.requiresReview) throw new Error(r.message);
       if (safeUrl(r.url)) {
         const link = document.createElement('a'); link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة الدفع';
         (context === 'chat' ? chatBubble('') : document.getElementById('paySection')).appendChild(link);
@@ -225,7 +206,6 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
         showOk(note);
         show(document.getElementById('shipBtn'));
       }
-    }
   } catch (e) {
     showError(err, e.message);
     if (context === 'chat') chatMsg('صار خطأ في الدفع: ' + e.message, 'bot');
@@ -238,9 +218,6 @@ document.getElementById('flowApayBtn').addEventListener('click', async () => {
 });
 document.getElementById('flowCardBtn').addEventListener('click', async () => {
   await startPayment('moyasar', 'form', null, false);
-});
-document.getElementById('flowTapBtn').addEventListener('click', async () => {
-  await startPayment('tap', 'form', null, false);
 });
 
 function showOk(msg) {
@@ -709,6 +686,7 @@ function route() {
     history.replaceState(null, '', window.location.pathname + window.location.search + '#/admin');
   }
   const isAdmin = window.location.hash === '#/admin';
+  document.body.classList.toggle('admin-mode', isAdmin);
   document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
   if (isAdmin) {
     ['chat', 'form', 'shipments'].forEach((v) => document.getElementById('view-' + v).classList.add('hidden'));
@@ -733,18 +711,19 @@ function showAdminOk(msg) { hide(document.getElementById('adminError')); const e
 
 async function loadAdmin() {
   try {
-    const [t, m, tp, s] = await Promise.all([
+    const [t, m, s] = await Promise.all([
       adminApi('/api/admin/torod'), adminApi('/api/admin/moyasar'),
-      adminApi('/api/admin/tap'), adminApi('/api/admin/settings'),
+      adminApi('/api/admin/settings'),
     ]);
     hide(document.getElementById('adminError'));
     show(document.getElementById('adminPanel')); hide(document.getElementById('adminGate'));
     document.getElementById('torodStatus').textContent = t.configured ? `مضبوط: ${t.maskedClientId || ''} — ${t.verified ? 'تم التحقق' : 'لم يتم التحقق'} — ${t.baseUrl}` : 'غير مضبوط';
     document.getElementById('moyasarStatus').textContent = m.configured ? `مضبوط: ${m.maskedPublishableKey || ''} — ${m.verified ? 'تم التحقق' : 'لم يتم التحقق'}` : 'غير مضبوط';
-    document.getElementById('tapStatus').textContent = tp.configured ? `مضبوط: ${tp.maskedSecretKey || ''} — ${tp.verified ? 'تم التحقق' : 'لم يتم التحقق'}` : 'غير مضبوط';
     document.getElementById('setMargin').value = s.marginValue;
     document.getElementById('setSort').value = s.defaultSort;
     document.getElementById('setDisabled').value = (s.disabledCouriers || []).join(', ');
+    for (const id of ['torodClientId','torodClientSecret','moyasarPk','moyasarSk']) document.getElementById(id).value = '';
+    document.dispatchEvent(new Event('admin-loaded'));
   } catch (e) {
     adminToken = ''; sessionStorage.removeItem('adminToken');
     hide(document.getElementById('adminPanel')); show(document.getElementById('adminGate'));
@@ -801,11 +780,8 @@ bindSave('clearTorodBtn', () => adminApi('/api/admin/torod', { method: 'DELETE' 
 bindSave('saveMoyasarBtn', () => adminApi('/api/admin/moyasar', { method: 'POST', body: JSON.stringify({ publishableKey: document.getElementById('moyasarPk').value.trim(), secretKey: document.getElementById('moyasarSk').value }) }).then(loadAdmin));
 bindSave('saveMoyasarUnverifiedBtn', () => adminApi('/api/admin/moyasar/unverified', { method: 'POST', body: JSON.stringify({ publishableKey: document.getElementById('moyasarPk').value.trim(), secretKey: document.getElementById('moyasarSk').value }) }).then(loadAdmin));
 bindSave('clearMoyasarBtn', () => adminApi('/api/admin/moyasar', { method: 'DELETE' }).then(loadAdmin));
-bindSave('saveTapBtn', () => adminApi('/api/admin/tap', { method: 'POST', body: JSON.stringify({ secretKey: document.getElementById('tapSk').value }) }).then(loadAdmin));
-bindSave('saveTapUnverifiedBtn', () => adminApi('/api/admin/tap/unverified', { method: 'POST', body: JSON.stringify({ secretKey: document.getElementById('tapSk').value }) }).then(loadAdmin));
-bindSave('clearTapBtn', () => adminApi('/api/admin/tap', { method: 'DELETE' }).then(loadAdmin));
 bindSave('saveSettingsBtn', () => adminApi('/api/admin/settings', { method: 'POST', body: JSON.stringify({
-  marginValue: Number(document.getElementById('setMargin').value || 0),
+  marginType: 'percent', marginValue: Number(document.getElementById('setMargin').value || 0),
   defaultSort: document.getElementById('setSort').value,
   disabledCouriers: document.getElementById('setDisabled').value.split(',').map((s) => s.trim()).filter(Boolean),
 }) }));
@@ -821,8 +797,27 @@ api('/api/health').then(h => {
   const banner = document.getElementById('serviceStatus');
   banner.classList.toggle('hidden', h.ready === true);
 }).catch(() => {});
-if (state.paymentId && state.orderId && state.selected && !location.hash.startsWith('#/admin')) {
-  const resume = document.createElement('button'); resume.className = 'primary'; resume.textContent = 'متابعة دفع الشحنة السابقة وإصدار البوليصة';
-  resume.addEventListener('click', () => verifyAndShip('chat'));
-  document.getElementById('view-chat').prepend(resume);
+async function loadPendingOrders() {
+  if (location.hash.startsWith('#/admin')) return;
+  try {
+    const r = await api('/api/orders');
+    const box = document.createElement('div'); box.className = 'card';
+    for (const order of r.orders) {
+      const button = document.createElement('button'); button.className = 'secondary'; button.textContent = 'متابعة الطلب ' + order.id;
+      button.addEventListener('click', async () => {
+        try {
+          const current = await api('/api/orders/' + encodeURIComponent(order.id));
+          Object.assign(state, {order:current.order,orderId:current.id,selected:current.selected,paymentId:current.paymentId,gateway:'moyasar'}); saveFlow();
+          showView('chat');
+          if (current.state === 'shipped') return chatWaybill(current.result);
+          if (current.state === 'created') {
+            const rates = await api('/api/couriers', {method:'POST',body:JSON.stringify({orderId:current.id})}); state.couriers=rates.couriers; chatShowCouriers();
+          } else if(current.state === 'awaiting_payment') chatShowPayment();
+          else chatMsg('طلبك ' + current.id + ' قيد المراجعة. تواصل مع إدارة المنصة قبل دفع مبلغ جديد.', 'bot');
+        } catch(e) { showError(document.getElementById('chatError'),e.message); }
+      });box.appendChild(button);
+    }
+    if(r.orders.length) document.getElementById('view-chat').prepend(box);
+  } catch { /* Health and primary form remain available if recovery is unavailable. */ }
 }
+loadPendingOrders();

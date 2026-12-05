@@ -94,15 +94,6 @@ function moyasarView() {
     maskedPublishableKey: c.publishableKey ? c.publishableKey.slice(0, 7) + '••••••' + c.publishableKey.slice(-4) : null,
   };
 }
-function tapView() {
-  const c = gw.tapConfig();
-  return {
-    configured: !!c.secretKey,
-    verified: c.verified,
-    maskedSecretKey: c.secretKey ? c.secretKey.slice(0, 7) + '••••••' + c.secretKey.slice(-4) : null,
-  };
-}
-
 // ---------- Torod keys: save (verified or unverified) ----------
 async function saveTorodKeys(clientId, clientSecret, { verify = true } = {}) {
   if (!clientId || !clientSecret) throw new Error('أدخل Client ID و Client Secret.');
@@ -180,52 +171,6 @@ function clearMoyasarKeys() {
   db.prepare('DELETE FROM moyasar_config WHERE id = 1').run();
 }
 
-// ---------- Tap keys ----------
-async function saveTapKeys(secretKey, { verify = true } = {}) {
-  if (!secretKey) throw new Error('أدخل مفتاح Tap السري (sk_test_...).');
-  gw.assertTestKey('Tap', secretKey);
-  if (verify) {
-    const prev = db.prepare('SELECT * FROM tap_config WHERE id = 1').get();
-    db.prepare(
-      `INSERT INTO tap_config (id, secret_key) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET secret_key = excluded.secret_key`
-    ).run(secretKey);
-    try {
-      // charges/list authenticates without creating anything.
-      await (async () => {
-        const { secretKey: sk } = gw.tapConfig();
-        const res = await fetch('https://api.tap.company/v2/charges/list', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${sk}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({}),
-        });
-        if (!res.ok) {
-          const err = new Error(`رفض Tap الطلب (HTTP ${res.status})`);
-          err.status = res.status;
-          throw err;
-        }
-      })();
-      db.prepare('UPDATE tap_config SET verified = 1, updated_at = datetime(\'now\') WHERE id = 1').run();
-      return { ok: true, verified: true };
-    } catch (e) {
-      if (prev?.secret_key) {
-        db.prepare('UPDATE tap_config SET secret_key = ? WHERE id = 1').run(prev.secret_key);
-      } else {
-        db.prepare('DELETE FROM tap_config WHERE id = 1').run();
-      }
-      throw e;
-    }
-  }
-  db.prepare(
-    `INSERT INTO tap_config (id, secret_key, verified, updated_at) VALUES (1, ?, 0, datetime('now'))
-     ON CONFLICT(id) DO UPDATE SET secret_key = excluded.secret_key, verified = 0, updated_at = datetime('now')`
-  ).run(secretKey);
-  return { ok: true, verified: false };
-}
-
-function clearTapKeys() {
-  db.prepare('DELETE FROM tap_config WHERE id = 1').run();
-}
-
 // ---------- settings ----------
 function getSettingsView() {
   const s = getAllSettings();
@@ -238,10 +183,13 @@ function getSettingsView() {
   };
 }
 function saveSettingsView(body) {
-  if (body.marginType) setSetting('margin_type', body.marginType);
-  if (body.marginValue !== undefined) setSetting('margin_value', body.marginValue);
-  if (body.codFeeSar !== undefined) setSetting('cod_fee_sar', body.codFeeSar);
-  if (body.defaultSort) setSetting('default_sort', body.defaultSort);
+  if (body.marginType !== undefined && !['percent','fixed'].includes(body.marginType)) throw new Error('نوع الهامش غير صالح.');
+  if (body.marginValue !== undefined && (body.marginValue === '' || !Number.isFinite(Number(body.marginValue)) || Number(body.marginValue)<0 || Number(body.marginValue)>100000)) throw new Error('الهامش غير صالح.');
+  if (body.defaultSort !== undefined && !['cheapest','fastest'].includes(body.defaultSort)) throw new Error('الترتيب غير صالح.');
+  if (body.disabledCouriers !== undefined && (!Array.isArray(body.disabledCouriers) || body.disabledCouriers.length>200 || body.disabledCouriers.some(v=>typeof v!=='string'||v.length>100))) throw new Error('قائمة الشركات غير صالحة.');
+  if (body.marginType !== undefined) setSetting('margin_type', body.marginType);
+  if (body.marginValue !== undefined) setSetting('margin_value', Number(body.marginValue));
+  if (body.defaultSort !== undefined) setSetting('default_sort', body.defaultSort);
   if (body.disabledCouriers !== undefined) setSetting('disabled_couriers', JSON.stringify(body.disabledCouriers));
   return getSettingsView();
 }
@@ -255,13 +203,10 @@ module.exports = {
   changePassword,
   torodView,
   moyasarView,
-  tapView,
   saveTorodKeys,
   clearTorodKeys,
   saveMoyasarKeys,
   clearMoyasarKeys,
-  saveTapKeys,
-  clearTapKeys,
   getSettingsView,
   saveSettingsView,
 };

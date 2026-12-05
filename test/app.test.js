@@ -80,11 +80,10 @@ test('cash on delivery is rejected before contacting the shipping provider', asy
 test('sender pickup, private ownership, server pricing and one-time fulfillment survive hostile requests', async () => {
   const originalFetch = global.fetch;
   const calls = [], invoices = new Map();
-  let orderSeq = 0, paymentSeq = 0, ships = 0;
+  let orderSeq = 0, paymentSeq = 0, ships = 0, rejectPayment=false, ambiguousPayment=false;
   process.env.TOROD_CLIENT_ID = 'isolated-client';
   process.env.TOROD_CLIENT_SECRET = 'isolated-secret';
   process.env.MOYASAR_SECRET_KEY = 'sk_test_isolated';
-  process.env.TAP_SECRET_KEY = 'sk_test_isolated';
   const response = data => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
   global.fetch = async (url, options = {}) => {
     if (String(url).startsWith('http://127.0.0.1:')) return originalFetch(url, options);
@@ -100,8 +99,10 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
       if (u.pathname.endsWith('/courier/partners')) return response({ data: [{ id: 7, name: 'Carrier', rate: 20 }] });
       if (u.pathname.endsWith('/order/ship/process')) { ships++; await new Promise(r => setTimeout(r, 20)); return response({ data: { tracking_id: 'tracking-' + fields.order_id, aws_label: 'https://labels.example/waybill.pdf' } }); }
     }
-    if (u.hostname === 'api.moyasar.com' || u.hostname === 'api.tap.company') {
+    if (u.hostname === 'api.moyasar.com') {
       if (options.method === 'POST') {
+        if(rejectPayment)return new Response(JSON.stringify({message:'invalid request'}),{status:422});
+        if(ambiguousPayment)throw new Error('provider timeout');
         const id = 'payment-' + ++paymentSeq;
         const value = { id, status: 'initiated', amount: fields.amount, currency: fields.currency, url: 'https://payments.example/' + id };
         invoices.set(id, value); return response(value);
@@ -167,12 +168,95 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.notEqual(calls.filter(c => c.path.endsWith('/create/address'))[1].fields.warehouse, pickup.warehouse);
     assert.equal((await request('/api/ship', { ...shipBody, orderId: id2 }, h2)).status, 400);
     assert.equal((await request('/api/couriers', { orderId: id }, h2)).status, 404);
-    const tap = await (await request('/api/charges/tap', { orderId: id2, courierPartnerId: 7, amountSar: 0.01, returnUrl: 'https://attacker.example/' }, h2)).json();
-    assert.equal(invoices.get(tap.id).amount, 22.4);
-    invoices.get(tap.id).status = 'CAPTURED';
-    assert.equal((await request('/api/ship', { orderId: id2, courierPartnerId: 7, gateway: 'tap', paymentId: tap.id }, h2)).status, 200);
-    assert.equal(ships, 2);
+    assert.equal((await request('/api/charges/tap', { orderId:id2,courierPartnerId:7 }, h2)).status,404);
+    assert.equal((await request('/api/admin/tap', undefined, {'x-admin-token':adminToken})).status,404);
+    const secondPay=await (await request('/api/invoices/moyasar',{orderId:id2,courierPartnerId:7},h2)).json();
+    invoices.get(secondPay.id).status='expired';
+    const terminal=await (await request('/api/invoices/moyasar',{orderId:id2,courierPartnerId:7},h2)).json();
+    assert.equal(terminal.requiresReview,true);
+    assert.equal(terminal.id,secondPay.id);
+    assert.equal(paymentSeq,2,'no second payment created for expired invoice');
+    const review=await (await request('/api/admin/orders/review',undefined,{'x-admin-token':adminToken})).json();
+    assert.ok(review.orders.some(o=>o.id===id2));
+    assert.equal((await request('/api/ship',{orderId:id2,courierPartnerId:7,gateway:'moyasar',paymentId:secondPay.id},h2)).status,409);
+    assert.equal((await request('/api/orders/'+id,undefined,h2)).status,404);
+    assert.equal((await request('/api/orders/'+id+'/label',undefined,h2)).status,404);
+    assert.equal((await request('/api/orders/'+id+'/label',undefined,headers)).status,409,'unverified label branding blocks customer download');
+    assert.match(privateList.shipments[0].aws_label,/^\/api\/orders\/.+\/label$/);
+    assert.equal(privateList.shipments[0].tracking_url,'');
+    assert.equal(q.basePriceSar,undefined);assert.equal(q.feePolicy,undefined);
+    assert.deepEqual((await (await request('/api/orders')).json()).orders,[]);
+    const third = await request('/api/orders', body, headers);
+    const id3 = (await third.json()).orderId;
+    await request('/api/couriers', { orderId: id3 }, headers);
+    delete process.env.MOYASAR_SECRET_KEY;
+    assert.equal((await request('/api/invoices/moyasar', { orderId: id3, courierPartnerId: 7 }, headers)).status, 400);
+    assert.equal(db.prepare('SELECT state FROM customer_orders WHERE id=?').get(id3).state, 'created', 'missing configuration must not reserve a payment');
+    process.env.MOYASAR_SECRET_KEY = 'sk_test_isolated';
+    rejectPayment=true;
+    assert.equal((await request('/api/invoices/moyasar',{orderId:id3,courierPartnerId:7},headers)).status,422);
+    assert.equal(db.prepare('SELECT state FROM customer_orders WHERE id=?').get(id3).state,'created');
+    rejectPayment=false;ambiguousPayment=true;
+    assert.equal((await request('/api/invoices/moyasar',{orderId:id3,courierPartnerId:7},headers)).status,400);
+    assert.equal(db.prepare('SELECT state FROM customer_orders WHERE id=?').get(id3).state,'payment_creating');
+    ambiguousPayment=false;
+    assert.equal((await request('/api/invoices/moyasar',{orderId:id3,courierPartnerId:7},headers)).status,409);
+    const financial=await (await request('/api/admin/shipments',undefined,{'x-admin-token':adminToken})).json();
+    assert.equal(financial.shipments[0].financial.costSar,20);
+    assert.equal(financial.shipments[0].financial.profitSar,null,'unknown fees are not silently zero');
+    assert.equal(financial.shipments[0].sender.name,body.senderName);
+    assert.equal((await request('/api/admin/shipments')).status,401);
+
   } finally { global.fetch = originalFetch; }
+});
+
+test('carrier sale rules and payment fee snapshots stay private, validated and financially consistent',async()=>{
+  const pricing=require('../server/pricing');
+  const headers={'x-admin-token':adminToken};
+  assert.equal((await request('/api/admin/fees',{mada:{percent:1,fixed:1},taxIncluded:true,taxPercent:0})).status,401);
+  assert.equal((await request('/api/admin/fees',{mada:{percent:-1,fixed:1},taxIncluded:true,taxPercent:0},headers)).status,400);
+  assert.equal((await request('/api/admin/couriers/7/pricing',{type:'percent',value:25},headers)).status,200);
+  await request('/api/admin/fees',{mada:{percent:1,fixed:1},visa:{percent:2,fixed:1},mastercard:{percent:3,fixed:1},taxIncluded:false,taxPercent:15},headers);
+  const quote=pricing.applyPricing([{partnerId:7,name:'Carrier',rate:20}])[0];
+  assert.equal(quote.priceSar,25);
+  await request('/api/admin/fees',{mada:{percent:99,fixed:99},taxIncluded:true,taxPercent:0},headers);
+  assert.deepEqual(pricing.financials(quote,{raw:{payments:[{status:'paid',source:{company:'mada'}}]}}),{costSar:20,saleSar:25,feeSar:1.44,profitSar:3.56,feeSource:'configured_estimate',network:'mada',percent:1,fixed:1,taxIncluded:false,taxPercent:15});
+  const provider=pricing.financials(quote,{raw:{payments:[{status:'paid',fee:200,source:{company:'mada'}}]}});
+  assert.equal(provider.feeSar,2);assert.equal(provider.profitSar,3);assert.equal(provider.feeSource,'provider_estimate');
+  await request('/api/admin/couriers/7/pricing',{type:'fixed',value:5},headers);
+  assert.equal(pricing.applyPricing([{partnerId:7,rate:30}])[0].priceSar,35);
+  await request('/api/admin/couriers/7/pricing',{type:'sale',value:40},headers);
+  assert.equal(pricing.applyPricing([{partnerId:7,rate:30}])[0].priceSar,40);
+  await request('/api/admin/couriers/7/pricing',{type:'sale',value:40,enabled:false},headers);
+  assert.equal(pricing.applyPricing([{partnerId:7,rate:30}]).length,0);
+  assert.equal((await request('/api/admin/settings',{marginValue:-20},headers)).status,400);
+  await request('/api/admin/settings',{disabledCouriers:['Legacy Carrier']},headers);
+  assert.equal(pricing.applyPricing([{partnerId:8,name:'الشركة',providerName:'Legacy Carrier',rate:20}]).length,0,'legacy English-name exclusions survive Arabic display names');
+});
+
+test('label proxy rejects private and encoded destinations and pins public DNS across redirects',async()=>{
+  const {download,publicIPv4}=require('../server/label');
+  for(const ip of ['127.0.0.1','10.1.2.3','169.254.169.254','172.16.0.1','192.168.1.1','100.64.0.1','::1','224.0.0.1'])assert.equal(publicIPv4(ip),false);
+  assert.equal(publicIPv4('8.8.8.8'),true);
+  for(const url of ['http://example.com/a.pdf','https://user:pass@example.com/a.pdf','https://example.com:444/a.pdf'])await assert.rejects(download(url));
+  const dns=require('node:dns').promises,https=require('node:https'),{EventEmitter}=require('node:events');
+  const oldLookup=dns.lookup,oldGet=https.get;let mode='pdf',getCalls=0;
+  dns.lookup=async host=>[{address:host==='private.test'||host==='127.0.0.1'?'127.0.0.1':'8.8.8.8',family:4}];
+  https.get=(url,opts,cb)=>{
+    getCalls++;opts.lookup(url.hostname,{all:true},(e,result)=>assert.equal(result[0].address,'8.8.8.8'));
+    const req=new EventEmitter();req.destroy=e=>req.emit('error',e);
+    process.nextTick(()=>{
+      const res=new EventEmitter();res.headers={};res.resume=()=>{};res.statusCode=mode==='redirect'?302:200;res.headers.location='https://private.test/metadata';res.destroy=e=>res.emit('error',e);
+      cb(res);if(mode!=='redirect'){res.emit('data',Buffer.from(mode==='pdf'?'%PDF-1.7 harmless fixture':'<html>not a PDF</html>'));res.emit('end');}req.emit('close');
+    });return req;
+  };
+  try{
+    await assert.rejects(download('https://2130706433/a.pdf'));assert.equal(getCalls,0);
+    assert.match((await download('https://public.test/label.pdf')).toString(),/^%PDF-/);
+    mode='html';await assert.rejects(download('https://public.test/label.pdf'),/ملف البوليصة/);
+    mode='redirect';await assert.rejects(download('https://public.test/label.pdf'),/وجهة البوليصة/);
+    assert.equal(getCalls,3,'redirect to private address is rejected before request');
+  }finally{dns.lookup=oldLookup;https.get=oldGet;}
 });
 
 test('password change revokes old sessions and login attempts are bounded', async () => {

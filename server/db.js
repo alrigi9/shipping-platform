@@ -110,7 +110,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS customer_orders (
   result TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS customer_orders_owner ON customer_orders(owner_hash);`);
+CREATE INDEX IF NOT EXISTS customer_orders_owner ON customer_orders(owner_hash);
+CREATE TABLE IF NOT EXISTS shipment_financials (order_id TEXT PRIMARY KEY, details TEXT NOT NULL);`);
 
 // ---- settings helpers (defaults match the tested prototype) ----
 const DEFAULT_SETTINGS = {

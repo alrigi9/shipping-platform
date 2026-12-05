@@ -151,8 +151,9 @@ async function courierPartners(orderId, warehouse, type = 'normal') {
   return list.map((c) => ({
     id: c.id,
     partnerId: c.id,
-    name: c.name,
-    title: c.title || c.name,
+    name: c.title_arabic || c.name || c.title,
+    providerName: c.name || c.title,
+    title: c.title_arabic || c.title || c.name,
     rate: Number(c.rate ?? c.price ?? c.shipping_price ?? 0),
     days: parseDays(c.approximate_delivery_time),
     deliveryTime: c.approximate_delivery_time || '',
@@ -334,6 +335,30 @@ async function lookupAddressByShortCode(shortCode) {
   return null;
 }
 
+async function pickupLocations() {
+  const out=[]; const seen=new Set();
+  for(let page=1;page<=100;page++) {
+    const json=await authed('GET','address/list?page='+page);
+    if(!Array.isArray(json?.data)) throw new Error('رد عناوين الاستلام غير صالح.');
+    for(const item of json.data) { if(seen.has(item.warehouse)) throw new Error('تعذر إكمال صفحات عناوين الاستلام.'); seen.add(item.warehouse);out.push({warehouse:item.warehouse,name:item.warehouse_name,city:item.city}); }
+    if(json.data.length<10) return out;
+  }
+  throw new Error('قائمة عناوين الاستلام كبيرة؛ حدد العنوان من حساب المزود.');
+}
+async function allCouriers() {
+  const json = await authed('GET', 'get-all/courier/partners');
+  if (!Array.isArray(json?.data)) throw new Error('رد قائمة شركات الشحن غير صالح.');
+  return json.data.map(c => ({ id: c.id, partnerId: c.id, name: c.title_arabic || c.name || c.title || String(c.id) }));
+}
+async function quoteWithoutOrder(input) {
+  const json = await authed('POST', 'courier/partners/list', {
+    warehouse: input.warehouse, customer_city_id: input.cityId, weight: input.weight,
+    order_total: input.orderTotal, no_of_box: input.boxes, payment: 'Prepaid', type: 'normal', filter_by: 'cheapest', is_insurance: 0,
+  });
+  if (!Array.isArray(json?.data)) throw new Error('رد أسعار شركات الشحن غير صالح.');
+  return json.data.map(c => ({id:c.id,partnerId:c.id,providerName:c.name||c.title,name:c.title_arabic||c.name||c.title,rate:Number(c.rate),days:parseDays(c.approximate_delivery_time),deliveryTime:c.approximate_delivery_time||''}));
+}
+
 async function getWalletBalance() {
   const json = await authed('GET', 'get-wallet-balance');
   return json?.data ?? json;
@@ -357,6 +382,9 @@ module.exports = {
   getCities,
   getDistricts,
   lookupAddressByShortCode,
+  pickupLocations,
+  allCouriers,
+  quoteWithoutOrder,
   getWalletBalance,
   getOverview,
 };
