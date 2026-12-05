@@ -65,7 +65,7 @@ function saveFlow() { sessionStorage.setItem('shippingFlow', JSON.stringify(stat
 
 function resetFlow() {
   sessionStorage.removeItem('shippingFlow');
-  state.orderId = null; state.couriers = []; state.selected = null; state.paymentId = null;
+  state.orderId = null; state.orderNumber = null; state.couriers = []; state.selected = null; state.paymentId = null;
   hide(document.getElementById('flowCard'));
   hide(document.getElementById('paySection'));
   hide(document.getElementById('flowError')); hide(document.getElementById('flowOk'));
@@ -96,7 +96,7 @@ async function createOrderAndShowCouriers(order, errorEl, inChat) {
   try {
     const res = await api('/api/orders', { method: 'POST', body: JSON.stringify(order) });
     state.order = order;
-    state.orderId = res.orderId; saveFlow();
+    state.orderId = res.orderId; state.orderNumber = res.orderNumber; saveFlow();
     const list = await api('/api/couriers', { method: 'POST', body: JSON.stringify({ orderId: res.orderId, payment: order.payment }) });
     state.couriers = list.couriers;
     if (!state.couriers.length) throw new Error('لا توجد شركات شحن متاحة لهذا الطلب حالياً — جرّب مرة ثانية.');
@@ -241,7 +241,7 @@ async function verifyAndShip(context) {
     if (context === 'chat') {
       chatWaybill(r);
     } else {
-      showOk(`تم إصدار البوليصة بنجاح!\nرقم التتبع: ${r.trackingId}\nشركة الشحن: ${state.selected.name}\nالسعر: ${r.priceSar} ريال\nالحالة: ${r.status}`);
+      showOk(`تم إصدار البوليصة بنجاح!\nرقم الطلب: ${r.orderNumber || state.orderNumber || state.orderId}\nرقم التتبع: ${r.trackingId}\nشركة الشحن: ${state.selected.name}\nالسعر: ${r.priceSar} ريال\nالحالة: ${r.status}`);
       const ok = document.getElementById('flowOk');
       appendWaybillLinks(ok, r);
     }
@@ -276,6 +276,7 @@ function chatWaybill(r) {
   card.className = 'waybill-card';
   card.innerHTML = safeHtml`
     <strong>البوليصة جاهزة</strong><br>
+    رقم الطلب: ${r.orderNumber || state.orderNumber || state.orderId}<br>
     رقم التتبع: <strong>${r.trackingId}</strong><br>
     شركة الشحن: ${state.selected.name}<br>
     السعر: ${r.priceSar} ريال<br>
@@ -664,7 +665,7 @@ async function loadShipments() {
     box.replaceChildren();
     for (const s of r.shipments) {
       const item = document.createElement('div'); item.className = 'ship';
-      item.textContent = `${s.courier_name || ''} — ${s.status || ''} — رقم التتبع: ${s.tracking_id || ''} — المستلم: ${s.recipient_name || ''} — ${s.recipient_phone || ''} — السعر: ${s.price_sar} ريال`;
+      item.textContent =  `رقم الطلب: ${s.order_number || s.order_id} — ${s.courier_name || ''} — ${s.status || ''} — رقم التتبع: ${s.tracking_id || ''} — المستلم: ${s.recipient_name || ''} — ${s.recipient_phone || ''} — السعر: ${s.price_sar} ريال`;
       appendWaybillLinks(item, { awsLabel: s.aws_label, trackingUrl: s.tracking_url });
       box.appendChild(item);
     }
@@ -803,17 +804,17 @@ async function loadPendingOrders() {
     const r = await api('/api/orders');
     const box = document.createElement('div'); box.className = 'card';
     for (const order of r.orders) {
-      const button = document.createElement('button'); button.className = 'secondary'; button.textContent = 'متابعة الطلب ' + order.id;
+      const button = document.createElement('button'); button.className = 'secondary'; button.textContent = 'متابعة الطلب ' + (order.orderNumber || order.id);
       button.addEventListener('click', async () => {
         try {
           const current = await api('/api/orders/' + encodeURIComponent(order.id));
-          Object.assign(state, {order:current.order,orderId:current.id,selected:current.selected,paymentId:current.paymentId,gateway:'moyasar'}); saveFlow();
+          Object.assign(state, {order:current.order,orderId:current.id,orderNumber:current.orderNumber,selected:current.selected,paymentId:current.paymentId,gateway:'moyasar'}); saveFlow();
           showView('chat');
           if (current.state === 'shipped') return chatWaybill(current.result);
           if (current.state === 'created') {
             const rates = await api('/api/couriers', {method:'POST',body:JSON.stringify({orderId:current.id})}); state.couriers=rates.couriers; chatShowCouriers();
           } else if(current.state === 'awaiting_payment') chatShowPayment();
-          else chatMsg('طلبك ' + current.id + ' قيد المراجعة. تواصل مع إدارة المنصة قبل دفع مبلغ جديد.', 'bot');
+          else chatMsg('طلبك ' + (current.orderNumber || current.id) + ' قيد المراجعة. تواصل مع إدارة المنصة قبل دفع مبلغ جديد.', 'bot');
         } catch(e) { showError(document.getElementById('chatError'),e.message); }
       });box.appendChild(button);
     }

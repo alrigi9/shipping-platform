@@ -80,7 +80,7 @@ test('cash on delivery is rejected before contacting the shipping provider', asy
 test('sender pickup, private ownership, server pricing and one-time fulfillment survive hostile requests', async () => {
   const originalFetch = global.fetch;
   const calls = [], invoices = new Map();
-  let orderSeq = 0, paymentSeq = 0, ships = 0, rejectPayment=false, ambiguousPayment=false;
+  let orderSeq = 0, paymentSeq = 0, ships = 0, rejectOrder=false, rejectPayment=false, ambiguousPayment=false;
   process.env.TOROD_CLIENT_ID = 'isolated-client';
   process.env.TOROD_CLIENT_SECRET = 'isolated-secret';
   process.env.MOYASAR_SECRET_KEY = 'sk_test_isolated';
@@ -95,7 +95,11 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
       if (u.pathname.endsWith('/districts')) return response({ data: [{ id: 1, name_ar: 'District A' }, { id: 2, name_ar: 'District B' }] });
       if (u.pathname.endsWith('/token')) return response({ data: { bearer_token: 'isolated-token' } });
       if (u.pathname.endsWith('/create/address')) return response({ status: true, data: { warehouse: fields.warehouse } });
-      if (u.pathname.endsWith('/order/create')) return response({ data: { order_id: 'order-' + ++orderSeq } });
+      if (u.pathname.endsWith('/order/create')) {
+        assert.match(fields.order_id,/^sh[0-9]{10}$/);assert.equal(fields.reference_id,fields.order_id);
+        if(rejectOrder)return new Response(JSON.stringify({message:'rejected fixture order'}),{status:422});
+        return response({ data: { order_id: 'provider-' + ++orderSeq } });
+      }
       if (u.pathname.endsWith('/courier/partners')) return response({ data: [{ id: 7, name: 'Carrier', rate: 20 }] });
       if (u.pathname.endsWith('/order/ship/process')) { ships++; await new Promise(r => setTimeout(r, 20)); return response({ data: { tracking_id: 'tracking-' + fields.order_id, aws_label: 'https://labels.example/waybill.pdf' } }); }
     }
@@ -122,11 +126,14 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     };
     assert.equal((await request('/api/orders', { ...body, senderName: '' })).status, 400);
     assert.equal(calls.length, 0);
-    const created = await request('/api/orders', { ...body, sender: { name: 'Forged nested sender' } });
+    const created = await request('/api/orders', { ...body, orderNumber:'sh9999999999', sender: { name: 'Forged nested sender' } });
     assert.equal(created.status, 200);
     const cookie = created.headers.get('set-cookie').split(';')[0];
     const headers = { Cookie: cookie };
-    const id = (await created.json()).orderId;
+    const createdData = await created.json(), id = createdData.orderId;
+    assert.equal(createdData.orderNumber,'sh0000000001');
+    assert.equal(calls.find(c=>c.path.endsWith('/order/create')).fields.order_id,createdData.orderNumber);
+    assert.equal((await (await request('/api/orders/'+id,undefined,headers)).json()).orderNumber,createdData.orderNumber);
     const pickup = calls.find(c => c.path.endsWith('/create/address')).fields;
     assert.equal(pickup.contact_name, body.senderName);
     assert.equal(pickup.phone_number, body.senderPhone);
@@ -163,7 +170,8 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.deepEqual((await (await request('/api/shipments')).json()).shipments, []);
     const second = await request('/api/orders', { ...body, senderName: 'Sender Two', senderAddress: 'Another street 30' });
     const h2 = { Cookie: second.headers.get('set-cookie').split(';')[0] };
-    const id2 = (await second.json()).orderId;
+    const secondData = await second.json(), id2 = secondData.orderId;
+    assert.equal(secondData.orderNumber,'sh0000000002');
     await request('/api/couriers', { orderId: id2 }, h2);
     assert.notEqual(calls.filter(c => c.path.endsWith('/create/address'))[1].fields.warehouse, pickup.warehouse);
     assert.equal((await request('/api/ship', { ...shipBody, orderId: id2 }, h2)).status, 400);
@@ -205,6 +213,13 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal(financial.shipments[0].financial.costSar,20);
     assert.equal(financial.shipments[0].financial.profitSar,null,'unknown fees are not silently zero');
     assert.equal(financial.shipments[0].sender.name,body.senderName);
+    assert.equal(financial.shipments[0].order_number,'sh0000000001');
+    const search=await (await request('/api/admin/shipments?search=sh0000000001',undefined,{'x-admin-token':adminToken})).json();
+    assert.equal(search.total,1);
+    assert.equal(privateList.shipments[0].order_number,'sh0000000001');
+    rejectOrder=true;assert.equal((await request('/api/orders',body,headers)).status,422);rejectOrder=false;
+    const afterFailure=await (await request('/api/orders',body,headers)).json();
+    assert.equal(afterFailure.orderNumber,'sh0000000005','failed attempts are reserved and never recycled');
     assert.equal((await request('/api/admin/shipments')).status,401);
 
   } finally { global.fetch = originalFetch; }
@@ -257,6 +272,20 @@ test('label proxy rejects private and encoded destinations and pins public DNS a
     mode='redirect';await assert.rejects(download('https://public.test/label.pdf'),/وجهة البوليصة/);
     assert.equal(getCalls,3,'redirect to private address is rejected before request');
   }finally{dns.lookup=oldLookup;https.get=oldGet;}
+});
+
+test('order numbers persist across processes, reserve concurrently and stop at ten digits',async()=>{
+  const {promisify}=require('node:util'),exec=promisify(require('node:child_process').execFile);
+  const last=db.prepare('SELECT max(sequence) n FROM order_numbers').get().n;
+  const script='const {db,reserveOrderNumber}=require("./server/db");console.log(JSON.stringify(Array.from({length:10},reserveOrderNumber)));db.close();';
+  const children=await Promise.all(Array.from({length:4},()=>exec(process.execPath,['-e',script],{env:process.env})));
+  const numbers=children.flatMap(r=>JSON.parse(r.stdout));
+  assert.equal(new Set(numbers).size,40);for(const n of numbers)assert.match(n,/^sh[0-9]{10}$/);
+  assert.deepEqual(numbers.map(n=>Number(n.slice(2))).sort((a,b)=>a-b),Array.from({length:40},(_,i)=>last+i+1));
+  const restarted=execFileSync(process.execPath,['-e','const {db,reserveOrderNumber}=require("./server/db");console.log(reserveOrderNumber());db.close();'],{env:process.env,encoding:'utf8'}).trim();
+  assert.equal(restarted,'sh'+String(last+41).padStart(10,'0'));
+  const boundary='const assert=require("node:assert/strict");const {db,reserveOrderNumber}=require("./server/db");db.prepare("INSERT INTO order_numbers(sequence) VALUES(?)").run(9999999998);assert.equal(reserveOrderNumber(),"sh9999999999");assert.throws(reserveOrderNumber,/الحد المسموح/);db.close();';
+  execFileSync(process.execPath,['-e',boundary],{env:{...process.env,DB_PATH:path.join(dir,'sequence-limit.db')}});
 });
 
 test('password change revokes old sessions and login attempts are bounded', async () => {

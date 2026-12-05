@@ -9,7 +9,7 @@
  * Field names below are the Postman-proven ones — the dashboard docs use
  * different names (customer_name etc.) and Torod rejects them with 422.
  */
-const { db } = require('./db');
+const { db, reserveOrderNumber } = require('./db');
 const crypto = require('crypto');
 
 const BASE = (process.env.TOROD_BASE_URL || 'https://demo.stage.torod.co/en/api/').replace(/\/$/, '') + '/';
@@ -116,7 +116,7 @@ async function createPickupAddress(sender) {
 
 /** Create a Torod order. `o` uses the frontend field names; maps to Postman fields. */
 async function createOrder(o) {
-  const referenceId = String(Date.now()).slice(-12) + String(Math.floor(Math.random() * 90) + 10);
+  const referenceId = reserveOrderNumber();
   const phone = String(o.recipientPhone || '').replace(/^0/, '966');
   const json = await authed('POST', 'order/create', {
     name: o.recipientName,
@@ -132,10 +132,13 @@ async function createOrder(o) {
     city_id: o.cityId,
     district_id: o.districtId,
     order_type: 'normal',
+    order_id: referenceId,
     reference_id: referenceId,
   });
   const d = json?.data || {};
-  return { orderId: String(d.order_id), status: d.status, raw: json };
+  if (d.order_id == null || !String(d.order_id).trim()) throw new Error('لم يرجع مزود الشحن رقم طلب صالحًا.');
+  db.prepare('UPDATE order_numbers SET provider_order_id=? WHERE sequence=?').run(String(d.order_id), Number(referenceId.slice(2)));
+  return { orderId: String(d.order_id), orderNumber: referenceId, status: d.status, raw: json };
 }
 
 /** Courier partners for an order. Price field is `rate` (NOT price/shipping_price). */

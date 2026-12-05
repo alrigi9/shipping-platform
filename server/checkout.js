@@ -71,15 +71,16 @@ function paymentMatches(row, p) {
 const readPayment = row => gw.getMoyasarInvoice(row.payment_id);
 const REVIEW_STATUSES = new Set(['failed', 'declined', 'cancelled', 'canceled', 'expired', 'voided', 'refunded', 'abandoned', 'timedout', 'unknown']);
 function needsReview(status) { return REVIEW_STATUSES.has(String(status || '').toLowerCase()); }
+function orderNumber(row) { return JSON.parse(row.details).orderNumber || row.id; }
 function paymentResponse(payment, orderId) {
   return { ...payment, requiresReview: needsReview(payment.status), message: needsReview(payment.status) ? `الدفع يحتاج مراجعة. احتفظ برقم الطلب ${orderId} وتواصل مع إدارة المنصة قبل دفع مبلغ جديد.` : undefined };
 }
 function publicResult(row, result) {
-  return result ? { trackingId: result.trackingId, status: result.status, priceSar: result.priceSar, awsLabel: result.awsLabel ? `/api/orders/${encodeURIComponent(row.id)}/label` : '', trackingUrl: '' } : null;
+  return result ? { orderNumber: orderNumber(row), trackingId: result.trackingId, status: result.status, priceSar: result.priceSar, awsLabel: result.awsLabel ? `/api/orders/${encodeURIComponent(row.id)}/label` : '', trackingUrl: '' } : null;
 }
 function publicQuote(q) { return q ? { partnerId:q.partnerId,id:q.id,name:String(q.name || 'شركة الشحن').replace(/torod|طرود/ig,'شركة الشحن'),priceSar:q.priceSar,days:q.days,deliveryTime:q.deliveryTime } : null; }
 function customerView(row) {
-  return { id: row.id, state: row.state, order: JSON.parse(row.details), selected: publicQuote(JSON.parse(row.selected_quote || 'null')), gateway: row.gateway, paymentId: row.payment_id, payment: JSON.parse(row.payment_response || 'null'), result: publicResult(row, JSON.parse(row.result || 'null')) };
+  return { id: row.id, orderNumber: orderNumber(row), state: row.state, order: JSON.parse(row.details), selected: publicQuote(JSON.parse(row.selected_quote || 'null')), gateway: row.gateway, paymentId: row.payment_id, payment: JSON.parse(row.payment_response || 'null'), result: publicResult(row, JSON.parse(row.result || 'null')) };
 }
 function mount(app, asyncH, applyPricing) {
   app.get('/api/orders', (req, res) => {
@@ -110,8 +111,9 @@ function mount(app, asyncH, applyPricing) {
     const warehouse = await torod.createPickupAddress(details.sender);
     const result = await torod.createOrder(details);
     if (!result.orderId || result.orderId === 'undefined') fail('لم يرجع مزود الشحن رقم طلب صالحًا.', 502);
+    details.orderNumber = result.orderNumber;
     db.prepare('INSERT INTO customer_orders(id,owner_hash,details,warehouse) VALUES(?,?,?,?)').run(result.orderId, ownerHash, JSON.stringify(details), warehouse);
-    res.json({ ok: true, orderId: result.orderId, status: result.status });
+    res.json({ ok: true, orderId: result.orderId, orderNumber: result.orderNumber, status: result.status });
   }));
   app.post('/api/couriers', asyncH(async (req, res) => {
     const row = owned(req, res, req.body?.orderId);
@@ -129,7 +131,7 @@ function mount(app, asyncH, applyPricing) {
       if (row.payment_response) {
         if (row.gateway !== gateway || String(req.body?.courierPartnerId) !== String(JSON.parse(row.selected_quote).partnerId)) fail('للطلب رابط دفع قائم لشركة الشحن المختارة؛ أكمل الدفع باستخدامه.', 409);
         const current = await readPayment(row);
-        return res.json({ ok: true, ...paymentResponse({ ...JSON.parse(row.payment_response), status: current.status }, row.id) });
+        return res.json({ ok: true, ...paymentResponse({ ...JSON.parse(row.payment_response), status: current.status }, orderNumber(row)) });
       }
       if (row.state !== 'created') fail('طلب الدفع قيد المعالجة؛ لا تكرر العملية.', 409);
       const q = quote(row, req.body?.courierPartnerId);
@@ -147,7 +149,7 @@ function mount(app, asyncH, applyPricing) {
         throw e;
       }
       db.prepare("UPDATE customer_orders SET state='awaiting_payment',payment_id=?,payment_response=? WHERE id=?").run(p.id, JSON.stringify(p), row.id);
-      res.json({ ok: true, ...paymentResponse(p, row.id) });
+      res.json({ ok: true, ...paymentResponse(p, orderNumber(row)) });
     }));
     app.get(route + '/:id', asyncH(async (req, res) => {
       const row = db.prepare('SELECT * FROM customer_orders WHERE payment_id=? AND gateway=? AND owner_hash=?').get(req.params.id, gateway, owner(req, res) || '');
@@ -162,7 +164,7 @@ function mount(app, asyncH, applyPricing) {
     if (req.body?.paymentId !== row.payment_id || req.body?.gateway !== row.gateway || String(req.body?.courierPartnerId) !== String(JSON.parse(row.selected_quote || '{}').partnerId)) fail('بيانات الدفع أو شركة الشحن لا تطابق الطلب.');
     if (row.state !== 'awaiting_payment') fail('الشحنة قيد المعالجة أو تحتاج مراجعة؛ لا تكرر الدفع.', 409);
     const p = await readPayment(row);
-    if (needsReview(p.status)) fail(paymentResponse(p, row.id).message, 409);
+    if (needsReview(p.status)) fail(paymentResponse(p, orderNumber(row)).message, 409);
     if (!paymentMatches(row, p)) fail('لم يُؤكد دفع المبلغ الكامل لهذه الشحنة بالريال السعودي.');
     const lock = db.prepare("UPDATE customer_orders SET state='shipping' WHERE id=? AND state='awaiting_payment'").run(row.id);
     if (!lock.changes) fail('الشحنة قيد المعالجة.', 409);
@@ -181,8 +183,8 @@ function mount(app, asyncH, applyPricing) {
     res.json({ ok: true, ...publicResult(row, result) });
   }));
   app.get('/api/shipments', (req, res) => {
-    const rows = db.prepare(`SELECT s.* FROM shipments s JOIN customer_orders o ON o.id=s.order_id WHERE o.owner_hash=? ORDER BY s.id DESC LIMIT 100`).all(owner(req, res) || '');
-    res.json({ ok: true, shipments: rows.map(s => ({ id:s.id,order_id:s.order_id,tracking_id:s.tracking_id,courier_name:String(s.courier_name||'').replace(/torod|طرود/ig,'شركة الشحن'),recipient_name:s.recipient_name,recipient_phone:s.recipient_phone,price_sar:s.price_sar,payment:s.payment,status:s.status,aws_label:s.aws_label?`/api/orders/${encodeURIComponent(s.order_id)}/label`:'',tracking_url:'' })) });
+    const rows = db.prepare(`SELECT s.*,json_extract(o.details,'$.orderNumber') order_number FROM shipments s JOIN customer_orders o ON o.id=s.order_id WHERE o.owner_hash=? ORDER BY s.id DESC LIMIT 100`).all(owner(req, res) || '');
+    res.json({ ok: true, shipments: rows.map(s => ({ id:s.id,order_id:s.order_id,order_number:s.order_number||s.order_id,tracking_id:s.tracking_id,courier_name:String(s.courier_name||'').replace(/torod|طرود/ig,'شركة الشحن'),recipient_name:s.recipient_name,recipient_phone:s.recipient_phone,price_sar:s.price_sar,payment:s.payment,status:s.status,aws_label:s.aws_label?`/api/orders/${encodeURIComponent(s.order_id)}/label`:'',tracking_url:'' })) });
   });
 }
 module.exports = { mount, validate, paymentMatches };

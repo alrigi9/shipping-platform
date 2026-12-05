@@ -111,7 +111,12 @@ db.exec(`CREATE TABLE IF NOT EXISTS customer_orders (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS customer_orders_owner ON customer_orders(owner_hash);
-CREATE TABLE IF NOT EXISTS shipment_financials (order_id TEXT PRIMARY KEY, details TEXT NOT NULL);`);
+CREATE TABLE IF NOT EXISTS shipment_financials (order_id TEXT PRIMARY KEY, details TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS order_numbers (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT CHECK(sequence BETWEEN 1 AND 9999999999),
+  provider_order_id TEXT UNIQUE,
+  created_at TEXT DEFAULT (datetime('now'))
+);`);
 
 // ---- settings helpers (defaults match the tested prototype) ----
 const DEFAULT_SETTINGS = {
@@ -142,4 +147,15 @@ function getAllSettings() {
   return out;
 }
 
-module.exports = { db, getSetting, setSetting, getAllSettings };
+// Commit a reservation before contacting the provider. Never recycle numbers after
+// timeouts: a provider may have accepted the request even without a response.
+function reserveOrderNumber() {
+  try {
+    const { lastInsertRowid } = db.prepare('INSERT INTO order_numbers DEFAULT VALUES').run();
+    return 'sh' + String(lastInsertRowid).padStart(10, '0');
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_CHECK') throw new Error('وصل تسلسل أرقام الطلبات إلى الحد المسموح.');
+    throw error;
+  }
+}
+module.exports = { db, getSetting, setSetting, getAllSettings, reserveOrderNumber };

@@ -174,15 +174,15 @@ app.get('/api/admin/shipments',(req,res)=>{
   const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1)));
   const search=String(req.query.search||'').slice(0,80);
   const term='%'+search+'%';
-  const where='(s.order_id LIKE ? OR s.tracking_id LIKE ? OR s.recipient_name LIKE ? OR s.courier_name LIKE ?)';
-  const args=[term,term,term,term];
+  const where="(s.order_id LIKE ? OR s.tracking_id LIKE ? OR s.recipient_name LIKE ? OR s.courier_name LIKE ? OR json_extract(o.details,'$.orderNumber') LIKE ?)";
+  const args=[term,term,term,term,term];
   const rows=db.prepare(`SELECT s.*,f.details financial,o.details customer,o.state order_state FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id LEFT JOIN customer_orders o ON o.id=s.order_id WHERE ${where} ORDER BY s.id DESC LIMIT 50 OFFSET ?`).all(...args,(page-1)*50);
-  const total=db.prepare(`SELECT count(*) n FROM shipments s WHERE ${where}`).get(...args).n;
+  const total=db.prepare(`SELECT count(*) n FROM shipments s LEFT JOIN customer_orders o ON o.id=s.order_id WHERE ${where}`).get(...args).n;
   const totals=db.prepare(`SELECT count(*) count, sum(s.price_sar) sales, sum(json_extract(f.details,'$.costSar')) costs, sum(json_extract(f.details,'$.feeSar')) fees, sum(json_extract(f.details,'$.profitSar')) profits, sum(CASE WHEN json_extract(f.details,'$.profitSar') IS NULL THEN 1 ELSE 0 END) unknown FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id`).get();
-  res.json({ok:true,page,total,totals,shipments:rows.map(({financial,customer,...s})=>({...s,financial:financial?JSON.parse(financial):null,sender:customer?JSON.parse(customer).sender:null}))});
+  res.json({ok:true,page,total,totals,shipments:rows.map(({financial,customer,...s})=>({...s,order_number:(customer?JSON.parse(customer).orderNumber:null)||s.order_id,financial:financial?JSON.parse(financial):null,sender:customer?JSON.parse(customer).sender:null}))});
 });
 app.get('/api/admin/orders/review',(req,res)=>{
-  const rows=db.prepare(`SELECT o.id,o.state,o.gateway,o.payment_id,o.created_at,p.status payment_status FROM customer_orders o LEFT JOIN payments p ON p.id=o.payment_id WHERE o.state IN ('payment_creating','shipping') OR (o.state='awaiting_payment' AND p.status IN ('failed','declined','expired','canceled','cancelled','refunded','voided','abandoned','timedout')) ORDER BY o.created_at DESC LIMIT 100`).all();
+  const rows=db.prepare(`SELECT o.id,json_extract(o.details,'$.orderNumber') order_number,o.state,o.gateway,o.payment_id,o.created_at,p.status payment_status FROM customer_orders o LEFT JOIN payments p ON p.id=o.payment_id WHERE o.state IN ('payment_creating','shipping') OR (o.state='awaiting_payment' AND p.status IN ('failed','declined','expired','canceled','cancelled','refunded','voided','abandoned','timedout')) ORDER BY o.created_at DESC LIMIT 100`).all();
   res.json({ok:true,orders:rows});
 });
 

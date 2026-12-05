@@ -24,7 +24,7 @@ async function loadAdminShipments() {
   const rows=document.getElementById('adminShipmentsRows');rows.replaceChildren();
   for(const s of r.shipments){
     const tr=document.createElement('tr'),f=s.financial;
-    cell(tr,s.order_id,s.created_at);cell(tr,s.courier_name,s.tracking_id);cell(tr,s.sender?.name,s.sender?.phone);cell(tr,s.recipient_name,s.recipient_phone);
+    cell(tr,s.order_number||s.order_id,s.created_at);cell(tr,s.courier_name,s.tracking_id);cell(tr,s.sender?.name,s.sender?.phone);cell(tr,s.recipient_name,s.recipient_phone);
     cell(tr,money(f?.costSar));cell(tr,money(s.price_sar));cell(tr,networkNames[f?.network]||f?.network||'غير معروف');
     cell(tr,f?.percent==null?'—':`${f.percent}% + ${money(f.fixed)} ر.س`);
     cell(tr,money(f?.feeSar),f?.feeSource==='provider_estimate'?'تقدير ميسر':f?.feeSource==='configured_estimate'?'حسب الإعدادات':'غير متوفر');
@@ -36,7 +36,7 @@ async function loadAdminShipments() {
   document.getElementById('shipmentsPage').textContent=`صفحة ${r.page} — ${r.total} شحنة`;
   document.getElementById('shipmentsPrev').disabled=r.page<=1;document.getElementById('shipmentsNext').disabled=r.page*50>=r.total;
   const pending=await adminApi('/api/admin/orders/review'),box=document.getElementById('reviewOrders');box.replaceChildren();
-  for(const order of pending.orders){const item=document.createElement('div');item.className='ship';item.textContent=`${order.id} — ${order.state} — ${order.payment_status||'لا يوجد تأكيد دفع'} — ${order.payment_id||'لم يرجع رقم دفع'}`;box.appendChild(item);}
+  for(const order of pending.orders){const item=document.createElement('div');item.className='ship';item.textContent=`${order.order_number||order.id} — ${order.state} — ${order.payment_status||'لا يوجد تأكيد دفع'} — ${order.payment_id||'لم يرجع رقم دفع'}`;box.appendChild(item);}
   if(!pending.orders.length)box.textContent='لا توجد طلبات تحتاج مراجعة حاليًا.';
 }
 const adminTask=fn=>async event=>{event?.preventDefault();try{await fn();}catch(e){showAdminError(e.message);}};
