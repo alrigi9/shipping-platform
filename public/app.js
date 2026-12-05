@@ -320,9 +320,9 @@ async function verifyAndShip(context) {
 function appendWaybillLinks(container, r) {
   if (safeUrl(r.awsLabel)) {
     const a = document.createElement('a');
-    a.href = safeUrl(r.awsLabel); a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'عرض البوليصة (تحميل PDF)';
-    a.style.display = 'block'; a.style.marginTop = '8px';
+    a.href = safeUrl(r.awsLabel); a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'طباعة البوليصة'; a.className = 'waybill-print';
     container.appendChild(a);
+    const hint=document.createElement('p');hint.className='hint';hint.textContent='يفتح ملف PDF للطباعة أو الحفظ.';container.appendChild(hint);
   }
   if (safeUrl(r.trackingUrl)) {
     const a2 = document.createElement('a');
@@ -345,19 +345,7 @@ function chatWaybill(r) {
     شركة الشحن: ${state.selected.name}<br>
     السعر: ${r.priceSar} ريال<br>
     الحالة: ${r.status || ''}`;
-  if (safeUrl(r.awsLabel)) {
-    const a = document.createElement('a');
-    a.href = safeUrl(r.awsLabel); a.target = '_blank'; a.rel = 'noopener noreferrer';
-    a.textContent = 'عرض البوليصة';
-    a.style.display = 'block'; a.style.marginTop = '8px';
-    card.appendChild(a);
-  }
-  if (safeUrl(r.trackingUrl)) {
-    const a2 = document.createElement('a');
-    a2.href = safeUrl(r.trackingUrl); a2.target = '_blank'; a2.rel = 'noopener noreferrer'; a2.textContent = 'تتبع الشحنة';
-    a2.style.display = 'block'; a2.style.marginTop = '4px';
-    card.appendChild(a2);
-  }
+  appendWaybillLinks(card,r);
   bubble.appendChild(card);
   renderChips([{ label: 'أبغى شحنة جديدة', primary: true, onClick: () => startNewShipment() }]);
 }

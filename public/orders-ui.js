@@ -3,6 +3,11 @@ const orderLabels={order_creating:'جاري تجهيز الطلب',order_creatio
 const payLabels={unpaid:'غير مدفوع',pending:'قيد الانتظار',initiated:'بانتظار إكمال الدفع',paid:'مدفوع',captured:'تم التحصيل',failed:'فشل',expired:'منتهي',canceled:'ملغى',voided:'أُلغي الحجز',authorized:'محجوز ولم يُحصّل',verified:'تم التحقق دون تحصيل',review:'يحتاج مراجعة',mismatch:'عدم تطابق مبلغ / عملة',duplicate_paid:'أكثر من عملية ناجحة',refunded:'مسترد',partially_refunded:'مسترد جزئيًا',creating:'جاري الإنشاء',unknown:'نتيجة غير مؤكدة',rejected:'رفض مؤكد',processing:'جاري المعالجة',completed:'مكتمل'};
 const eventLabels={...orderLabels,invoice_created:'أُنشئت فاتورة',invoice_status:'تحديث الفاتورة',payment_status:'تحديث عملية ميسر',payment_summary:'تحديث حالة الدفع',shipping_error:'تعذر إصدار الشحنة',shipment_status:'تحديث حالة النقل',order_creation_error:'تعذر تجهيز الطلب',payment_creation_error:'تعذر إنشاء الفاتورة',sync_error:'تعذر تحديث الحالة',shipping_quote_error:'تعذر تأكيد تكلفة الشحن',shipping_price_changed:'تغيرت تكلفة الشحن',shipping_cost_confirmed:'اعتماد تكلفة الشحن',cancellation_requested:'سُجل طلب إلغاء',cancellation_error:'تعذر تأكيد الإلغاء',refund_completed:'تأكد الاسترداد',refund_error:'تعذر تأكيد الاسترداد',shipment_cancellation_requested:'طلب إلغاء لدى الناقل',post_shipment_payment:'تغيير الدفع بعد الإصدار'};
 const shippingLabels={funding_wait:'بانتظار توفر خدمة الإصدار — لا تدفع مجددًا',not_created:'لم تصدر',issuing:'جاري الإصدار',issued:'صدرت',failed:'فشل الإصدار',unknown:'الإصدار غير مؤكد',unexpected:'إصدار غير متوقع يحتاج مراجعة',price_changed:'تغيرت التكلفة'};
+const customerAmount=value=>value==null?'—':Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
+function customerTrackingStatus(value){
+  const key=String(value||'').trim().toLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ');
+  return ({'ready for pickup':'جاهزة للاستلام من المرسل','pending pickup':'بانتظار استلام الناقل','picked up':'استلمها الناقل','in transit':'في الطريق','out for delivery':'خرجت للتوصيل','delivered':'تم التسليم','cancelled':'ملغاة','canceled':'ملغاة','returned':'أُعيدت للمرسل','pending':'قيد التجهيز'})[key]||(/[\u0600-\u06ff]/.test(key)?value:'قيد المتابعة');
+}
 function dataItem(box,title,value){const div=document.createElement('div'),label=document.createElement('span');label.textContent=title;div.append(label,document.createTextNode(value==null||value===''?'—':String(value)));box.appendChild(div);}
 function action(box,label,fn){const b=document.createElement('button');b.className='secondary';b.textContent=label;b.addEventListener('click',async()=>{b.disabled=true;try{await fn();}catch(e){const error=document.createElement('p');error.className='error';error.textContent=e.message;box.parentElement.appendChild(error);}finally{b.disabled=false;}});box.appendChild(b);return b;}
 function table(parent,headers,rows){const wrap=document.createElement('div');wrap.className='table-scroll';const t=document.createElement('table');t.className='admin-table';const head=document.createElement('tr');for(const name of headers){const th=document.createElement('th');th.textContent=name;head.appendChild(th);}const thead=document.createElement('thead');thead.appendChild(head);t.appendChild(thead);const body=document.createElement('tbody');for(const values of rows){const tr=document.createElement('tr');for(const value of values)cell(tr,value);body.appendChild(tr);}t.appendChild(body);wrap.appendChild(t);parent.appendChild(wrap);}
@@ -21,25 +26,38 @@ function orderCard(order,isAdmin=false){
   const info=isAdmin?order:order.lifecycle,d=order.order||{},card=document.createElement('details');card.className='order-card';card.dataset.orderId=order.id;
   const summary=document.createElement('summary'),title=document.createElement('span'),status=document.createElement('span');title.textContent=order.orderNumber||order.id;status.className='order-status';const group=isAdmin&&orderStatusGroups.find(g=>g.states.includes(order.state));status.textContent=group?group.label:(orderLabels[order.state]||order.state);if(group)status.dataset.group=group.id;summary.append(title,status);card.appendChild(summary);
   const grid=document.createElement('div');grid.className='order-data';
-  if(isAdmin)dataItem(grid,'الحالة التفصيلية',orderLabels[order.state]||order.state);
+  if(isAdmin){
+  dataItem(grid,'الحالة التفصيلية',orderLabels[order.state]||order.state);
   dataItem(grid,'حالة الدفع',payLabels[info.paymentState]||info.paymentState);dataItem(grid,'حالة إصدار الشحنة',shippingLabels[info.shippingState]||info.shippingState);
   dataItem(grid,'شركة الشحن',order.selected?.name);dataItem(grid,'سعر البيع (ريال)',money(order.selected?.priceSar));
   dataItem(grid,'رقم فاتورة ميسر',info.invoiceId);dataItem(grid,'رقم الشحنة في المنصة',info.localShipmentId);dataItem(grid,'رقم شحنة الناقل',info.shipmentId);dataItem(grid,'رقم التتبع',info.trackingId);dataItem(grid,'حالة النقل',info.trackingStatus);
   dataItem(grid,'المرسل',d.sender?`${d.sender.name} — ${d.sender.phone}`:'');dataItem(grid,'عنوان الاستلام',d.sender?`${d.sender.city}، ${d.sender.district}، ${d.sender.address}`:'');
   dataItem(grid,'المستلم',`${d.recipientName||''} — ${d.recipientPhone||''}`);dataItem(grid,'عنوان التوصيل',`${d.city||''}، ${d.district||''}، ${d.address||''}`);
   dataItem(grid,'المحتويات',`${d.itemDescription||''} — ${d.weightKg||''} كغ — ${d.noOfBox||1} صندوق`);dataItem(grid,'قيمة المحتويات (ريال)',money(d.orderTotal));dataItem(grid,'آخر تحديث',info.lastSync);
-  if(isAdmin)dataItem(grid,'مرجع طلب مزود الشحن',info.providerOrderId);
+  dataItem(grid,'مرجع طلب مزود الشحن',info.providerOrderId);
+  }else{
+    if(order.result)appendWaybillLinks(card,order.result);
+    dataItem(grid,'شركة الشحن',order.selected?.name);
+    dataItem(grid,'تكلفة الشحن (ريال)',customerAmount(order.selected?.priceSar));
+    dataItem(grid,'حالة الدفع',payLabels[info.paymentState]||'قيد التحقق');
+    if(info.trackingId)dataItem(grid,'رقم التتبع',info.trackingId);
+    if(info.trackingStatus)dataItem(grid,'حالة الشحنة',customerTrackingStatus(info.trackingStatus));
+    dataItem(grid,'المحتويات',`${d.itemDescription||''} — ${customerAmount(d.weightKg)} كغ — ${customerAmount(d.noOfBox||1)} صندوق`);
+    dataItem(grid,'قيمة المحتويات (ريال)',customerAmount(d.orderTotal));
+  }
   card.appendChild(grid);
-  if(info.lastError){const err=document.createElement('p');err.className='error';err.textContent=info.lastError;card.appendChild(err);}
+  if(info.lastError){const err=document.createElement('p');err.className='error';err.textContent=isAdmin?info.lastError:order.result?'تعذر تحديث حالة الشحنة حاليًا. يمكنك استخدام البوليصة المحفوظة والمحاولة لاحقًا.':info.paymentState==='paid'?'تم الدفع. نراجع إصدار البوليصة؛ لا تدفع مرة أخرى.':'تعذر إكمال الطلب. حدّث الحالة أو تواصل معنا مع رقم الطلب.';card.appendChild(err);}
   if(info.cancelRequested){const note=document.createElement('p');note.className='hint';note.textContent='طلب إلغاء / استرداد مسجل. استرداد المال وإلغاء الشحنة لدى الناقل عمليتان منفصلتان.';card.appendChild(note);}
+  if(isAdmin){
   heading(card,'الفواتير ومحاولات الإنشاء');table(card,['رقم الفاتورة / المحاولة','الحالة','المبلغ','تنتهي في'],info.invoices.map(i=>[i.invoice_id||i.attempt_id,payLabels[i.status]||i.status,money(i.amount/100),i.expired_at||'—']));
   heading(card,'عمليات ميسر');
   if(!info.transactions.length){const p=document.createElement('p');p.className='small';p.textContent='لم تُسجل عملية دفع لدى ميسر حتى الآن.';card.appendChild(p);}
   else table(card,['رقم العملية','الفاتورة','الحالة','المبلغ','المسترد','الشبكة','مرجع البنك','الرسالة'],info.transactions.map(t=>[t.id,t.invoice_id,payLabels[t.status]||t.status,money(t.amount/100),money(t.refunded/100),networkNames[t.network]||t.network,t.reference_number||'—',t.message||'—']));
   if(info.refunds.length){heading(card,'طلبات الاسترداد');table(card,['العملية','المبلغ','الحالة','السبب'],info.refunds.map(r=>[r.payment_id,money(r.amount/100),payLabels[r.status]||r.status,r.reason]));}
+  }
   const actions=document.createElement('div');actions.className='order-actions';card.appendChild(actions);
   const prefix=isAdmin?'/api/admin/orders/':'/api/orders/',refresh=isAdmin?loadAllAdminOrders:renderCustomerOrders;
-  action(actions,'تحديث الحالة من المزود',async()=>{await (isAdmin?adminApi:api)(prefix+encodeURIComponent(order.id)+'/sync',{method:'POST',body:'{}'});await refresh();});
+  action(actions,isAdmin?'تحديث الحالة من المزود':'تحديث حالة الطلب',async()=>{await (isAdmin?adminApi:api)(prefix+encodeURIComponent(order.id)+'/sync',{method:'POST',body:'{}'});await refresh();});
   if(info.actions.canShip)action(actions,'إصدار / إعادة محاولة الشحنة بدون دفع جديد',async()=>{
     if(isAdmin)await adminApi(prefix+encodeURIComponent(order.id)+'/ship',{method:'POST',body:'{}'});
     else await api('/api/ship',{method:'POST',body:JSON.stringify({orderId:order.id,paymentId:info.invoiceId,gateway:'moyasar',courierPartnerId:order.selected.partnerId})});await refresh();
@@ -51,9 +69,8 @@ function orderCard(order,isAdmin=false){
     if(order.state==='created')action(actions,'اختيار الشركة والدفع',async()=>{adoptOrder(order);const rates=await api('/api/couriers',{method:'POST',body:JSON.stringify({orderId:order.id})});state.couriers=rates.couriers;showView('form');renderCouriers();show(document.getElementById('flowCard'));document.getElementById('flowCard').scrollIntoView({behavior:'smooth'});});
     if(info.actions.canRetryCreation)action(actions,'إعادة تجهيز نفس الطلب',async()=>{await api(prefix+encodeURIComponent(order.id)+'/retry-creation',{method:'POST',body:'{}'});await refresh();});
     action(actions,'شحنة جديدة مستقلة بنفس البيانات',async()=>{if(!confirm('سيُنشأ طلب جديد برقم مستقل ويحتاج دفعًا جديدًا. للطلب الحالي استخدم متابعة أو إعادة المحاولة.'))return;resetFlow();showView('form');await createOrderAndShowCouriers(d,document.getElementById('webError'),false);});
-    if(order.result)appendWaybillLinks(card,order.result);
   }
-  if(info.actions.canCancel)action(actions,info.trackingId?'طلب إلغاء الشحنة':info.paymentState==='paid'?'طلب استرداد وإيقاف الإصدار':'إلغاء / طلب استرداد',async()=>{if(!confirm('تأكيد طلب الإلغاء؟ الطلب المدفوع يحتاج مراجعة الاسترداد، والشحنة الصادرة تحتاج تأكيد الناقل.'))return;await (isAdmin?adminApi:api)(prefix+encodeURIComponent(order.id)+'/cancel',{method:'POST',body:'{}'});await refresh();});
+  if(isAdmin&&info.actions.canCancel)action(actions,info.trackingId?'طلب إلغاء الشحنة':info.paymentState==='paid'?'طلب استرداد وإيقاف الإصدار':'إلغاء / طلب استرداد',async()=>{if(!confirm('تأكيد طلب الإلغاء؟ الطلب المدفوع يحتاج مراجعة الاسترداد، والشحنة الصادرة تحتاج تأكيد الناقل.'))return;await (isAdmin?adminApi:api)(prefix+encodeURIComponent(order.id)+'/cancel',{method:'POST',body:'{}'});await refresh();});
   if(isAdmin){
     if(order.state==='shipping_price_changed')action(actions,'اعتماد تكلفة '+money(info.proposedCost)+' ريال وإصدار الشحنة',async()=>{if(!confirm('تأكيد تحمل تكلفة الشحن '+money(info.proposedCost)+' ريال مع بقاء سعر العميل '+money(order.selected.priceSar)+' ريال؟'))return;await adminApi(prefix+encodeURIComponent(order.id)+'/ship',{method:'POST',body:JSON.stringify({acceptCost:true,expectedCost:info.proposedCost})});await refresh();});
     if(order.state==='payment_creating'){
@@ -68,8 +85,10 @@ function orderCard(order,isAdmin=false){
       form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm(`تأكيد استرداد ${amount.value} ريال من العملية ${transaction.id}؟ هذا لا يلغي الشحنة لدى الناقل.`))return;button.disabled=true;try{await adminApi(prefix+encodeURIComponent(order.id)+'/refund',{method:'POST',body:JSON.stringify({requestId,paymentId:transaction.id,amountSar:Number(amount.value),reason:reason.value})});await refresh();}catch(err){showAdminError(err.message);}finally{button.disabled=false;}});card.appendChild(form);
     }
   }
+  if(isAdmin){
   heading(card,'سجل الحالات');const history=document.createElement('ol');history.className='order-history';
   for(const e of info.events){const li=document.createElement('li');const detail=e.details;li.textContent=`${e.created_at} — ${eventLabels[e.type]||e.type}${detail.status?' — '+(payLabels[detail.status]||detail.status):''}${detail.paymentId?' — عملية '+detail.paymentId:''}${detail.invoiceId?' — فاتورة '+detail.invoiceId:''}${detail.message?' — '+detail.message:''}`;history.appendChild(li);}card.appendChild(history);
+  }
   return card;
 }
 let customerOrdersPage=1;
