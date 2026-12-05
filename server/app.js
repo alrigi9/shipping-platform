@@ -17,6 +17,17 @@ const gw = require('./gateways');
 const admin = require('./admin');
 
 const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  if (['POST', 'PUT', 'PATCH'].includes(req.method) && !req.is('application/json')) return res.status(415).json({ ok: false, error: 'JSON required' });
+  next();
+});
+const limit = require('./limits');
+app.use(['/api/admin/login', '/api/admin/setup'], limit(10, 15 * 60_000, 60));
+app.use(['/api/orders', '/api/couriers', '/api/invoices', '/api/charges', '/api/ship', '/api/address'], limit(60, 60_000, 600));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -61,15 +72,20 @@ function applyPricing(couriers) {
 }
 
 // ---------- public API ----------
-app.get('/api/health', (req, res) => res.json({ ok: true, mode: gw.APP_MODE, torodBase: torod.BASE, revision: process.env.APP_REVISION || 'development' }));
+app.get('/api/health', (req, res) => {
+  const t = torod.getConfig();
+  const paymentKeys = [gw.moyasarConfig().secretKey, gw.tapConfig().secretKey];
+  const ready = gw.APP_MODE === 'live' && !!t.clientId && !!t.clientSecret && paymentKeys.some(key => key.startsWith('sk_live_'));
+  res.json({ ok: true, ready, mode: gw.APP_MODE, torodBase: torod.BASE, revision: process.env.APP_REVISION || 'development' });
+});
 
 app.get('/api/cities', asyncH(async (req, res) => {
-  const cities = await torod.getCities(Number(req.query.region_id || 1));
+  const cities = await torod.getCities(req.query.region_id ? Number(req.query.region_id) : undefined);
   res.json({ ok: true, data: cities });
 }));
 
 app.get('/api/districts', asyncH(async (req, res) => {
-  const districts = await torod.getDistricts(Number(req.query.city_id || 3));
+  const districts = await torod.getDistricts(Number(req.query.city_id));
   res.json({ ok: true, data: districts });
 }));
 
@@ -89,109 +105,7 @@ app.get('/api/address/lookup', asyncH(async (req, res) => {
   res.json({ ok: true, ...found });
 }));
 
-// Create a Torod order (no payment / shipping yet).
-app.post('/api/orders', asyncH(async (req, res) => {
-  const b = req.body || {};
-  if (!b.recipientName || b.recipientName.length < 2) throw new Error('اسم المستلم مطلوب.');
-  if (!isValidSaudiMobile(b.recipientPhone)) throw new Error('رقم الجوال غير صحيح — يجب أن يبدأ بـ 05 ويكون 10 أرقام.');
-  if (!isValidShortAddress(b.shortAddress)) throw new Error('العنوان الوطني المختصر غير صحيح — يجب أن يكون 4 أحرف و 4 أرقام (مثال: RBJA4250).');
-  if (!b.cityId || !b.districtId) throw new Error('اختر المدينة والحي.');
-  if (!b.address || b.address.length < 5) throw new Error('العنوان غير كامل.');
-  if (!b.itemDescription || b.itemDescription.length < 3) throw new Error('وصف الشحنة مطلوب.');
-  if (!(Number(b.orderTotal) > 0)) throw new Error('قيمة الطلب يجب أن تكون أكبر من صفر.');
-  if (!(Number(b.weightKg) > 0 && Number(b.weightKg) <= 30)) throw new Error('الوزن يجب أن يكون بين 0 و 30 كغ.');
-  if (b.payment !== 'Prepaid') throw new Error('الدفع مسبق فقط — لا يوجد دفع عند الاستلام (COD) ولا دفع بنكي.');
-  const result = await torod.createOrder({
-    recipientName: b.recipientName,
-    recipientPhone: to966(b.recipientPhone),
-    email: b.email || 'customer@example.com',
-    itemDescription: b.itemDescription,
-    orderTotal: Number(b.orderTotal),
-    payment: b.payment,
-    weightKg: Number(b.weightKg),
-    noOfBox: Number(b.noOfBox || 1),
-    address: b.address,
-    cityId: Number(b.cityId),
-    districtId: Number(b.districtId),
-  });
-  res.json({ ok: true, orderId: result.orderId, status: result.status });
-}));
-
-// Courier list for an order, sorted cheapest first (final price).
-app.post('/api/couriers', asyncH(async (req, res) => {
-  const b = req.body || {};
-  if (!b.orderId) throw new Error('رقم الطلب مطلوب.');
-  const list = await torod.courierPartners(b.orderId, b.warehouse || torod.WAREHOUSE_DEFAULT, b.type || 'normal');
-  if (!list.length) throw new Error('ردّ طرود على قائمة شركات الشحن ما فيه شركات متاحة للعرض لهذا الطلب.');
-  res.json({ ok: true, couriers: applyPricing(list) });
-}));
-
-// Moyasar: create a test invoice, returns hosted payment URL.
-app.post('/api/invoices/moyasar', asyncH(async (req, res) => {
-  const b = req.body || {};
-  if (!(Number(b.amountSar) > 0)) throw new Error('المبلغ غير صحيح.');
-  const inv = await gw.createMoyasarInvoice({ orderId: b.orderId, amountSar: Number(b.amountSar), description: b.description });
-  res.json({ ok: true, ...inv });
-}));
-
-app.get('/api/invoices/moyasar/:id', asyncH(async (req, res) => {
-  const inv = await gw.getMoyasarInvoice(req.params.id);
-  res.json({ ok: true, ...inv, paid: inv.status === 'paid' });
-}));
-
-// Tap: create a charge, returns hosted payment URL.
-app.post('/api/charges/tap', asyncH(async (req, res) => {
-  const b = req.body || {};
-  if (!(Number(b.amountSar) > 0)) throw new Error('المبلغ غير صحيح.');
-  const charge = await gw.createTapCharge({
-    orderId: b.orderId,
-    amountSar: Number(b.amountSar),
-    customer: { firstName: b.recipientName, email: b.email, phone: b.recipientPhone },
-    returnUrl: b.returnUrl,
-  });
-  res.json({ ok: true, ...charge });
-}));
-
-app.get('/api/charges/tap/:id', asyncH(async (req, res) => {
-  const charge = await gw.getTapCharge(req.params.id);
-  res.json({ ok: true, ...charge, paid: charge.status === 'CAPTURED' });
-}));
-
-// Ship: a confirmed payment is ALWAYS required before shipping
-// (Moyasar invoice status 'paid', or Tap charge status 'CAPTURED').
-// Prepaid only — there is no COD / immediate shipping path.
-app.post('/api/ship', asyncH(async (req, res) => {
-  const b = req.body || {};
-  if (!b.orderId || !b.courierPartnerId) throw new Error('رقم الطلب وشركة الشحن مطلوبان.');
-  if (b.gateway === 'tap') {
-    if (!b.paymentId) throw new Error('رقم دفعة Tap مطلوب قبل الشحن.');
-    const c = await gw.getTapCharge(b.paymentId);
-    if (c.status !== 'CAPTURED') throw new Error('الدفع عبر Tap لم يتم تأكيده بعد — لا يمكن الشحن قبل تأكيد الدفع.');
-  } else {
-    if (!b.paymentId) throw new Error('رقم فاتورة ميسر مطلوب قبل الشحن.');
-    const inv = await gw.getMoyasarInvoice(b.paymentId);
-    if (inv.status !== 'paid') throw new Error('الدفع عبر ميسر لم يتم تأكيده بعد — لا يمكن الشحن قبل تأكيد الدفع.');
-  }
-  const shipped = await torod.shipOrder(b.orderId, b.warehouse || torod.WAREHOUSE_DEFAULT, Number(b.courierPartnerId), b.type || 'normal');
-  if (!shipped.trackingId) throw new Error('طرود لم يرجع رقم تتبع للشحنة.');
-  const info = db.prepare(
-    `INSERT INTO shipments (order_id, tracking_id, courier_name, courier_partner_id, recipient_name, recipient_phone, email, city, district, address, item_description, order_total, payment, weight_kg, price_sar, status, aws_label, tracking_url)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    String(b.orderId), shipped.trackingId, b.courierName || '', Number(b.courierPartnerId),
-    b.recipientName || '', b.recipientPhone || '', b.email || '', b.city || '', b.district || '',
-    b.address || '', b.itemDescription || '', Number(b.orderTotal || 0), 'Prepaid',
-    Number(b.weightKg || 0), Number(b.quotedPriceSar || 0), shipped.status,
-    shipped.awsLabel, shipped.trackingUrl
-  );
-  res.json({ ok: true, id: info.lastInsertRowid, trackingId: shipped.trackingId, awsLabel: shipped.awsLabel, trackingUrl: shipped.trackingUrl, status: shipped.status, priceSar: Number(b.quotedPriceSar || 0) });
-}));
-
-// Issued waybills (public list — test shipments only; no keys here).
-app.get('/api/shipments', (req, res) => {
-  const rows = db.prepare('SELECT * FROM shipments ORDER BY id DESC LIMIT 100').all();
-  res.json({ ok: true, shipments: rows });
-});
+require('./checkout').mount(app, asyncH, applyPricing);
 
 // ---------- Admin API ----------
 app.get('/api/admin/status', (req, res) => res.json({ ok: true, hasPassword: admin.hasPassword(), mode: gw.APP_MODE }));
@@ -206,12 +120,12 @@ app.post('/api/admin/setup', asyncH(async (req, res) => {
   if (admin.hasPassword()) {
     return res.status(409).json({ ok: false, error: 'تم إعداد حساب الأدمن مسبقاً — سجل دخولك.' });
   }
-  const token = admin.setupPassword(req.body?.password);
+  const token = await admin.setupPassword(req.body?.password);
   res.json({ ok: true, token });
 }));
 
 app.post('/api/admin/login', asyncH(async (req, res) => {
-  const token = admin.login(req.body?.password);
+  const token = await admin.login(req.body?.password);
   res.json({ ok: true, token });
 }));
 
@@ -223,7 +137,7 @@ app.post('/api/admin/logout', (req, res) => {
 app.use('/api/admin', admin.requireSession);
 
 app.post('/api/admin/change-password', asyncH(async (req, res) => {
-  admin.changePassword(req.body?.currentPassword, req.body?.newPassword);
+  await admin.changePassword(req.body?.currentPassword, req.body?.newPassword);
   res.json({ ok: true });
 }));
 

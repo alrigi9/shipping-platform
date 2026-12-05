@@ -2,7 +2,7 @@
 /**
  * Torod Merchant API client.
  * Sandbox base: https://demo.stage.torod.co/en/api/
- * Live base:    https://api.torod.co/en/api/   (via TOROD_BASE_URL env)
+ * Live base:    https://torod.co/en/api/   (via TOROD_BASE_URL env)
  * Auth: POST /token multipart form-data {client_id, client_secret}
  *       -> data.bearer_token (24h). All other calls: Accept: application/json,
  *       Authorization: Bearer <token>, POST bodies multipart form-data.
@@ -10,9 +10,12 @@
  * different names (customer_name etc.) and Torod rejects them with 422.
  */
 const { db } = require('./db');
+const crypto = require('crypto');
 
 const BASE = (process.env.TOROD_BASE_URL || 'https://demo.stage.torod.co/en/api/').replace(/\/$/, '') + '/';
-const WAREHOUSE_DEFAULT = process.env.TOROD_WAREHOUSE || 'LMH19721c3e';
+const mode = (process.env.APP_MODE || 'test').toLowerCase();
+const expectedBase = mode === 'live' ? 'https://torod.co/en/api/' : 'https://demo.stage.torod.co/en/api/';
+if (BASE !== expectedBase) throw new Error('بيئة طرود لا تطابق وضع تشغيل المنصة.');
 
 function getConfig() {
   const row = db.prepare('SELECT * FROM torod_config WHERE id = 1').get();
@@ -39,13 +42,13 @@ async function torodRaw(method, endpoint, { fields, token } = {}) {
   const url = BASE + endpoint.replace(/^\//, '');
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const opts = { method, headers };
+  const opts = { method, headers, signal: AbortSignal.timeout(20000) };
   if (fields) opts.body = formData(fields);
   const res = await fetch(url, opts);
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch { /* keep raw text */ }
-  if (!res.ok) {
+  if (!res.ok || json?.status === false) {
     const msg = (json && (json.message || JSON.stringify(json.errors || json))) || text.slice(0, 500);
     const err = new Error(`Torod ${method} ${endpoint} -> HTTP ${res.status}: ${msg}`);
     err.status = res.status;
@@ -92,6 +95,25 @@ async function authed(method, endpoint, fields) {
   }
 }
 
+/** One pickup location per sender/order; no shared demo warehouse. */
+async function createPickupAddress(sender) {
+  const warehouse = 'SP' + crypto.randomBytes(12).toString('hex');
+  const json = await authed('POST', 'create/address', {
+    warehouse_name: sender.name,
+    warehouse,
+    contact_name: sender.name,
+    phone_number: sender.phone,
+    email: sender.email,
+    type: 'normal',
+    district_id: sender.districtId,
+    locate_address: [sender.city, sender.district, sender.address].join('، '),
+  });
+  if (json?.status === false || json?.data?.warehouse !== warehouse) {
+    throw new Error('لم يؤكد مزود الشحن عنوان استلام المرسل.');
+  }
+  return warehouse;
+}
+
 /** Create a Torod order. `o` uses the frontend field names; maps to Postman fields. */
 async function createOrder(o) {
   const referenceId = String(Date.now()).slice(-12) + String(Math.floor(Math.random() * 90) + 10);
@@ -118,9 +140,10 @@ async function createOrder(o) {
 
 /** Courier partners for an order. Price field is `rate` (NOT price/shipping_price). */
 async function courierPartners(orderId, warehouse, type = 'normal') {
+  if (!warehouse) throw new Error('عنوان استلام المرسل مطلوب.');
   const json = await authed('POST', 'courier/partners', {
     order_id: orderId,
-    warehouse: warehouse || WAREHOUSE_DEFAULT,
+    warehouse,
     type,
     filter_by: 'cheapest',
   });
@@ -147,9 +170,10 @@ function parseDays(s) {
 
 /** Ship an order. Returns tracking data. */
 async function shipOrder(orderId, warehouse, courierPartnerId, type = 'normal') {
+  if (!warehouse) throw new Error('عنوان استلام المرسل مطلوب.');
   const json = await authed('POST', 'order/ship/process', {
     order_id: orderId,
-    warehouse: warehouse || WAREHOUSE_DEFAULT,
+    warehouse,
     type,
     courier_partner_id: courierPartnerId,
   });
@@ -163,22 +187,45 @@ async function shipOrder(orderId, warehouse, courierPartnerId, type = 'normal') 
   };
 }
 
-async function getCities(regionId = 1) {
-  const token = await getToken();
-  const url = `${BASE}get-all/cities?region_id=${regionId}`;
-  const res = await fetch(url, { headers: { Accept: 'application/json', Authorization: `Bearer ${token}` } });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Torod cities HTTP ${res.status}`);
-  return Array.isArray(json?.data) ? json.data : [];
+const catalogs = new Map();
+async function catalog(endpoint, query, normalize) {
+  const key = endpoint + '?' + new URLSearchParams(query);
+  const previous = catalogs.get(key);
+  if (previous && previous.expires > Date.now()) return previous.promise;
+  const promise = (async () => {
+    const out = [], seen = new Set();
+    for (let page = 1; page <= 100; page++) {
+      const json = await authed('GET', key + '&page=' + page);
+      if (!Array.isArray(json?.data)) throw new Error('رد قائمة العناوين غير صالح.');
+      for (const raw of json.data) {
+        const item = normalize(raw);
+        if (seen.has(item.id)) throw new Error('تعذر إكمال صفحات قائمة العناوين.');
+        seen.add(item.id); out.push(item);
+      }
+      if (json.data.length < 50) return out;
+    }
+    throw new Error('قائمة العناوين تجاوزت الحد المتوقع.');
+  })();
+  if (catalogs.size >= 256) catalogs.clear();
+  catalogs.set(key, { expires: Date.now() + 3600_000, promise });
+  try { return await promise; } catch (e) { catalogs.delete(key); throw e; }
 }
-
+function getRegions() {
+  return catalog('regions', { country_id: 1 }, r => ({ id: r.region_id || r.id, name: r.region_name_ar || r.region_name }));
+}
+async function getCities(regionId) {
+  if (regionId) return catalog('cities', { region_id: regionId }, c => ({ ...c, id: c.id || c.cities_id, name: c.city_name_ar || c.name_ar || c.city_name || c.name, name_en: c.city_name || c.name_en }));
+  const regions = await getRegions();
+  const cities = [];
+  for (let i = 0; i < regions.length; i += 3) {
+    const batch = await Promise.all(regions.slice(i, i + 3).map(r => getCities(r.id)));
+    cities.push(...batch.flat());
+  }
+  return [...new Map(cities.map(c => [c.id, c])).values()];
+}
 async function getDistricts(cityId) {
-  const token = await getToken();
-  const url = `${BASE}get-all/districts?cities_id=${cityId}`;
-  const res = await fetch(url, { headers: { Accept: 'application/json', Authorization: `Bearer ${token}` } });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Torod districts HTTP ${res.status}`);
-  return Array.isArray(json?.data) ? json.data : [];
+  if (!Number.isInteger(cityId) || cityId <= 0) throw new Error('اختر المدينة أولًا.');
+  return catalog('districts', { cities_id: cityId }, d => ({ ...d, id: d.id, name: d.name_ar || d.name_en || d.name }));
 }
 
 // ---------- National Address short-code lookup (Option A) ----------
@@ -192,17 +239,7 @@ async function getDistricts(cityId) {
 // "العنوان الوطني غلط، تأكد من الرمز" and offers manual entry instead.
 // (If Torod later confirms a different canonical path, add it at the front
 // of ADDRESS_LOOKUP_CANDIDATES.)
-const ADDRESS_LOOKUP_CANDIDATES = [
-  // Proven 2026-12-05 via the Torod Sandbox API: POST get-address-details,
-  // multipart field named `address` (without it Torod returns 422
-  // "The address is required"); an unregistered code returns HTTP 406
-  // "The address is not valid".
-  { method: 'POST', endpoint: () => 'get-address-details', fields: (code) => ({ address: code }) },
-  { method: 'GET', endpoint: (code) => `get-address-details?short_address=${encodeURIComponent(code)}` },
-  { method: 'GET', endpoint: (code) => `address/details?short_address=${encodeURIComponent(code)}` },
-  { method: 'POST', endpoint: () => 'address/details', fields: (code) => ({ short_address: code }) },
-  { method: 'GET', endpoint: (code) => `get-all/addresses?short_address=${encodeURIComponent(code)}` },
-];
+const ADDRESS_LOOKUP_CANDIDATES = [{ method: 'POST', endpoint: () => 'get-address-details', fields: code => ({ address: code }) }];
 
 function strField(d, keys) {
   for (const k of keys) {
@@ -231,13 +268,13 @@ function matchIdByName(list, name, idKeys) {
     const id = numField(item, idKeys);
     if (!id) continue;
     const names = Object.values(item).filter((v) => typeof v === 'string').map(normName);
-    if (names.some((n) => n === target || (n && (target.includes(n) || n.includes(target))))) return id;
+    if (names.some((n) => n === target)) return id;
   }
   return null;
 }
 async function matchCityId(cityName) {
   try {
-    const cities = await getCities(1);
+    const cities = await getCities();
     return matchIdByName(cities, cityName, ['id', 'city_id', 'cityId']);
   } catch { return null; }
 }
@@ -290,6 +327,7 @@ async function lookupAddressByShortCode(shortCode) {
       if (norm) return norm;
     } catch (e) {
       // 404/422/empty from one candidate — try the next one.
+      if (![404, 406, 422].includes(e.status)) throw e;
       continue;
     }
   }
@@ -309,10 +347,10 @@ async function getOverview() {
 
 module.exports = {
   BASE,
-  WAREHOUSE_DEFAULT,
   getConfig,
   mask,
   getToken,
+  createPickupAddress,
   createOrder,
   courierPartners,
   shipOrder,

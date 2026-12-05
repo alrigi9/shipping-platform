@@ -7,6 +7,13 @@
    behind "أو عبّي النموذج". Prepaid only — no COD. Price = courier
    rate + platform margin only. Admin is hidden (#/admin), not linked
    from any public page. */
+function safeHtml(strings, ...values) {
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  return strings.reduce((out, part, i) => out + part + (i < values.length ? escape(values[i]) : ''), '');
+}
+function safeUrl(value) {
+  try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; } catch { return ''; }
+}
 const $ = (s) => document.querySelector(s);
 const show = (el) => el.classList.remove('hidden');
 const hide = (el) => el.classList.add('hidden');
@@ -30,6 +37,7 @@ function showView(name) {
   });
   if (name !== 'form') hide(document.getElementById('flowCard'));
   if (name === 'shipments') loadShipments();
+  if (name === 'form' && document.getElementById('citySelect').options.length <= 1) loadFormCities();
   if (name === 'chat') document.getElementById('chatInput').focus();
 }
 document.getElementById('shipmentsBtn').addEventListener('click', () => showView('shipments'));
@@ -46,8 +54,11 @@ const state = {
   paymentId: null,  // Moyasar invoice id or Tap charge id
   gateway: 'moyasar',
 };
+try { Object.assign(state, JSON.parse(sessionStorage.getItem('shippingFlow') || '{}')); } catch {}
+function saveFlow() { sessionStorage.setItem('shippingFlow', JSON.stringify(state)); }
 
 function resetFlow() {
+  sessionStorage.removeItem('shippingFlow');
   state.orderId = null; state.couriers = []; state.selected = null; state.paymentId = null;
   hide(document.getElementById('flowCard'));
   hide(document.getElementById('paySection'));
@@ -79,7 +90,7 @@ async function createOrderAndShowCouriers(order, errorEl, inChat) {
   try {
     const res = await api('/api/orders', { method: 'POST', body: JSON.stringify(order) });
     state.order = order;
-    state.orderId = res.orderId;
+    state.orderId = res.orderId; saveFlow();
     const list = await api('/api/couriers', { method: 'POST', body: JSON.stringify({ orderId: res.orderId, payment: order.payment }) });
     state.couriers = list.couriers;
     if (!state.couriers.length) throw new Error('لا توجد شركات شحن متاحة لهذا الطلب حالياً — جرّب مرة ثانية.');
@@ -98,7 +109,7 @@ function renderCouriers() {
   state.couriers.forEach((c) => {
     const div = document.createElement('div');
     div.className = 'courier';
-    div.innerHTML = `<div><strong>${c.name}</strong><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span></div><div class="price">${c.priceSar} ريال</div>`;
+    div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span></div><div class="price">${c.priceSar} ريال</div>`;
     div.addEventListener('click', () => {
       state.selected = c;
       document.querySelectorAll('.courier').forEach((x) => x.classList.remove('selected'));
@@ -120,7 +131,7 @@ function chatShowCouriers() {
   state.couriers.forEach((c) => {
     const b = document.createElement('button');
     b.className = 'courier-btn';
-    b.innerHTML = `<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span>`;
+    b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span>`;
     b.addEventListener('click', () => {
       state.selected = c;
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
@@ -175,13 +186,17 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
   try {
     if (gateway === 'tap') {
       const r = await api('/api/charges/tap', { method: 'POST', body: JSON.stringify({
-        orderId: state.orderId, amountSar: state.selected.priceSar,
+        orderId: state.orderId, courierPartnerId: state.selected.partnerId,
         recipientName: state.order.recipientName, email: state.order.email,
         recipientPhone: state.order.recipientPhone,
         returnUrl: window.location.origin + window.location.pathname,
       }) });
-      state.paymentId = r.id;
-      if (r.url) window.open(r.url, '_blank');
+      state.paymentId = r.id; saveFlow();
+      if (safeUrl(r.url)) {
+        const link = document.createElement('a'); link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة الدفع';
+        (context === 'chat' ? chatBubble('') : document.getElementById('paySection')).appendChild(link);
+        window.open(safeUrl(r.url), '_blank', 'noopener,noreferrer');
+      }
       if (context === 'chat') {
         chatMsg('تم إنشاء رابط الدفع عبر Tap — ادفع في النافذة الجديدة، ثم اضغط "تحقق من الدفع والشحن" بالأسفل.', 'bot');
         show(verifyBtn);
@@ -191,11 +206,15 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
       }
     } else {
       const r = await api('/api/invoices/moyasar', { method: 'POST', body: JSON.stringify({
-        orderId: state.orderId, amountSar: state.selected.priceSar,
+        orderId: state.orderId, courierPartnerId: state.selected.partnerId,
         description: `Shipment ${state.orderId} via ${state.selected.name}`,
       }) });
-      state.paymentId = r.id;
-      if (r.url) window.open(r.url, '_blank');
+      state.paymentId = r.id; saveFlow();
+      if (safeUrl(r.url)) {
+        const link = document.createElement('a'); link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة الدفع';
+        (context === 'chat' ? chatBubble('') : document.getElementById('paySection')).appendChild(link);
+        window.open(safeUrl(r.url), '_blank', 'noopener,noreferrer');
+      }
       const note = viaApplePay
         ? 'تم إنشاء رابط الدفع عبر ميسر — أكمل الدفع عبر Apple Pay في صفحة ميسر (تظهر إذا كانت مفعّلة في حساب التاجر)، ثم اضغط "تحقق من الدفع والشحن" بالأسفل.'
         : 'تم إنشاء رابط الدفع عبر ميسر — ادفع بالبطاقة في النافذة الجديدة، ثم اضغط "تحقق من الدفع والشحن" بالأسفل.';
@@ -249,6 +268,7 @@ async function verifyAndShip(context) {
       const ok = document.getElementById('flowOk');
       appendWaybillLinks(ok, r);
     }
+    sessionStorage.removeItem('shippingFlow');
     loadShipments();
   } catch (e) {
     showError(err, e.message);
@@ -257,15 +277,15 @@ async function verifyAndShip(context) {
 }
 
 function appendWaybillLinks(container, r) {
-  if (r.awsLabel) {
+  if (safeUrl(r.awsLabel)) {
     const a = document.createElement('a');
-    a.href = r.awsLabel; a.target = '_blank'; a.textContent = 'عرض البوليصة (تحميل PDF)';
+    a.href = safeUrl(r.awsLabel); a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'عرض البوليصة (تحميل PDF)';
     a.style.display = 'block'; a.style.marginTop = '8px';
     container.appendChild(a);
   }
-  if (r.trackingUrl) {
+  if (safeUrl(r.trackingUrl)) {
     const a2 = document.createElement('a');
-    a2.href = r.trackingUrl; a2.target = '_blank'; a2.textContent = 'تتبع الشحنة';
+    a2.href = safeUrl(r.trackingUrl); a2.target = '_blank'; a2.rel = 'noopener noreferrer'; a2.textContent = 'تتبع الشحنة';
     a2.style.display = 'block'; a2.style.marginTop = '4px';
     container.appendChild(a2);
   }
@@ -277,22 +297,22 @@ function chatWaybill(r) {
   const bubble = chatBubble('');
   const card = document.createElement('div');
   card.className = 'waybill-card';
-  card.innerHTML = `
+  card.innerHTML = safeHtml`
     <strong>البوليصة جاهزة</strong><br>
     رقم التتبع: <strong>${r.trackingId}</strong><br>
     شركة الشحن: ${state.selected.name}<br>
     السعر: ${r.priceSar} ريال<br>
     الحالة: ${r.status || ''}`;
-  if (r.awsLabel) {
+  if (safeUrl(r.awsLabel)) {
     const a = document.createElement('a');
-    a.href = r.awsLabel; a.target = '_blank';
+    a.href = safeUrl(r.awsLabel); a.target = '_blank'; a.rel = 'noopener noreferrer';
     a.textContent = 'عرض البوليصة';
     a.style.display = 'block'; a.style.marginTop = '8px';
     card.appendChild(a);
   }
-  if (r.trackingUrl) {
+  if (safeUrl(r.trackingUrl)) {
     const a2 = document.createElement('a');
-    a2.href = r.trackingUrl; a2.target = '_blank'; a2.textContent = 'تتبع الشحنة';
+    a2.href = safeUrl(r.trackingUrl); a2.target = '_blank'; a2.rel = 'noopener noreferrer'; a2.textContent = 'تتبع الشحنة';
     a2.style.display = 'block'; a2.style.marginTop = '4px';
     card.appendChild(a2);
   }
@@ -310,9 +330,15 @@ document.getElementById('shipBtn').addEventListener('click', () => verifyAndShip
 //     -> "العنوان الوطني غلط، تأكد من الرمز" + retry / switch to manual.
 //  B) Manual entry: city, district and address typed by hand, no short code.
 const BASE_CHAT_STEPS = [
+  { key: 'senderName', q: 'نبدأ بالمرسل: وش اسمه الكامل؟', validate: v => v.trim().length >= 2 || 'اكتب اسم المرسل كامل.' },
+  { key: 'senderPhone', q: 'وش جوال المرسل؟', validate: v => /^05\d{8}$/.test(v.trim()) || 'اكتب جوال المرسل: 05 ثم 8 أرقام.' },
+  { key: 'senderEmail', q: 'وش البريد الإلكتروني للمرسل؟', validate: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || 'اكتب بريدًا إلكترونيًا صحيحًا.' },
+  { key: 'senderCity', q: 'من أي مدينة تُستلم الشحنة؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المرسل.' },
+  { key: 'senderDistrict', q: 'وش حي المرسل؟', validate: v => v.trim().length >= 2 || 'اكتب حي المرسل.' },
+  { key: 'senderAddress', q: 'اكتب عنوان استلام الشحنة: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان استلام الشحنة.' },
   { key: 'recipientName', q: 'وش اسم المستلم؟', validate: (v) => v.trim().length >= 2 || 'الاسم قصير — اكتب الاسم كامل.' },
   { key: 'recipientPhone', q: 'وش رقم جوال المستلم؟ (يبدأ بـ 05 ويتكون من 10 أرقام)', validate: (v) => /^05\d{8}$/.test(v.trim()) || 'رقم الجوال غير صحيح — يجب أن يبدأ بـ 05 ويكون 10 أرقام.' },
-  { key: 'email', q: 'وش البريد الإلكتروني؟ (اكتب "تخطي" إذا ما عندك)', validate: () => true },
+  { key: 'email', q: 'وش البريد الإلكتروني للمستلم؟', validate: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || 'اكتب بريدًا إلكترونيًا صحيحًا.' },
   { key: 'addressMethod', q: 'كيف تبي تدخل العنوان؟ اضغط على أحد الخيارين بالأسفل:', validate: () => true },
   { key: 'itemDescription', q: 'وش وصف الشحنة؟ (مثال: ملابس)', validate: (v) => v.trim().length >= 3 || 'اكتب وصف الشحنة.' },
   { key: 'orderTotal', q: 'كم قيمة الطلب بالريال؟', validate: (v) => Number(v) > 0 || 'القيمة يجب أن تكون أكبر من صفر.' },
@@ -391,10 +417,11 @@ function chooseAddressMethod(mode) {
 function confirmChatAddress() {
   const f = chatLookupResult;
   if (!f) return;
-  chatAnswers.city = f.cityName || chatAnswers.city || 'الرياض';
-  chatAnswers.cityId = f.cityId || 3;
-  chatAnswers.district = f.districtName || chatAnswers.district || 'الأمل';
-  chatAnswers.districtId = f.districtId || 1;
+  if (!f.cityId || !f.districtId || !f.address) { chatMsg('العنوان غير مكتمل؛ أدخله يدويًا.', 'bot'); switchChatToManual(); return; }
+  chatAnswers.city = f.cityName;
+  chatAnswers.cityId = f.cityId;
+  chatAnswers.district = f.districtName;
+  chatAnswers.districtId = f.districtId;
   chatAnswers.address = f.address || '';
   chatMsg('تم تأكيد العنوان.', 'user');
   chatAwaitingConfirm = false;
@@ -413,24 +440,21 @@ function switchChatToManual() {
   chatAsk();
 }
 // Manual entry: try to resolve the typed city/district names to Torod IDs
-// via /api/cities + /api/districts; on any failure keep Riyadh/Al Amal (3/1).
+// using authoritative catalogs; an unresolved address must be corrected.
+async function resolveNames(cityName, districtName) {
+  const match = (item, name) => [item.name,item.name_ar,item.name_en,item.title].some(v => String(v || '').trim().toLowerCase() === name.trim().toLowerCase());
+  const cities = await api('/api/cities');
+  const city = (cities.data || []).find(c => match(c, cityName));
+  if (!city) throw new Error('لم يتم العثور على المدينة: ' + cityName + '. استخدم النموذج لاختيارها من القائمة.');
+  const districts = await api('/api/districts?city_id=' + city.id);
+  const district = (districts.data || []).find(d => match(d, districtName));
+  if (!district) throw new Error('لم يتم العثور على الحي: ' + districtName + '. استخدم النموذج لاختياره من القائمة.');
+  return { cityId: city.id, districtId: district.id };
+}
 async function resolveManualCityDistrict() {
-  if (chatAnswers.addressMethod !== 'manual') return;
-  try {
-    const cities = await api('/api/cities');
-    const city = (cities.data || []).find((c) => {
-      const names = [c.name, c.name_ar, c.name_en, c.title].filter(Boolean).map((s) => String(s).trim());
-      return names.includes(String(chatAnswers.city).trim()) || names.map((s) => s.toLowerCase()).includes(String(chatAnswers.city).trim().toLowerCase());
-    });
-    if (!city) return;
-    chatAnswers.cityId = city.id;
-    const districts = await api('/api/districts?city_id=' + city.id);
-    const d = (districts.data || []).find((x) => {
-      const names = [x.name, x.name_ar, x.name_en, x.title].filter(Boolean).map((s) => String(s).trim());
-      return names.includes(String(chatAnswers.district).trim()) || names.map((s) => s.toLowerCase()).includes(String(chatAnswers.district).trim().toLowerCase());
-    });
-    if (d) chatAnswers.districtId = d.id;
-  } catch { /* keep the 3/1 defaults */ }
+  const sender = await resolveNames(chatAnswers.senderCity, chatAnswers.senderDistrict);
+  chatAnswers.senderCityId = sender.cityId; chatAnswers.senderDistrictId = sender.districtId;
+  if (chatAnswers.addressMethod === 'manual') Object.assign(chatAnswers, await resolveNames(chatAnswers.city, chatAnswers.district));
 }
 function startChatFlow() {
   if (chatStarted) return;
@@ -473,7 +497,7 @@ async function chatAnswer(val) {
       ]);
     } catch (e) {
       // Wrong code or no data from Torod — exact message from the spec.
-      chatMsg('العنوان الوطني غلط، تأكد من الرمز', 'bot');
+      chatMsg(e.message, 'bot');
       renderChips([
         { label: 'حاول مرة ثانية', primary: true, onClick: () => { chatAsk(); } },
         { label: 'أدخل العنوان يدوياً', onClick: () => switchChatToManual() },
@@ -482,20 +506,22 @@ async function chatAnswer(val) {
     return;
   }
   let v = val;
-  if (step.key === 'email' && v === 'تخطي') v = 'customer@example.com';
   if (step.key === 'payment') v = 'Prepaid'; // Prepaid only.
   chatAnswers[step.key] = v;
   chatStep += 1;
   if (chatStep < chatSteps.length) { chatAsk(); return; }
-  await resolveManualCityDistrict();
+  try { await resolveManualCityDistrict(); } catch (e) { chatMsg(e.message, 'bot'); renderChips([{ label: 'تعديل البيانات في النموذج', onClick: () => showView('form') }]); return; }
   const order = {
+    senderName: chatAnswers.senderName, senderPhone: chatAnswers.senderPhone, senderEmail: chatAnswers.senderEmail,
+    senderCity: chatAnswers.senderCity, senderDistrict: chatAnswers.senderDistrict,
+    senderCityId: chatAnswers.senderCityId, senderDistrictId: chatAnswers.senderDistrictId, senderAddress: chatAnswers.senderAddress,
     recipientName: chatAnswers.recipientName,
     recipientPhone: chatAnswers.recipientPhone,
     email: chatAnswers.email,
     city: chatAnswers.city,
-    cityId: Number(chatAnswers.cityId || 3),
+    cityId: Number(chatAnswers.cityId),
     district: chatAnswers.district,
-    districtId: Number(chatAnswers.districtId || 1),
+    districtId: Number(chatAnswers.districtId),
     address: chatAnswers.address,
     shortAddress: chatAnswers.shortAddress || '',
     itemDescription: chatAnswers.itemDescription,
@@ -508,7 +534,9 @@ async function chatAnswer(val) {
   resetFlow();
   await createOrderAndShowCouriers(order, document.getElementById('chatError'), true);
   const card = document.getElementById('chatSummaryCard');
-  card.innerHTML = `<h3>ملخص الشحنة</h3>
+  card.innerHTML = safeHtml`<h3>ملخص الشحنة</h3>
+    <p>المرسل: ${order.senderName} — ${order.senderPhone}</p>
+    <p>الاستلام: ${order.senderCity} — ${order.senderDistrict} — ${order.senderAddress}</p>
     <p>المستلم: ${order.recipientName} — ${order.recipientPhone}</p>
     <p>${order.city} — ${order.district} — ${order.address}</p>
     <p>الوصف: ${order.itemDescription} — القيمة: ${order.orderTotal} ريال — الوزن: ${order.weightKg} كغ</p>
@@ -540,7 +568,7 @@ let formAddressMode = 'auto'; // 'auto' = National Address auto-fill | 'manual' 
 function setFormAddressMode(mode) {
   formAddressMode = mode;
   document.getElementById('addrAutoPanel').classList.toggle('hidden', mode !== 'auto');
-  document.getElementById('addrManualPanel').classList.toggle('hidden', mode !== 'manual');
+  document.getElementById('addrManualPanel').classList.remove('hidden');
   document.getElementById('addrAutoBtn').style.fontWeight = mode === 'auto' ? 'bold' : 'normal';
   document.getElementById('addrManualBtn').style.fontWeight = mode === 'manual' ? 'bold' : 'normal';
 }
@@ -562,6 +590,7 @@ document.getElementById('formLookupBtn').addEventListener('click', async () => {
   }
   try {
     const found = await api('/api/address/lookup?shortAddress=' + encodeURIComponent(code));
+    if (!found.cityId || !found.districtId || !found.address) throw new Error('العنوان المسترجع غير مكتمل؛ أدخله يدويًا.');
     const citySel = document.getElementById('citySelect');
     const districtSel = document.getElementById('districtSelect');
     if (found.cityId) {
@@ -588,30 +617,34 @@ document.getElementById('formLookupBtn').addEventListener('click', async () => {
     show(resEl);
   } catch (e) {
     // Wrong code or no data from Torod — exact message from the spec.
-    showError(errEl, 'العنوان الوطني غلط، تأكد من الرمز');
+    showError(errEl, e.message);
   }
 });
 
-// City/district lists come from Torod (fall back to Riyadh/Al Amal defaults).
+function fillOptions(sel, items, placeholder) {
+  sel.replaceChildren(new Option(placeholder, ''));
+  for (const item of items) sel.add(new Option(item.name || item.name_ar || item.name_en || item.title || String(item.id), String(item.id)));
+}
 async function loadFormCities() {
   try {
     const r = await api('/api/cities');
-    const sel = document.getElementById('citySelect');
-    sel.innerHTML = (r.data || []).map((c) => `<option value="${c.id}">${c.name || c.name_ar || c.name_en || c.title || c.id}</option>`).join('');
-    if ([...sel.options].some((o) => o.value === '3')) sel.value = '3';
-    await loadFormDistricts(Number(sel.value));
-  } catch { /* keep the Riyadh/Al Amal defaults */ }
+    for (const id of ['citySelect','senderCitySelect']) fillOptions(document.getElementById(id), r.data || [], 'اختر المدينة');
+  } catch (e) { showError(document.getElementById('webError'), 'تعذر تحميل المدن: ' + e.message); }
 }
-async function loadFormDistricts(cityId) {
+async function loadFormDistricts(cityId, target = 'districtSelect') {
+  const sel = document.getElementById(target);
+  fillOptions(sel, [], 'اختر الحي');
+  sel.dataset.cityId = String(cityId);
+  if (!cityId) return;
   try {
     const r = await api('/api/districts?city_id=' + cityId);
-    const sel = document.getElementById('districtSelect');
-    sel.innerHTML = (r.data || []).map((d) => `<option value="${d.id}">${d.name || d.name_ar || d.name_en || d.title || d.id}</option>`).join('');
-    if ([...sel.options].some((o) => o.value === '1')) sel.value = '1';
-  } catch { /* keep the default */ }
+    if (sel.dataset.cityId === String(cityId)) fillOptions(sel, r.data || [], 'اختر الحي');
+  } catch (e) { showError(document.getElementById('webError'), 'تعذر تحميل الأحياء: ' + e.message); }
 }
-document.getElementById('citySelect').addEventListener('change', (e) => loadFormDistricts(Number(e.target.value)));
-loadFormCities();
+document.getElementById('citySelect').addEventListener('change', e => loadFormDistricts(Number(e.target.value)));
+document.getElementById('senderCitySelect').addEventListener('change', e => loadFormDistricts(Number(e.target.value), 'senderDistrictSelect'));
+// Fetch address catalogs only when a shipment form is requested, not on admin load.
+
 
 // ---------- web form (secondary option) ----------
 document.getElementById('webForm').addEventListener('submit', async (e) => {
@@ -620,12 +653,17 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
   const citySel = document.getElementById('citySelect');
   const districtSel = document.getElementById('districtSelect');
   const order = {
+    senderName: f.get('senderName').trim(), senderPhone: f.get('senderPhone').trim(), senderEmail: f.get('senderEmail').trim(),
+    senderCityId: Number(f.get('senderCityId')), senderDistrictId: Number(f.get('senderDistrictId')),
+    senderCity: document.getElementById('senderCitySelect').selectedOptions[0]?.textContent || '',
+    senderDistrict: document.getElementById('senderDistrictSelect').selectedOptions[0]?.textContent || '',
+    senderAddress: f.get('senderAddress').trim(),
     recipientName: f.get('recipientName').trim(),
     recipientPhone: f.get('recipientPhone').trim(),
-    email: (f.get('email') || 'customer@example.com').trim(),
-    city: citySel.options[citySel.selectedIndex]?.textContent?.trim() || 'Riyadh',
+    email: (f.get('email') || '').trim(),
+    city: citySel.options[citySel.selectedIndex]?.textContent?.trim() || '',
     cityId: Number(f.get('cityId')),
-    district: districtSel.options[districtSel.selectedIndex]?.textContent?.trim() || 'Al Amal',
+    district: districtSel.options[districtSel.selectedIndex]?.textContent?.trim() || '',
     districtId: Number(f.get('districtId')),
     address: f.get('address').trim(),
     shortAddress: (f.get('shortAddress') || '').trim(),
@@ -635,8 +673,9 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
     noOfBox: Number(f.get('noOfBox') || 1),
     payment: f.get('payment'),
   };
+  const submit = e.target.querySelector('[type=submit]'); submit.disabled = true;
   resetFlow();
-  await createOrderAndShowCouriers(order, document.getElementById('webError'), false);
+  try { await createOrderAndShowCouriers(order, document.getElementById('webError'), false); } finally { submit.disabled = false; }
 });
 
 // ---------- shipments list ----------
@@ -645,15 +684,14 @@ async function loadShipments() {
   try {
     const r = await api('/api/shipments');
     if (!r.shipments.length) { box.innerHTML = '<p class="small">لا توجد شحنات بعد.</p>'; return; }
-    box.innerHTML = r.shipments.map((s) => `<div class="ship">
-      <strong>${s.courier_name || ''}</strong> — ${s.status || ''}<br>
-      رقم التتبع: <strong>${s.tracking_id || '—'}</strong><br>
-      المستلم: ${s.recipient_name || ''} — ${s.recipient_phone || ''}<br>
-      السعر: ${s.price_sar} ريال — الدفع: ${s.payment}<br>
-      ${s.aws_label ? `<a href="${s.aws_label}" target="_blank">تحميل البوليصة PDF</a>` : ''}
-      ${s.tracking_url ? ` • <a href="${s.tracking_url}" target="_blank">تتبع</a>` : ''}
-    </div>`).join('');
-  } catch (e) { box.innerHTML = `<div class="error">${e.message}</div>`; }
+    box.replaceChildren();
+    for (const s of r.shipments) {
+      const item = document.createElement('div'); item.className = 'ship';
+      item.textContent = `${s.courier_name || ''} — ${s.status || ''} — رقم التتبع: ${s.tracking_id || ''} — المستلم: ${s.recipient_name || ''} — ${s.recipient_phone || ''} — السعر: ${s.price_sar} ريال`;
+      appendWaybillLinks(item, { awsLabel: s.aws_label, trackingUrl: s.tracking_url });
+      box.appendChild(item);
+    }
+  } catch (e) { box.replaceChildren(); const error = document.createElement('div'); error.className = 'error'; error.textContent = e.message; box.appendChild(error); }
 }
 document.getElementById('refreshShipments').addEventListener('click', loadShipments);
 
@@ -746,7 +784,9 @@ document.getElementById('adminChangeSubmit').addEventListener('click', async () 
       currentPassword: document.getElementById('adminCurrentPass').value,
       newPassword: document.getElementById('adminNextPass').value,
     }) });
-    showAdminOk('تم تغيير كلمة المرور.');
+    adminToken = ''; sessionStorage.removeItem('adminToken');
+    hide(document.getElementById('adminPanel')); show(document.getElementById('adminGate'));
+    showAdminOk('تم تغيير كلمة المرور. سجّل الدخول بكلمة المرور الجديدة.');
   } catch (e) { showAdminError(e.message); }
 });
 
@@ -777,4 +817,12 @@ document.getElementById('walletBtn').addEventListener('click', async () => {
 });
 
 route();
-loadShipments();
+api('/api/health').then(h => {
+  const banner = document.getElementById('serviceStatus');
+  banner.classList.toggle('hidden', h.ready === true);
+}).catch(() => {});
+if (state.paymentId && state.orderId && state.selected && !location.hash.startsWith('#/admin')) {
+  const resume = document.createElement('button'); resume.className = 'primary'; resume.textContent = 'متابعة دفع الشحنة السابقة وإصدار البوليصة';
+  resume.addEventListener('click', () => verifyAndShip('chat'));
+  document.getElementById('view-chat').prepend(resume);
+}

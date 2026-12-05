@@ -94,6 +94,24 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 `);
 
+// Customer-owned shipments. Existing tables and rows remain untouched.
+db.exec(`CREATE TABLE IF NOT EXISTS customer_orders (
+  id TEXT PRIMARY KEY,
+  owner_hash TEXT NOT NULL,
+  details TEXT NOT NULL,
+  warehouse TEXT NOT NULL,
+  quotes TEXT NOT NULL DEFAULT '[]',
+  quote_expires INTEGER,
+  selected_quote TEXT,
+  payment_id TEXT UNIQUE,
+  gateway TEXT,
+  payment_response TEXT,
+  state TEXT NOT NULL DEFAULT 'created',
+  result TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS customer_orders_owner ON customer_orders(owner_hash);`);
+
 // ---- settings helpers (defaults match the tested prototype) ----
 const DEFAULT_SETTINGS = {
   margin_type: 'percent',

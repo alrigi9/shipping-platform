@@ -12,11 +12,13 @@
  */
 const { db } = require('./db');
 
-const APP_MODE = (process.env.APP_MODE || process.env.NODE_ENV || 'test').toLowerCase();
+const APP_MODE = (process.env.APP_MODE || 'test').toLowerCase();
+if (!['test', 'live'].includes(APP_MODE)) throw new Error('APP_MODE must be test or live');
 const IS_TEST = APP_MODE === 'test';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36';
 
 function assertTestKey(kind, key) {
+  if (!IS_TEST && key && !/^(pk|sk)_live_/.test(key)) throw new Error('وضع التشغيل الفعلي يتطلب مفاتيح إنتاج صحيحة: ' + kind);
   if (IS_TEST && key && (key.startsWith('pk_live_') || key.startsWith('sk_live_'))) {
     throw new Error(`مفاتيح اللايف مرفوضة في الوضع التجريبي (${kind}) — استخدم مفاتيح الاختبار (pk_test_ / sk_test_).`);
   }
@@ -50,6 +52,7 @@ async function moyasarFetch(path, { method = 'GET', body } = {}) {
   assertTestKey('Moyasar', secretKey);
   const res = await fetch(`https://api.moyasar.com/v1${path}`, {
     method,
+    signal: AbortSignal.timeout(20000),
     headers: moyasarHeaders(secretKey),
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -84,7 +87,7 @@ async function createMoyasarInvoice({ orderId, amountSar, description }) {
 }
 
 async function getMoyasarInvoice(id) {
-  const json = await moyasarFetch(`/invoices/${id}`);
+  const json = await moyasarFetch(`/invoices/${encodeURIComponent(id)}`);
   const status = String(json.status || '').toLowerCase();
   db.prepare("UPDATE payments SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, String(id));
   return { id: String(json.id), status, url: json.url, amountFormat: json.amount_format, raw: json };
@@ -105,6 +108,7 @@ async function tapFetch(path, { method = 'GET', body } = {}) {
   assertTestKey('Tap', secretKey);
   const res = await fetch(`https://api.tap.company/v2${path}`, {
     method,
+    signal: AbortSignal.timeout(20000),
     headers: {
       Authorization: `Bearer ${secretKey}`,
       'Content-Type': 'application/json',
@@ -132,8 +136,8 @@ async function createTapCharge({ orderId, amountSar, customer, returnUrl }) {
       amount: Number(amountSar),
       currency: 'SAR',
       customer: {
-        first_name: customer?.firstName || 'Customer',
-        email: customer?.email || 'customer@example.com',
+        first_name: customer?.firstName,
+        email: customer?.email,
         phone: { country_code: '966', number: String(customer?.phone || '').replace(/^0/, '').replace(/^966/, '') },
       },
       source: { id: 'src_all' },
@@ -149,7 +153,7 @@ async function createTapCharge({ orderId, amountSar, customer, returnUrl }) {
 }
 
 async function getTapCharge(id) {
-  const json = await tapFetch(`/charges/${id}`);
+  const json = await tapFetch(`/charges/${encodeURIComponent(id)}`);
   const status = String(json.status || '').toUpperCase();
   db.prepare("UPDATE payments SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status.toLowerCase(), String(id));
   return { id: String(json.id), status, raw: json };

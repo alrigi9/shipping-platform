@@ -66,7 +66,7 @@
   <h1>منصة الشحن</h1>
   <p>بوليصات شحن للأفراد — الدفع مسبق فقط</p>
 </header>
-<div class="banner">وضع تجريبي — لا دفعات ولا شحنات حقيقية. الشحنات تجريبية من طرود Sandbox.</div>
+<div class="banner" id="serviceStatus">المنصة قيد التجهيز للإطلاق.</div>
 
 <main>
   <!-- ============ Chat-first landing: full-screen WhatsApp-like chat ============ -->
@@ -90,13 +90,22 @@
       <button class="view-link" id="backToChatBtn">← رجوع للمحادثة</button>
       <h2 style="margin-top:0">إنشاء شحنة جديدة</h2>
       <form id="webForm">
+        <h3>بيانات المرسل — مكان استلام الشحنة</h3>
+        <label for="senderName">اسم المرسل</label><input id="senderName" name="senderName" required minlength="2" autocomplete="name">
+        <label for="senderPhone">جوال المرسل</label><input id="senderPhone" name="senderPhone" required inputmode="tel" pattern="05[0-9]{8}" placeholder="05xxxxxxxx" autocomplete="tel-national">
+        <label for="senderEmail">بريد المرسل</label><input id="senderEmail" name="senderEmail" type="email" required autocomplete="email">
+        <label for="senderCitySelect">مدينة المرسل</label><select id="senderCitySelect" name="senderCityId" required><option value="">اختر المدينة</option></select>
+        <label for="senderDistrictSelect">حي المرسل</label><select id="senderDistrictSelect" name="senderDistrictId" required><option value="">اختر الحي</option></select>
+        <label for="senderAddress">عنوان استلام الشحنة</label><input id="senderAddress" name="senderAddress" required minlength="5" placeholder="الشارع ورقم المبنى والتفاصيل اللازمة للاستلام">
+        <p class="hint">تُستلم هذه الشحنة من المرسل المكتوب هنا. أدخل بياناته لكل شحنة.</p>
+        <h3>بيانات المستلم — مكان توصيل الشحنة</h3>
         <label>اسم المستلم</label>
         <input name="recipientName" required minlength="2" placeholder="مثال: محمد عبدالله">
         <label>جوال المستلم</label>
         <input name="recipientPhone" required inputmode="tel" placeholder="05xxxxxxxx">
         <div class="hint">يبدأ بـ 05 ويتكون من 10 أرقام.</div>
         <label>البريد الإلكتروني</label>
-        <input name="email" type="email" placeholder="example@mail.com">
+        <input name="email" type="email" required placeholder="example@mail.com">
         <label>طريقة إدخال العنوان</label>
         <div class="row">
           <button type="button" class="secondary" id="addrAutoBtn">العنوان الوطني — يعبّي نفسه</button>
@@ -115,13 +124,13 @@
           <div>
             <label>المدينة</label>
             <select name="cityId" id="citySelect" required>
-              <option value="3" selected>الرياض</option>
+              <option value="">اختر المدينة</option>
             </select>
           </div>
           <div>
             <label>الحي</label>
             <select name="districtId" id="districtSelect" required>
-              <option value="1" selected>الأمل</option>
+              <option value="">اختر الحي</option>
             </select>
           </div>
         </div>
@@ -134,11 +143,11 @@
         <div class="row">
           <div>
             <label>قيمة الطلب (ريال)</label>
-            <input name="orderTotal" type="number" min="1" step="0.01" required value="100">
+            <input name="orderTotal" type="number" min="1" step="0.01" required placeholder="قيمة المحتويات">
           </div>
           <div>
             <label>الوزن (كغ)</label>
-            <input name="weightKg" type="number" min="0.1" max="30" step="0.1" required value="1">
+            <input name="weightKg" type="number" min="0.1" max="30" step="0.1" required placeholder="الوزن الفعلي">
           </div>
           <div>
             <label>عدد الصناديق</label>
@@ -215,7 +224,7 @@
           <button class="primary" id="adminChangeSubmit">حفظ كلمة المرور الجديدة</button>
         </div>
 
-        <h3>مفاتيح طرود (Sandbox)</h3>
+        <h3>مفاتيح طرود</h3>
         <div id="torodStatus" class="small"></div>
         <label>Client ID</label><input id="torodClientId">
         <label>Client Secret</label><input id="torodClientSecret" type="password">
@@ -223,17 +232,17 @@
         <button class="secondary" id="saveTorodUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
         <button class="secondary" id="clearTorodBtn" style="margin-top:8px">حذف المفاتيح</button>
 
-        <h3>مفاتيح ميسر (تجريبي)</h3>
+        <h3>مفاتيح ميسر</h3>
         <div id="moyasarStatus" class="small"></div>
-        <label>Publishable Key (pk_test_...)</label><input id="moyasarPk">
-        <label>Secret Key (sk_test_...)</label><input id="moyasarSk" type="password">
+        <label>Publishable Key</label><input id="moyasarPk">
+        <label>Secret Key</label><input id="moyasarSk" type="password">
         <button class="primary" id="saveMoyasarBtn">حفظ مفاتيح ميسر والتحقق منها</button>
         <button class="secondary" id="saveMoyasarUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
         <button class="secondary" id="clearMoyasarBtn" style="margin-top:8px">حذف المفاتيح</button>
 
-        <h3>مفتاح Tap (تجريبي — بديل)</h3>
+        <h3>مفتاح Tap (بديل)</h3>
         <div id="tapStatus" class="small"></div>
-        <label>Secret Key (sk_test_...)</label><input id="tapSk" type="password">
+        <label>Secret Key</label><input id="tapSk" type="password">
         <button class="primary" id="saveTapBtn">حفظ مفتاح Tap والتحقق منه</button>
         <button class="secondary" id="saveTapUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
         <button class="secondary" id="clearTapBtn" style="margin-top:8px">حذف المفتاح</button>
@@ -253,7 +262,7 @@
     </div>
   </section>
 </main>
-<footer>منصة تجريبية — طرود Sandbox + ميسر / Tap تجريبي</footer>
+<footer>منصة الشحن للأفراد</footer>
 <script src="/app.js"></script>
 </body>
 </html>

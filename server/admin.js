@@ -7,25 +7,27 @@
  * status/setup/login require a valid session token (header x-admin-token).
  */
 const crypto = require('crypto');
+const pbkdf2 = require('util').promisify(crypto.pbkdf2);
 const { db, getSetting, setSetting, getAllSettings } = require('./db');
 const torod = require('./torod');
 const gw = require('./gateways');
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
-function hashPassword(password, salt) {
-  return crypto.pbkdf2Sync(password, salt, 100_000, 64, 'sha512').toString('hex');
+async function hashPassword(password, salt) {
+  if (typeof password !== 'string' || password.length > 1024) throw new Error('كلمة المرور غير صالحة.');
+  return (await pbkdf2(password, salt, 100_000, 64, 'sha512')).toString('hex');
 }
 
 function hasPassword() {
   return !!db.prepare('SELECT 1 FROM admin_auth WHERE id = 1').get();
 }
 
-function setupPassword(password) {
+async function setupPassword(password) {
   if (hasPassword()) throw new Error('كلمة مرور الأدمن موجودة أصلاً — سجل دخولك لتغييرها.');
   if (!password || password.length < 6) throw new Error('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
   const salt = crypto.randomBytes(16).toString('hex');
-  db.prepare('INSERT INTO admin_auth (id, password_hash, salt) VALUES (1, ?, ?)').run(hashPassword(password, salt), salt);
+  db.prepare('INSERT INTO admin_auth (id, password_hash, salt) VALUES (1, ?, ?)').run(await hashPassword(password, salt), salt);
   return createSession();
 }
 
@@ -36,16 +38,16 @@ function createSession() {
   return token;
 }
 
-function verifyPassword(password) {
+async function verifyPassword(password) {
   const row = db.prepare('SELECT * FROM admin_auth WHERE id = 1').get();
   if (!row) return false;
-  const hash = hashPassword(password, row.salt);
+  const hash = await hashPassword(password, row.salt);
   return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(row.password_hash));
 }
 
-function login(password) {
+async function login(password) {
   if (!hasPassword()) throw new Error('لم يتم إنشاء كلمة مرور الأدمن بعد — أنشئها أولاً.');
-  if (!verifyPassword(password)) throw new Error('كلمة المرور غير صحيحة.');
+  if (!(await verifyPassword(password))) throw new Error('كلمة المرور غير صحيحة.');
   return createSession();
 }
 
@@ -54,7 +56,7 @@ function logout(token) {
 }
 
 function requireSession(req, res, next) {
-  const token = req.headers['x-admin-token'] || req.query.token;
+  const token = req.headers['x-admin-token'];
   if (!token) return res.status(401).json({ ok: false, error: 'انتهت الجلسة أو غير صالحة — سجل دخول الأدمن.' });
   const row = db.prepare('SELECT * FROM admin_sessions WHERE token = ?').get(token);
   if (!row || new Date(row.expires_at) <= new Date()) {
@@ -65,12 +67,13 @@ function requireSession(req, res, next) {
   next();
 }
 
-function changePassword(current, nextPw) {
-  if (!verifyPassword(current)) throw new Error('كلمة المرور الحالية غير صحيحة.');
+async function changePassword(current, nextPw) {
+  if (!(await verifyPassword(current))) throw new Error('كلمة المرور الحالية غير صحيحة.');
   if (!nextPw || nextPw.length < 6) throw new Error('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.');
   const salt = crypto.randomBytes(16).toString('hex');
   db.prepare("UPDATE admin_auth SET password_hash = ?, salt = ?, updated_at = datetime('now') WHERE id = 1")
-    .run(hashPassword(nextPw, salt), salt);
+    .run(await hashPassword(nextPw, salt), salt);
+  db.prepare('DELETE FROM admin_sessions').run();
 }
 
 // ---------- masked config views (never return a secret) ----------
