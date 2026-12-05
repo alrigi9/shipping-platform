@@ -20,13 +20,18 @@ function showError(el, msg) { el.textContent = msg; show(el); }
 function hideError(el) { hide(el); el.textContent = ''; }
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    ...opts,
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || json.ok === false) throw new Error(json.error || `خطأ HTTP ${res.status}`);
-  return json;
+  const catalog = (!opts.method || opts.method === 'GET') && /^\/api\/(cities|districts)(?:\?|$)/.test(path);
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const res = await fetch(path, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.ok === false) throw new Error(json.error || `خطأ HTTP ${res.status}`);
+    if (!catalog || res.status !== 202 || !json.loading) return json;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw new Error('استغرق تحميل القائمة وقتًا طويلًا. أعد المحاولة.');
 }
 
 // ---------- customer navigation ----------

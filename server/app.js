@@ -61,14 +61,24 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, ready, mode: gw.APP_MODE, revision: process.env.APP_REVISION || 'development' });
 });
 
+// Large catalogs can outlast the reverse proxy timeout on a cold cache.
+// Return a loading response while the shared provider/cache work continues.
+async function sendCatalog(res, pending) {
+  let timer;
+  try {
+    const data = await Promise.race([pending, new Promise(resolve => {
+      timer = setTimeout(() => resolve(null), 8000);
+    })]);
+    if (data === null) return res.status(202).json({ ok: true, loading: true });
+    return res.json({ ok: true, data });
+  } finally { clearTimeout(timer); }
+}
 app.get('/api/cities', asyncH(async (req, res) => {
-  const cities = await torod.getCities(req.query.region_id ? Number(req.query.region_id) : undefined);
-  res.json({ ok: true, data: cities });
+  await sendCatalog(res, torod.getCities(req.query.region_id ? Number(req.query.region_id) : undefined));
 }));
 
 app.get('/api/districts', asyncH(async (req, res) => {
-  const districts = await torod.getDistricts(Number(req.query.city_id));
-  res.json({ ok: true, data: districts });
+  await sendCatalog(res, torod.getDistricts(Number(req.query.city_id)));
 }));
 
 // Retired lookup: old browser tabs receive a clear response without a provider call.

@@ -35,6 +35,21 @@ test('health exposes the deployed revision and the homepage loads', async () => 
   assert.equal(home.status, 200);
   assert.match(await home.text(), /<title>بوليصات شحن للأفراد<\/title>/);
 });
+test('slow city catalogs return loading without cancelling provider work', async () => {
+  const torod = require('../server/torod'), original = torod.getCities;
+  let complete;
+  const pending = new Promise(resolve => { complete = resolve; });
+  torod.getCities = () => pending;
+  try {
+    const loading = await request('/api/cities');
+    assert.equal(loading.status, 202);
+    assert.equal((await loading.json()).loading, true);
+    complete([{ id: 3, name: 'الرياض' }]);
+    const ready = await request('/api/cities');
+    assert.equal(ready.status, 200);
+    assert.equal((await ready.json()).data[0].id, 3);
+  } finally { complete([]); torod.getCities = original; }
+});
 test('Torod catalogs use get-all routes and load every page before caching', () => {
   const script=`
     const assert=require('node:assert/strict');let calls=[];
