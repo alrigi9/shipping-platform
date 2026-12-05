@@ -35,6 +35,16 @@ test('health exposes the deployed revision and the homepage loads', async () => 
   assert.equal(home.status, 200);
   assert.match(await home.text(), /<title>بوليصات شحن للأفراد<\/title>/);
 });
+test('districts are searchable by typing like cities', async () => {
+  const home = await request('/');
+  const html = await home.text();
+  assert.match(html, /id="senderDistrictSearch"/);
+  assert.match(html, /id="districtSearch"/);
+  const script = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.match(script, /districtSearches=\{senderDistrictSelect:setupCitySearch\('senderDistrictSelect','senderDistrictSearch'/);
+  assert.match(script, /districtSelect:setupCitySearch\('districtSelect','districtSearch'/);
+  assert.match(script, /اكتب اسم الحي للبحث/);
+});
 test('slow city catalogs return loading without cancelling provider work', async () => {
   const torod = require('../server/torod'), original = torod.getCities;
   let complete;
@@ -272,6 +282,7 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal(pickup.phone_number, body.senderPhone);
     assert.equal(pickup.type, 'address_city');
     assert.ok(pickup.address.includes(body.senderAddress));
+    assert.equal(pickup.district_id,undefined);assert.equal(pickup.locate_address,undefined);
     assert.match(pickup.warehouse, /^[A-Za-z0-9]{1,20}$/); // Torod: warehouse must be short and alphanumeric only.
     assert.equal(pickup.city_id, String(body.senderCityId));
     assert.equal((await request('/api/couriers', { orderId: id })).status, 404);
