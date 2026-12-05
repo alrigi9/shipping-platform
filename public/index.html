@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>منصة الشحن — بوليصات شحن للباعة والأسر المنتجة</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f6f8; color: #1a1a1a; }
+  header { background: #0b6e4f; color: #fff; padding: 14px 16px; text-align: center; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; font-size: 13px; opacity: .9; }
+  .banner { background: #fff3cd; color: #7a5b00; text-align: center; padding: 8px 12px; font-size: 13px; border-bottom: 1px solid #ffe08a; }
+  nav { display: flex; background: #fff; border-bottom: 1px solid #ddd; position: sticky; top: 0; z-index: 10; }
+  nav button { flex: 1; padding: 12px 4px; border: none; background: #fff; font-size: 15px; cursor: pointer; border-bottom: 3px solid transparent; }
+  nav button.active { border-bottom-color: #0b6e4f; color: #0b6e4f; font-weight: bold; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px 12px 60px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  label { display: block; font-size: 14px; font-weight: bold; margin: 12px 0 4px; }
+  input, select, textarea { width: 100%; padding: 11px; font-size: 15px; border: 1px solid #ccc; border-radius: 8px; background: #fff; }
+  button.primary { width: 100%; padding: 13px; font-size: 16px; background: #0b6e4f; color: #fff; border: none; border-radius: 10px; cursor: pointer; margin-top: 14px; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.secondary { padding: 10px 14px; font-size: 14px; background: #eef2f0; border: 1px solid #ccc; border-radius: 8px; cursor: pointer; }
+  .hint { font-size: 12px; color: #666; margin-top: 4px; }
+  .error { background: #fdecea; color: #a50e0e; border: 1px solid #f5c6cb; border-radius: 8px; padding: 10px; margin-top: 10px; font-size: 14px; white-space: pre-wrap; }
+  .ok { background: #e6f4ea; color: #137333; border: 1px solid #a8dab5; border-radius: 8px; padding: 10px; margin-top: 10px; font-size: 14px; }
+  .courier { display: flex; justify-content: space-between; align-items: center; border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-top: 8px; cursor: pointer; }
+  .courier.selected { border-color: #0b6e4f; background: #eaf6f0; }
+  .courier .price { font-weight: bold; font-size: 17px; color: #0b6e4f; }
+  .chat { background: #e5ddd5; border-radius: 12px; padding: 12px; min-height: 260px; }
+  .msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; margin: 8px 0; font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
+  .msg.bot { background: #fff; margin-inline-end: auto; }
+  .msg.user { background: #d9fdd3; margin-inline-start: auto; }
+  .chat-input { display: flex; gap: 8px; margin-top: 10px; }
+  .chat-input input { flex: 1; }
+  .chat-input button { padding: 11px 18px; background: #0b6e4f; color: #fff; border: none; border-radius: 8px; cursor: pointer; }
+  .ship { border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-top: 8px; font-size: 14px; }
+  .ship a { color: #0b6e4f; }
+  .hidden { display: none !important; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .small { font-size: 13px; color: #555; }
+  footer { text-align: center; color: #888; font-size: 12px; padding: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>منصة الشحن</h1>
+  <p>بوليصات شحن للباعة في السوشال ميديا والأسر المنتجة</p>
+</header>
+<div class="banner">وضع تجريبي — لا دفعات ولا شحنات حقيقية. الشحنات تجريبية من طرود Sandbox.</div>
+
+<nav id="mainNav">
+  <button data-tab="chat" class="active">محادثة واتساب</button>
+  <button data-tab="web">نموذج الويب</button>
+  <button data-tab="shipments">شحناتي</button>
+</nav>
+
+<main>
+  <!-- ============ WhatsApp-style chat ============ -->
+  <section id="tab-chat">
+    <div class="card">
+      <div class="chat" id="chatBox"></div>
+      <div class="chat-input">
+        <input id="chatInput" type="text" placeholder="اكتب ردك هنا..." autocomplete="off">
+        <button id="chatSend">إرسال</button>
+      </div>
+      <div id="chatError" class="error hidden"></div>
+    </div>
+    <div class="card hidden" id="chatSummaryCard"></div>
+  </section>
+
+  <!-- ============ Web form ============ -->
+  <section id="tab-web" class="hidden">
+    <div class="card">
+      <h2 style="margin-top:0">إنشاء شحنة جديدة</h2>
+      <form id="webForm">
+        <label>اسم المستلم</label>
+        <input name="recipientName" required minlength="2" placeholder="مثال: محمد عبدالله">
+        <label>جوال المستلم</label>
+        <input name="recipientPhone" required inputmode="tel" placeholder="05xxxxxxxx">
+        <div class="hint">يبدأ بـ 05 ويتكون من 10 أرقام.</div>
+        <label>البريد الإلكتروني</label>
+        <input name="email" type="email" placeholder="example@mail.com">
+        <div class="row">
+          <div>
+            <label>المدينة</label>
+            <select name="cityId" id="citySelect" required>
+              <option value="3" selected>الرياض</option>
+            </select>
+          </div>
+          <div>
+            <label>الحي</label>
+            <select name="districtId" id="districtSelect" required>
+              <option value="1" selected>الأمل</option>
+            </select>
+          </div>
+        </div>
+        <label>العنوان</label>
+        <input name="address" required minlength="5" placeholder="اسم الحي والشارع ورقم المبنى">
+        <label>العنوان الوطني المختصر (اختياري)</label>
+        <input name="shortAddress" placeholder="4 أحرف و 4 أرقام — مثال: RBJA4250">
+        <label>وصف الشحنة</label>
+        <input name="itemDescription" required minlength="3" placeholder="مثال: ملابس">
+        <div class="row">
+          <div>
+            <label>قيمة الطلب (ريال)</label>
+            <input name="orderTotal" type="number" min="1" step="0.01" required value="100">
+          </div>
+          <div>
+            <label>الوزن (كغ)</label>
+            <input name="weightKg" type="number" min="0.1" max="30" step="0.1" required value="1">
+          </div>
+          <div>
+            <label>عدد الصناديق</label>
+            <input name="noOfBox" type="number" min="1" max="100" value="1">
+          </div>
+        </div>
+        <label>طريقة الدفع</label>
+        <select name="payment">
+          <option value="COD">الدفع عند الاستلام (COD)</option>
+          <option value="Prepaid">مدفوع مسبقاً (Prepaid)</option>
+        </select>
+        <button class="primary" type="submit">إنشاء الطلب وعرض شركات الشحن</button>
+      </form>
+      <div id="webError" class="error hidden"></div>
+    </div>
+    <div class="card hidden" id="webSummaryCard"></div>
+  </section>
+
+  <!-- ============ Shipments ============ -->
+  <section id="tab-shipments" class="hidden">
+    <div class="card">
+      <h2 style="margin-top:0">شحناتي</h2>
+      <button class="secondary" id="refreshShipments">تحديث القائمة</button>
+      <div id="shipmentsList"></div>
+    </div>
+  </section>
+
+  <!-- ============ Courier / payment / waybill (shared by both flows) ============ -->
+  <section id="flowCard" class="card hidden">
+    <h2 style="margin-top:0">اختر شركة الشحن</h2>
+    <p class="small">مرتبة من الأرخص للأغلى — السعر النهائي يشمل هامش المنصة ورسوم التحصيل إن وجدت.</p>
+    <div id="courierList"></div>
+    <div id="paySection" class="hidden">
+      <label>بوابة الدفع (للطلبات المدفوعة مسبقاً)</label>
+      <select id="gatewaySelect">
+        <option value="moyasar">ميسر (Moyasar)</option>
+        <option value="tap">Tap (بديل)</option>
+      </select>
+      <button class="primary" id="payBtn">ادفع الآن</button>
+      <div class="hint">للدفع عند الاستلام (COD) لا يوجد دفع — اضغط "تأكيد الشحن" مباشرة.</div>
+      <button class="primary hidden" id="shipBtn">تأكيد الشحن وإصدار البوليصة</button>
+    </div>
+    <div id="flowError" class="error hidden"></div>
+    <div id="flowOk" class="ok hidden"></div>
+  </section>
+
+  <!-- ============ Hidden Admin (NOT linked from any public page) ============ -->
+  <section id="tab-admin" class="hidden">
+    <div class="card">
+      <h2 style="margin-top:0">الأدمن</h2>
+      <div id="adminGate">
+        <p class="small">هذه الصفحة مخفية ولا تظهر في الموقع العام. أدخل كلمة مرور الأدمن.</p>
+        <div id="adminSetupBox" class="hidden">
+          <label>إنشاء كلمة مرور الأدمن (أول مرة فقط)</label>
+          <input id="adminNewPass" type="password" placeholder="6 أحرف على الأقل">
+          <button class="primary" id="adminSetupBtn">إنشاء كلمة المرور</button>
+        </div>
+        <div id="adminLoginBox">
+          <label>كلمة مرور الأدمن</label>
+          <input id="adminPass" type="password" placeholder="كلمة المرور">
+          <button class="primary" id="adminLoginBtn">دخول</button>
+        </div>
+        <div id="adminGateError" class="error hidden"></div>
+      </div>
+      <div id="adminPanel" class="hidden">
+        <div class="row">
+          <button class="secondary" id="adminLogoutBtn">تسجيل الخروج</button>
+          <button class="secondary" id="adminChangePassBtn">تغيير كلمة المرور</button>
+        </div>
+        <div id="adminChangeBox" class="hidden">
+          <label>كلمة المرور الحالية</label>
+          <input id="adminCurrentPass" type="password">
+          <label>كلمة المرور الجديدة</label>
+          <input id="adminNextPass" type="password">
+          <button class="primary" id="adminChangeSubmit">حفظ كلمة المرور الجديدة</button>
+        </div>
+
+        <h3>مفاتيح طرود (Sandbox)</h3>
+        <div id="torodStatus" class="small"></div>
+        <label>Client ID</label><input id="torodClientId">
+        <label>Client Secret</label><input id="torodClientSecret" type="password">
+        <button class="primary" id="saveTorodBtn">حفظ مفاتيح طرود والتحقق منها</button>
+        <button class="secondary" id="saveTorodUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
+        <button class="secondary" id="clearTorodBtn" style="margin-top:8px">حذف المفاتيح</button>
+
+        <h3>مفاتيح ميسر (تجريبي)</h3>
+        <div id="moyasarStatus" class="small"></div>
+        <label>Publishable Key (pk_test_...)</label><input id="moyasarPk">
+        <label>Secret Key (sk_test_...)</label><input id="moyasarSk" type="password">
+        <button class="primary" id="saveMoyasarBtn">حفظ مفاتيح ميسر والتحقق منها</button>
+        <button class="secondary" id="saveMoyasarUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
+        <button class="secondary" id="clearMoyasarBtn" style="margin-top:8px">حذف المفاتيح</button>
+
+        <h3>مفتاح Tap (تجريبي — بديل)</h3>
+        <div id="tapStatus" class="small"></div>
+        <label>Secret Key (sk_test_...)</label><input id="tapSk" type="password">
+        <button class="primary" id="saveTapBtn">حفظ مفتاح Tap والتحقق منه</button>
+        <button class="secondary" id="saveTapUnverifiedBtn" style="margin-top:8px">حفظ بدون تحقق</button>
+        <button class="secondary" id="clearTapBtn" style="margin-top:8px">حذف المفتاح</button>
+
+        <h3>إعدادات المنصة</h3>
+        <label>الهامش (%)</label><input id="setMargin" type="number" min="0" step="0.5" value="0">
+        <label>رسوم التحصيل COD (ريال)</label><input id="setCodFee" type="number" min="0" step="0.5" value="0">
+        <label>الترتيب الافتراضي</label>
+        <select id="setSort"><option value="cheapest">الأرخص أولاً</option><option value="fastest">الأسرع أولاً</option></select>
+        <label>شركات معطلة (افصل بينها بفاصلة)</label><input id="setDisabled" placeholder="مثال: SMSA, Aramex">
+        <button class="primary" id="saveSettingsBtn">حفظ الإعدادات</button>
+
+        <h3>رصيد محفظة طرود</h3>
+        <button class="secondary" id="walletBtn">عرض الرصيد</button>
+        <div id="walletBox" class="small"></div>
+
+        <div id="adminError" class="error hidden"></div>
+        <div id="adminOk" class="ok hidden"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>منصة تجريبية — طرود Sandbox + ميسر / Tap تجريبي</footer>
+<script src="/app.js"></script>
+</body>
+</html>
