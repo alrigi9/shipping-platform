@@ -64,8 +64,10 @@ test('admin settings require authentication and persist across a new process', a
   const persisted = execFileSync(process.execPath, ['-e', 'const {db,getSetting}=require("./server/db"); console.log(getSetting("margin_value")); db.close();'], { env: process.env, encoding: 'utf8' });
   assert.equal(persisted.trim(), '12');
 });
-test('invalid address codes are rejected without contacting a shipping provider', async () => {
-  assert.equal((await request('/api/address/lookup?shortAddress=invalid')).status, 400);
+test('retired short-address lookup never contacts a provider, including from old clients', async () => {
+  const originalFetch=global.fetch;let providerCalls=0;
+  global.fetch=(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);providerCalls++;throw new Error('Lookup must remain disabled');};
+  try{for(const code of ['invalid','RBJA4250']){const response=await request('/api/address/lookup?shortAddress='+code);assert.equal(response.status,410);assert.match((await response.json()).error,/يدويًا/);}assert.equal(providerCalls,0);}finally{global.fetch=originalFetch;}
 });
 test('cash on delivery is rejected before contacting the shipping provider', async () => {
   const response = await request('/api/orders', {
