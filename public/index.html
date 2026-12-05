@@ -212,16 +212,17 @@
         </fieldset>
         <fieldset class="shipment-section parcel-section">
         <legend>تفاصيل الشحنة</legend>
+        <p class="hint">قيم مبدئية قابلة للتعديل؛ عدّلها لتطابق محتويات شحنتك ووزنها.</p>
         <label>وصف الشحنة</label>
-        <input name="itemDescription" required minlength="3" placeholder="مثال: ملابس">
+        <input name="itemDescription" required minlength="3" value="شحنة" placeholder="مثال: ملابس">
         <div class="row">
           <div>
             <label>قيمة الطلب (ريال)</label>
-            <input name="orderTotal" type="number" min="1" step="0.01" required placeholder="قيمة المحتويات">
+            <input name="orderTotal" type="number" min="1" step="0.01" value="100" required placeholder="قيمة المحتويات">
           </div>
           <div>
             <label>الوزن (كغ)</label>
-            <input name="weightKg" type="number" min="0.1" max="30" step="0.1" required placeholder="الوزن الفعلي">
+            <input name="weightKg" type="number" min="0.1" max="30" step="0.1" value="1" required placeholder="الوزن الفعلي">
           </div>
           <div>
             <label>عدد الصناديق</label>

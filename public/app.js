@@ -139,13 +139,29 @@ async function createOrderAndShowCouriers(order, errorEl, inChat) {
 }
 
 // ---------- step 2a: courier list (form flow, flowCard) ----------
+// Keep the provider's unit/range, but show a single Arabic delivery estimate.
+function deliveryEstimate(courier) {
+  const raw=String(courier.deliveryTime||'').replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)-(c>='۰'?1776:1632))).trim();
+  if(/^(same day|نفس اليوم)$/i.test(raw))return 'نفس اليوم';
+  const match=raw.match(/(\d+(?:\.\d+)?)(?:\s*(?:[-–—]|to|إلى|الى)\s*(\d+(?:\.\d+)?))?\s*(business\s*days?|working\s*days?|days?|hours?|hrs?|أيام(?:\s*عمل)?|ايام(?:\s*عمل)?|يوم(?:\s*عمل)?|ساعات|ساعة)/i);
+  const fallback=!raw&&courier.days!=null&&courier.days!==''?Number(courier.days):null;
+  const first=match?Number(match[1]):fallback,last=match&&match[2]?Number(match[2]):first;
+  if(first==null||!Number.isFinite(first)||first<=0||last<first)return 'مدة التوصيل غير محددة';
+  const hours=match&&/hours?|hrs?|ساعة|ساعات/i.test(match[3]);
+  const unit=n=>hours?(n>=3&&n<=10?'ساعات':'ساعة'):(n>=3&&n<=10?'أيام عمل':'يوم عمل');
+  if(last!==first)return `من ${first} إلى ${last} ${unit(last)}`;
+  if(first===1)return hours?'ساعة واحدة':'يوم عمل واحد';
+  if(first===2)return hours?'ساعتان':'يومان عمل';
+  return `${first} ${unit(first)}`;
+}
+
 function renderCouriers() {
   const box = document.getElementById('courierList');
   box.innerHTML = '';
   state.couriers.forEach((c) => {
     const div = document.createElement('div');
     div.className = 'courier';
-    div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span></div><div class="price">${c.priceSar} ريال</div>`;
+    div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${deliveryEstimate(c)}</span></div><div class="price">${c.priceSar} ريال</div>`;
     div.setAttribute('aria-disabled',String(c.available===false));
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا؛ اختر شركة أخرى.';div.append(note);}
     div.addEventListener('click', () => {
@@ -170,7 +186,7 @@ function chatShowCouriers() {
   state.couriers.forEach((c) => {
     const b = document.createElement('button');
     b.className = 'courier-btn';b.disabled=c.available===false;
-    b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span>`;
+    b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${deliveryEstimate(c)}</span>`;
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
       state.selected = c;
@@ -405,6 +421,7 @@ function chatAsk() {
     const input=document.getElementById('chatInput'),phone=/Phone$/.test(chatSteps[chatStep].key);
     input.inputMode=phone?'numeric':'text';input.maxLength=phone?9:500;input.placeholder=phone?'5xxxxxxxx':'اكتب رسالتك…';input.dir=phone?'ltr':'auto';
     document.getElementById('chatPhonePrefix').classList.toggle('hidden',!phone);
+    if(['itemDescription','orderTotal','weightKg'].includes(chatSteps[chatStep].key))input.value=document.querySelector('#webForm [name="'+chatSteps[chatStep].key+'"]').defaultValue;
   }
 }
 // Manual entry: try to resolve the typed city/district names to Torod IDs
