@@ -191,6 +191,11 @@
   .finance-totals > p { grid-column:1 / -1; }
   .finance-totals .finance-card .hint { line-height:1.6; margin-bottom:0; }
   .wallet-metrics .hint { line-height:1.6; margin-bottom:0; }
+  dialog { box-sizing:border-box; max-width:min(560px,calc(100vw - 24px)); max-height:85dvh; overflow:auto; border:1px solid #dce6e0; border-radius:16px; padding:20px; } dialog::backdrop { background:rgba(0,35,25,.4); } .action-row { display:flex; gap:8px; flex-wrap:wrap; } .search-row { display:flex; gap:8px; flex-wrap:wrap; } .search-row input { flex:1; min-width:160px; }
+  .account-nav { display:flex; flex-wrap:wrap; gap:14px; margin:16px 0; } .account-nav a { color:#0b6e4f; }
+  .account-item { border:1px solid #dce6e0; border-radius:10px; padding:14px; margin:10px 0; overflow-wrap:anywhere; } .account-item p { margin:6px 0; } .account-item .action-row { flex-wrap:wrap; }
+  .carrier-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:6px; } .carrier-checks label { display:flex; align-items:center; gap:8px; font-weight:400; } .carrier-checks input { width:20px; height:20px; }
+  #view-account .settings-box { margin:16px 0; } #customerOrderSearch { flex-wrap:wrap; } #customerOrderSearch select { flex:1; min-width:130px; }
 </style>
 </head>
 <body>
@@ -213,10 +218,11 @@
   <section id="view-form">
     <div class="card">
       <h2 style="margin-top:0">إنشاء شحنة جديدة</h2>
-      <form id="webForm">
+      <div id="draftNotice" class="settings-box hidden"><p>لديك بيانات شحنة لم تكملها على هذا الجهاز.</p><button id="restoreDraft" class="secondary" type="button">استكمال البيانات</button><button id="discardDraft" class="secondary" type="button">حذف المسودة</button></div><form id="webForm">
         <fieldset class="shipment-section sender-section">
         <legend>بيانات المرسل</legend>
         <p class="section-purpose">مكان استلام الشحنة — من أين تُرسل؟</p>
+        <div id="savedSenderBox" class="hidden"><label for="savedSender">عناوين الاستلام في حسابك</label><select id="savedSender"><option value="">عنوان جديد</option></select><p class="hint">تظهر هنا عناوين حسابك فقط.</p></div>
         <label for="senderName">اسم المرسل</label><input id="senderName" name="senderName" required minlength="2" autocomplete="name">
         <label for="senderPhone">جوال المرسل</label><div class="phone-field"><span class="phone-prefix" aria-label="مفتاح السعودية">+966</span><input id="senderPhone" name="senderPhone" type="tel" required inputmode="numeric" pattern="5[0-9]{8}" minlength="9" maxlength="9" placeholder="5xxxxxxxx" autocomplete="tel-national" aria-describedby="senderPhoneHint"></div><div class="hint" id="senderPhoneHint">9 أرقام تبدأ بـ5، بدون الصفر أو مفتاح الدولة.</div>
         <label for="senderCitySearch">مدينة المرسل</label><div class="city-search"><input id="senderCitySearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="senderCityResults" autocomplete="off" placeholder="اكتب اسم المدينة للبحث" required disabled><div id="senderCityResults" class="city-results hidden" role="listbox" aria-label="نتائج المدن"></div></div><select id="senderCitySelect" name="senderCityId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة</option></select>
@@ -224,7 +230,7 @@
         <label for="senderDistrictSearch">حي المرسل</label><div class="city-search"><input id="senderDistrictSearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="senderDistrictResults" autocomplete="off" placeholder="اختر المدينة أولًا" required disabled><div id="senderDistrictResults" class="city-results hidden" role="listbox" aria-label="نتائج الأحياء"></div></div><select id="senderDistrictSelect" name="senderDistrictId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة أولًا</option></select>
         <p class="hint" data-district-status="senderDistrictSelect" role="status"></p><button type="button" class="secondary hidden" data-district-retry="senderDistrictSelect">إعادة تحميل الأحياء</button>
         <label for="senderAddress">عنوان استلام الشحنة</label><input id="senderAddress" name="senderAddress" required minlength="5" placeholder="الشارع ورقم المبنى والتفاصيل اللازمة للاستلام">
-        <p class="hint">تُستلم هذه الشحنة من المرسل المكتوب هنا. أدخل بياناته لكل شحنة.</p>
+        <p class="hint">تُستلم الشحنة من العنوان المكتوب هنا.</p><div id="saveSenderBox" class="hidden"><label for="savedSenderLabel">اسم لحفظ العنوان</label><input id="savedSenderLabel" placeholder="مثال: المستودع الرئيسي" maxlength="60"><label class="otp-check"><input id="savedSenderDefault" type="checkbox"> اجعله عنواني الافتراضي</label><button id="saveSender" class="secondary" type="button">حفظ عنوان جديد</button><p id="saveSenderMessage" role="status"></p></div>
         </fieldset>
         <fieldset class="shipment-section recipient-section">
         <legend>بيانات المستلم</legend>
@@ -272,13 +278,26 @@
     <div class="card hidden" id="webSummaryCard"></div>
   </section>
 
+  <section id="view-account" class="hidden"><div class="card"><div class="section-heading"><h2>حسابي</h2><button type="button" class="secondary" data-form>إنشاء شحنة</button></div><button id="refreshAccount" class="secondary">تحديث حسابي</button><p id="accountMessage" role="status"></p><div id="accountGate" class="hidden"><p>سجّل الدخول لعرض عناوينك وطلباتك وروابط عملائك.</p><button id="accountSignIn" class="primary">تسجيل الدخول</button></div><div id="accountContent" class="hidden">
+    <a id="teamEntry" href="#/team" class="secondary hidden">مساحة الموظفين</a>
+    <nav class="account-nav" aria-label="أقسام حسابي"><a href="#accountProfile">بياناتي</a><a href="#accountAddresses">عناويني</a><a href="#accountLinks">روابط العملاء</a><a href="#accountNotifications">الإشعارات</a><a href="#accountDevices">الجلسات</a></nav>
+    <section id="accountProfile" class="settings-box"><h3>بيانات الحساب</h3><p id="accountPhone" dir="ltr"></p><form id="accountProfileForm"><label for="accountName">اسمك أو اسم المتجر</label><input id="accountName" minlength="2" maxlength="100" required><label for="accountKind">نوع الحساب</label><select id="accountKind"><option value="individual">فرد</option><option value="merchant">متجر / تاجر</option></select><button class="primary">حفظ بيانات الحساب</button></form></section>
+    <section id="accountAddresses" class="settings-box"><div class="section-heading"><h3>عناوين الاستلام المحفوظة</h3><button id="accountNewAddress" class="secondary">إضافة عنوان</button></div><p class="hint">عناوينك خاصة بحسابك. تغيير عنوان محفوظ لا يغيّر عناوين شحنات سابقة.</p><div id="accountAddressList"></div></section>
+    <section class="settings-box"><h3>شركات الشحن المفضلة</h3><p class="hint">اختر الشركات التي تريد إتاحتها في روابط عملائك. ترك الجميع دون تحديد يعني السماح بجميع الشركات المتاحة.</p><div id="accountCarriers" class="carrier-checks"></div><button id="accountSaveCarriers" class="secondary">حفظ الشركات</button></section>
+    <section id="accountLinks" class="settings-box"><h3>رابط للعميل</h3><form id="accountLinkForm"><label for="linkSenderAddress">عنوان استلام الشحنة</label><select id="linkSenderAddress" required></select><label for="linkMode">ماذا تريد من العميل؟</label><select id="linkMode"><option value="address">تعبئة عنوانه فقط — أنا أكمل الشحن والدفع</option><option value="checkout">تعبئة عنوانه واختيار الشركة والدفع</option></select><label for="linkDescription">وصف الشحنة</label><input id="linkDescription" value="شحنة" minlength="3" maxlength="200" required><div class="parcel-numbers"><div><label for="linkValue">القيمة</label><input id="linkValue" type="number" inputmode="decimal" min="0.01" step="0.01" value="100" required></div><div><label for="linkWeight">الوزن (كغ)</label><input id="linkWeight" type="number" inputmode="decimal" min="0.1" max="30" step="0.1" value="1" required></div><div><label for="linkBoxes">الصناديق</label><input id="linkBoxes" type="number" inputmode="numeric" min="1" max="100" step="1" value="1" required></div></div><label for="linkExpiry">صلاحية الرابط</label><select id="linkExpiry"><option value="24">24 ساعة</option><option value="48" selected>48 ساعة</option><option value="168">7 أيام</option></select><label>الشركات المسموحة في هذا الرابط</label><div id="linkCarriers" class="carrier-checks"></div><p class="hint">إذا لم تحدد شركات، تُستخدم اختيارات حسابك. أسعار الشحن تظهر بعد إدخال عنوان العميل. البوليصة تظهر لك في طلباتي.</p><button class="primary">إنشاء رابط العميل</button></form><div id="createdLinkBox" class="hidden"><label for="createdLink">انسخ الرابط وأرسله للعميل</label><input id="createdLink" readonly dir="ltr"><button id="copyCreatedLink" class="secondary">نسخ الرابط</button><p class="hint">انسخ الرابط الآن. يمكنك إصدار رابط بديل من القائمة إذا فقدته.</p></div><h3>روابطك السابقة</h3><div id="accountLinkList"></div></section>
+    <section id="accountNotifications" class="settings-box"><h3>الإشعارات</h3><p class="hint">تحديثات داخل حسابك دون رسائل SMS إضافية.</p><div id="accountNotificationList"></div></section>
+    <section id="accountDevices" class="settings-box"><h3>الجلسات المسجلة</h3><div id="accountSessionList"></div><button id="accountLogout" class="secondary">تسجيل الخروج من هذا الجهاز</button><button id="accountLogoutAll" class="secondary">تسجيل الخروج من كل الأجهزة</button></section>
+  </div></div></section>
+  <section id="view-receive" class="hidden"><div class="card"><h2 id="receiveTitle">بيانات توصيل الشحنة</h2><p id="receiveIntro"></p><p id="receiveMessage" role="status"></p><form id="receiveForm" class="hidden"><label for="receiveName">اسم المستلم</label><input id="receiveName" required minlength="2" maxlength="150" autocomplete="name"><label for="receivePhone">جوال المستلم</label><div class="phone-field"><span class="phone-prefix">+966</span><input id="receivePhone" required type="tel" inputmode="numeric" pattern="5[0-9]{8}" maxlength="9" placeholder="5xxxxxxxx" dir="ltr"></div><label for="receiveCitySearch">المدينة</label><div class="city-search"><input id="receiveCitySearch" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="receiveCityResults" autocomplete="off" disabled><div id="receiveCityResults" class="city-results hidden" role="listbox"></div></div><select id="receiveCity" hidden></select><label for="receiveDistrictSearch">الحي</label><div class="city-search"><input id="receiveDistrictSearch" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="receiveDistrictResults" autocomplete="off" disabled><div id="receiveDistrictResults" class="city-results hidden" role="listbox"></div></div><select id="receiveDistrict" hidden></select><label for="receiveAddress">عنوان التوصيل</label><input id="receiveAddress" required minlength="5" maxlength="500" placeholder="الشارع ورقم المبنى والتفاصيل"><button id="receiveSubmit" class="primary">إرسال بياناتي</button></form><button id="receiveResume" class="primary hidden">متابعة الطلب</button></div></section>
+  <section id="view-team" class="hidden"><div class="card"><h2>مساحة الموظفين</h2><p id="teamMessage" role="status"></p><form id="teamSearch" class="search-row"><input id="teamQuery" type="search" placeholder="رقم الطلب أو التتبع" aria-label="بحث الطلبات"><button class="secondary">بحث</button></form><button id="teamReport" class="secondary hidden">تنزيل تقرير الشحنات CSV</button><div id="teamOrders"></div><div class="pagination"><button id="teamPrev" class="secondary">السابق</button><span id="teamPage"></span><button id="teamNext" class="secondary">التالي</button></div></div></section>
+  <section id="view-checkout" class="card hidden"><h2>إكمال طلب الشحن</h2><p>راجع الشركة والسعر قبل الدفع. لا تحتاج إنشاء طلب جديد.</p></section>
   <!-- ============ Shipments ============ -->
   <section id="view-shipments" class="hidden">
     <div class="card">
       <button class="view-link back-form" data-form>الرجوع لنموذج الشحنة</button>
       <h2 style="margin-top:0">حالة الطلب والدفع</h2>
       <button class="secondary" id="refreshShipments">تحديث القائمة</button>
-      <div id="shipmentsList"></div>
+      <form id="customerOrderSearch" class="search-row"><input id="customerOrderQuery" type="search" placeholder="رقم الطلب أو التتبع أو اسم المستلم" aria-label="بحث طلباتي"><select id="customerOrderStatus" aria-label="حالة الطلب"><option value="">كل الطلبات</option><option value="payment">تحتاج دفعًا</option><option value="issued">صدرت البوليصة</option><option value="delivered">تم التسليم</option><option value="review">تحتاج متابعة</option></select><button class="secondary">بحث</button></form><div id="shipmentsList"></div>
     </div>
   </section>
 
@@ -333,6 +352,7 @@
           <button class="nav-item active" data-admin-tab="shipments">الشحنات</button>
           <button class="nav-item" data-admin-tab="torod">ربط طرود</button>
           <button class="nav-item" data-admin-tab="moyasar">ربط ميسر</button>
+          <button class="nav-item" data-admin-tab="operations">المتابعة والتقارير</button>
           <button class="nav-item" data-admin-tab="authentica">ربط Authentica</button>
           <div class="nav-bottom">
             <button class="nav-item" data-admin-tab="security">حماية الإدارة</button>
@@ -346,6 +366,7 @@
             <label>كلمة المرور الجديدة</label><input id="adminNextPass" type="password" autocomplete="new-password">
             <button class="primary" id="adminChangeSubmit">حفظ كلمة المرور الجديدة</button>
           </div>
+          <section data-admin-panel="operations" class="hidden"><h3>المتابعة والتقارير</h3><button id="refreshOperations" class="secondary">تحديث المتابعة</button><div id="operationsSummary" class="settings-box"></div><h3>تقرير الشحنات</h3><p class="hint">الفترة بتوقيت السعودية. تكلفة الشحن ورسوم الدفع والربح تقديرية حتى المطابقة مع كشف المزود. الحقل الفارغ يعني أن المعلومة غير متوفرة.</p><form id="adminReportForm" class="settings-box"><label for="reportFrom">من تاريخ</label><input id="reportFrom" type="date"><label for="reportTo">إلى تاريخ</label><input id="reportTo" type="date"><button class="primary">تنزيل CSV</button></form><h3>صلاحيات الموظفين</h3><p class="hint">يسجل الموظف دخوله بالجوال أولًا، ثم تضيفه هنا. يدخل من صفحة حسابي إلى مساحة الموظفين دون مشاركة كلمة مرور الإدارة.</p><form id="staffForm" class="settings-box"><label for="staffName">اسم الموظف</label><input id="staffName" minlength="2" maxlength="80" required><label for="staffPhone">رقم جواله السعودي</label><input id="staffPhone" type="tel" inputmode="numeric" placeholder="05xxxxxxxx" required><label for="staffRole">الصلاحية</label><select id="staffRole"><option value="support">خدمة العملاء — قراءة الطلبات والتتبع فقط</option><option value="finance">محاسبة — قراءة الطلبات وتنزيل التقرير المالي</option></select><button class="primary">حفظ صلاحية الموظف</button></form><div id="staffList"></div><h3>آخر إجراءات الإدارة والموظفين</h3><div id="auditList"></div></section>
           <section data-admin-panel="authentica" class="hidden">
             <h2>ربط Authentica</h2><p class="hint">التحقق برسائل SMS فقط. حفظ التوكن والتحقق من الاتصال لا يرسلان رسالة.</p>
             <div id="authenticaMessage" role="status"></div>
@@ -458,5 +479,8 @@
 <script src="/orders-ui.js"></script>
 <script src="/authentica-ui.js"></script>
 <script src="/customer-auth.js"></script>
+<dialog id="shipmentReview"><h2>راجع بيانات الشحنة</h2><div id="shipmentReviewDetails"></div><p class="hint">لن يتم خصم أي مبلغ الآن. ستختار الشركة وتراجع السعر قبل الدفع.</p><div class="action-row"><button id="confirmShipmentReview" class="primary">تأكيد وعرض شركات الشحن</button><button id="editShipmentReview" class="secondary">تعديل البيانات</button></div></dialog>
+<script src="/account-ui.js"></script>
+<script src="/operations-ui.js"></script>
 </body>
 </html>

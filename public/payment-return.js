@@ -7,7 +7,8 @@ function finishPaymentReturn(order){
   window.paymentReturnActive=false;
   document.documentElement.classList.remove('payment-return');
   hide(document.getElementById('paymentReturn'));
-  showView('shipments',{load:false});
+  history.replaceState(null,'',location.pathname+'#/orders?order='+encodeURIComponent(order.id));
+  showView('shipments',{load:false,navigate:false});
   const box=document.getElementById('shipmentsList'),notice=document.createElement('p');
   notice.className='ok';notice.setAttribute('role','status');
   notice.textContent=order.result?'تم تأكيد الدفع وإصدار الشحنة.':'تم تأكيد الدفع. يمكنك متابعة إصدار البوليصة من تفاصيل طلبك؛ لا تحتاج إلى دفع جديد.';

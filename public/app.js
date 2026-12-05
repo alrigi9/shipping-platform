@@ -35,7 +35,7 @@ async function api(path, opts = {}) {
 }
 
 // ---------- customer navigation ----------
-const customerRoutes={form:'#/new',shipments:'#/orders'};
+const customerRoutes={form:'#/new',shipments:'#/orders',account:'#/account',team:'#/team',receive:'#/receive',checkout:'#/checkout'};
 const chatPanel=document.getElementById('view-chat'),chatLauncher=document.getElementById('chatLauncher');
 function fitChatPanel(){
   const viewport=window.visualViewport;
@@ -67,6 +67,10 @@ function showView(name,{navigate=true,load=true}={}) {
   if(navigate&&location.hash!==customerRoutes[name])history.pushState(null,'',location.pathname+location.search+customerRoutes[name]);
   if (name !== 'form') hide(document.getElementById('flowCard'));
   if (name === 'shipments' && load) loadShipments();
+  if(name==='account'&&load)window.loadAccountPage?.();
+  if(name==='team'&&load)window.loadTeamPage?.();
+  if(name==='checkout'&&load)window.loadCheckoutPage?.();
+  if(name==='receive'&&load)window.loadReceivePage?.();
   if (name === 'form' && document.getElementById('citySelect').options.length <= 1) loadFormCities();
   window.scrollTo(0,0);
 }
@@ -664,11 +668,12 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
     noOfBox: Number(f.get('noOfBox') || 1),
     payment: 'Prepaid',
   };
+  Object.assign(order,window.savedSenderReference?.()||{});
   const submit = e.target.querySelector('[type=submit]'); submit.disabled = true;
   // New shipment: never reuse the previous courier/payment choice.
   resetSelection();
   // Keep the same request key when a network retry submits unchanged details.
-  try { await createOrderAndShowCouriers(order, document.getElementById('webError'), false); } finally { submit.disabled = false; }
+  try { if(window.reviewShipment&&!await window.reviewShipment(order))return;await createOrderAndShowCouriers(order, document.getElementById('webError'), false);if(state.orderId)sessionStorage.removeItem('shippingFormDraft'); } finally { submit.disabled = false; }
 });
 
 // ---------- shipments list ----------
@@ -688,7 +693,7 @@ function route() {
   const [hashRoute] = window.location.hash.split('?');
   const isAdmin = window.location.hash === '#/admin';
   if(isAdmin){window.paymentReturnActive=false;document.documentElement.classList.remove('payment-return');hide(document.getElementById('paymentReturn'));}
-  if(window.paymentReturnActive){hide(document.getElementById('view-form'));show(document.getElementById('paymentReturn'));return;}
+  if(window.paymentReturnActive){Object.keys(customerRoutes).forEach(v=>hide(document.getElementById('view-'+v)));show(document.getElementById('paymentReturn'));return;}
   document.body.classList.toggle('admin-mode', isAdmin);
   document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
   if (isAdmin) {
@@ -697,7 +702,7 @@ function route() {
     hide(document.getElementById('flowCard'));
     initAdmin();
   } else {
-    showView(Object.keys(customerRoutes).find(v=>customerRoutes[v]===hashRoute)||'form',{navigate:false});
+    showView(hashRoute.startsWith('#/receive/')?'receive':Object.keys(customerRoutes).find(v=>customerRoutes[v]===hashRoute)||'form',{navigate:false});
     if(hashRoute==='#/chat')openChat();
   }
 }

@@ -20,7 +20,10 @@ function lastIssue(row,m=db.prepare('SELECT last_error FROM checkout_meta WHERE 
   const event=db.prepare(`SELECT details FROM order_events WHERE order_id=? AND type IN (${types.map(()=>'?').join(',')}) ORDER BY id DESC LIMIT 1`).get(row.id,...types);
   return event?clean(JSON.parse(event.details).message)||null:null;
 }
-function event(id,type,actor,details={}){db.prepare('INSERT INTO order_events(order_id,type,actor,details) VALUES(?,?,?,?)').run(id,type,actor,JSON.stringify(details));}
+function event(id,type,actor,details={}){db.prepare('INSERT INTO order_events(order_id,type,actor,details) VALUES(?,?,?,?)').run(id,type,actor,JSON.stringify(details));
+  const title=({paid:'تم تأكيد دفع طلبك.',shipped:'صدرت البوليصة وأصبحت جاهزة للطباعة.',shipping_failed:'تم الدفع ونراجع إصدار الشحنة. لا تدفع مرة أخرى.',shipping_unknown:'طلبك قيد مراجعة إصدار الشحنة.',refunded:'اكتمل استرداد مبلغ الطلب.',shipment_status:'تحدثت حالة شحنتك.'})[type];
+  if(title){const account=db.prepare('SELECT a.id FROM customer_accounts a JOIN customer_orders o ON o.owner_hash=a.owner_hash WHERE o.id=?').get(id);if(account)db.prepare('INSERT OR IGNORE INTO customer_notifications(account_id,event_key,order_id,title,created_at) VALUES(?,?,?,?,?)').run(account.id,id+':'+type+':'+String(details.status||''),id,title,Date.now());}
+}
 function state(id,next,actor,details={}){
   const row=rowFor(id);if(row.state!==next){db.prepare('UPDATE customer_orders SET state=? WHERE id=?').run(next,id);event(id,next,actor,details);}
 }
@@ -133,7 +136,7 @@ async function prepareOrder(id,actor){
   state(id,'order_creating',actor);
   try{
     await wallet.assertNewOrder();
-    if(!row.warehouse){const warehouse=await torod.createPickupAddress(details.sender);db.prepare('UPDATE customer_orders SET warehouse=? WHERE id=?').run(warehouse,id);}
+    if(!row.warehouse){const warehouse=await require('./accounts').pickupFor(row);db.prepare('UPDATE customer_orders SET warehouse=? WHERE id=?').run(warehouse,id);}
     assertLock(id);const result=await torod.createOrder(details,details.orderNumber);
     db.prepare('UPDATE checkout_meta SET provider_order_id=?,last_error=NULL WHERE order_id=?').run(result.orderId,id);
     if(result.raw?.data?.tracking_id){db.prepare("UPDATE checkout_meta SET shipping_state='unexpected' WHERE order_id=?").run(id);state(id,'order_review',actor,{message:'إصدار قبل الدفع لدى المزود؛ راجع قواعد الإصدار التلقائي.'});}
@@ -171,6 +174,9 @@ async function startPayment(id,partnerId,{renew=false,previousInvoiceId}={},acto
     let q=row.selected_quote?JSON.parse(row.selected_quote):null;
     if(!q){if(row.quote_expires<Date.now())fail('انتهى عرض السعر؛ حدّث شركات الشحن.');q=JSON.parse(row.quotes).find(q=>String(q.partnerId)===String(partnerId));}
     if(!q||!Number.isFinite(q.priceSar)||q.priceSar<=0)fail('اختر شركة شحن من العرض الحالي.');
+    if(!require('./carrier-policy').isAllowedCarrier(q))fail('اختر شركة من الشركات المعتمدة بعد تحديث عروض الشحن.');
+    const courierRule=db.prepare('SELECT allowed FROM order_courier_rules WHERE order_id=?').get(id),allowed=courierRule?JSON.parse(courierRule.allowed):[];
+    if(allowed.length&&!allowed.includes(String(q.partnerId)))fail('شركة الشحن غير مسموحة لهذا الطلب.');
     gw.assertConfigured('moyasar');
     const currentRates=await torod.courierPartners(meta(row).provider_order_id,row.warehouse);
     const currentRate=currentRates.find(rate=>String(rate.partnerId)===String(q.partnerId));
@@ -330,9 +336,14 @@ async function attachInvoice(id,invoiceId,actor='admin'){
   return locked(id,async()=>{const row=rowFor(id);if(row.state!=='payment_creating'||row.payment_id)fail('لا توجد محاولة غامضة قابلة للربط.');const attempt=db.prepare("SELECT * FROM invoice_attempts WHERE order_id=? AND status IN ('creating','unknown') ORDER BY created_at DESC LIMIT 1").get(id);const p=await gw.getMoyasarInvoice(invoiceId);if(!attempt||p.raw?.metadata?.order_id!==id||p.raw?.metadata?.attempt_id!==attempt.attempt_id)fail('الفاتورة لا تحمل مرجع هذه المحاولة.');saveInvoice(row,p.raw,attempt.attempt_id,actor);state(id,'awaiting_payment',actor);await refreshPayments(rowFor(id),actor);return rowFor(id);});
 }
 async function tick(){
-  const t=torod.getConfig();if(!t.clientId||!t.clientSecret||!gw.moyasarConfig().secretKey)return;
-  const rows=db.prepare(`SELECT o.id FROM customer_orders o LEFT JOIN checkout_meta m ON m.order_id=o.id WHERE o.state NOT IN ('created','order_creation_failed') AND (o.payment_id IS NOT NULL OR o.state IN ('order_creating','order_creation_unknown','payment_creating','shipping','shipping_unknown')) AND o.created_at>datetime('now','-30 days') AND (m.last_sync IS NULL OR datetime(m.last_sync)<datetime('now','-1 minute')) ORDER BY COALESCE(m.last_sync,'') LIMIT 10`).all();
-  for(const row of rows){try{await sync(row.id,'worker',{fulfill:true});}catch{/* The error is retained on the order; never retry an ambiguous write. */}}
+  require('./operations');
+  const started=Date.now();db.prepare("INSERT INTO worker_runs(name,started_at,last_error) VALUES('reconcile',?,NULL) ON CONFLICT(name) DO UPDATE SET started_at=excluded.started_at,last_error=NULL").run(started);
+  try{
+    const t=torod.getConfig();if(!t.clientId||!t.clientSecret||!gw.moyasarConfig().secretKey)return;
+    const rows=db.prepare(`SELECT o.id FROM customer_orders o LEFT JOIN checkout_meta m ON m.order_id=o.id LEFT JOIN sync_schedule j ON j.order_id=o.id WHERE o.state NOT IN ('created','order_creation_failed','cancelled','refunded') AND (o.payment_id IS NOT NULL OR o.state IN ('order_creating','order_creation_unknown','payment_creating','shipping','shipping_unknown')) AND o.created_at>datetime('now','-30 days') AND (m.last_sync IS NULL OR datetime(m.last_sync)<datetime('now','-1 minute')) AND COALESCE(j.next_at,0)<=? AND lower(COALESCE(json_extract(o.result,'$.status'),'')) NOT IN ('delivered','returned','cancelled') ORDER BY COALESCE(m.last_sync,'') LIMIT 10`).all(Date.now());
+    for(const row of rows){try{await sync(row.id,'worker',{fulfill:true});db.prepare('DELETE FROM sync_schedule WHERE order_id=?').run(row.id);}catch(e){const failures=Math.min(12,(db.prepare('SELECT failures FROM sync_schedule WHERE order_id=?').get(row.id)?.failures||0)+1);db.prepare('INSERT INTO sync_schedule VALUES(?,?,?) ON CONFLICT(order_id) DO UPDATE SET failures=excluded.failures,next_at=excluded.next_at').run(row.id,failures,Date.now()+Math.min(6*3600000,60000*2**failures));db.prepare("UPDATE worker_runs SET last_error=? WHERE name='reconcile'").run(clean(e.message));}}
+  }catch(e){db.prepare("UPDATE worker_runs SET last_error=? WHERE name='reconcile'").run(clean(e.message));}
+  finally{db.prepare("UPDATE worker_runs SET finished_at=? WHERE name='reconcile'").run(Date.now());}
 }
 let running=false;
 function startWorker(){const timer=setInterval(async()=>{if(running)return;running=true;try{await tick();}finally{running=false;}},60_000);timer.unref();return timer;}

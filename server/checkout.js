@@ -10,25 +10,7 @@ const {SHIPPING_EMAIL} = require('./contact');
 const COOKIE = process.env.NODE_ENV === 'production' ? '__Host-shipping' : 'shipping';
 const fail = (message, status = 400) => { const e = new Error(message); e.status = status; throw e; };
 
-// Customer-facing courier allowlist (owner request): only these 4 carriers
-// are ever shown or sold to customers — SMSA, RedBox, Aramex, J&T.
-// Matching is case-insensitive on the normalized name (lowercase, spaces
-// and hyphens removed; Arabic letters normalized so أ/إ/آ → ا). Both the
-// display name and the provider name are checked, because Torod may return
-// an Arabic title. "J&T" is matched literally, so the different carrier
-// "J&D" is NEVER matched. The admin disabled-couriers setting and the
-// per-courier pricing rules in pricing.applyPricing() still apply on top
-// of this allowlist (they run before it in the fresh-quotes path).
-const ALLOWED_CARRIER_NAMES = ['smsa', 'سمسا', 'redbox', 'ريدبوكس', 'aramex', 'ارامكس', 'j&t', 'جياندتي', 'جيتي'];
-function normalizeCarrierName(v) {
-  return String(v || '').toLowerCase().replace(/[\s\-]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u065F\u0670\u0640]/g, '');
-}
-function isAllowedCarrier(c) {
-  const names = [normalizeCarrierName(c?.name), normalizeCarrierName(c?.providerName), normalizeCarrierName(c?.title)];
-  return ALLOWED_CARRIER_NAMES.some(a => names.some(n => n.includes(a)));
-}
-function onlyAllowedCouriers(list) { return (list || []).filter(isAllowedCarrier); }
-const NO_ALLOWED_COURIERS_ERROR = 'لا توجد شركات شحن متاحة حالياً من الشركات المعتمدة (SMSA، RedBox، Aramex، J&T) لهذا العنوان. جرّب عنواناً آخر أو تواصل مع الدعم.';
+const {onlyAllowedCouriers,NO_ALLOWED_COURIERS_ERROR}=require('./carrier-policy');
 function guestOwner(req, res, create = false) {
   let token = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
   if (!/^[a-f0-9]{64}$/.test(token || '')) {
@@ -41,7 +23,8 @@ function guestOwner(req, res, create = false) {
 function owner(req,res,create=false){return require('./customer-auth').session(req)?.owner_hash||guestOwner(req,res,create);}
 function ownerHashes(req,res){return [owner(req,res)||'',guestOwner(req,res)||''];}
 function owned(req, res, id) {
-  const row = db.prepare('SELECT * FROM customer_orders WHERE id = ? AND owner_hash IN (?,?)').get(String(id || ''), ...ownerHashes(req,res));
+  const row = db.prepare('SELECT * FROM customer_orders WHERE id=?').get(String(id||''));
+  if(row&&!ownerHashes(req,res).includes(row.owner_hash)&&!db.prepare('SELECT 1 FROM order_recipients WHERE order_id=? AND owner_hash IN (?,?)').get(row.id,...ownerHashes(req,res)))fail('الطلب غير موجود أو لا يخص جلستك.',404);
   if (!row) fail('الطلب غير موجود أو لا يخص جلستك.', 404);
   return row;
 }
@@ -112,33 +95,14 @@ function customerView(row){
   const lastError=info.lastError?(paymentState==='paid'?'تم الدفع. نراجع إصدار أو تحديث الشحنة؛ لا تدفع مرة أخرى.':'تعذر إكمال الطلب. حدّث الحالة أو تواصل مع الدعم.'):null;
   return {id:row.id,orderNumber:orderNumber(row),state:row.state,order:JSON.parse(row.details),selected:publicQuote(JSON.parse(row.selected_quote||'null')),gateway:row.gateway,paymentId:row.payment_id,lifecycle:{paymentState,shippingState,lastSync,cancelRequested,invoiceId,trackingId,trackingStatus,lastError,actions:{...info.actions,canCancel:false}},result:publicResult(row,JSON.parse(row.result||'null'))};
 }
-function mount(app, asyncH, applyPricing) {
-  app.get('/api/session',(req,res)=>{owner(req,res,true);res.json({ok:true});});
-  app.get('/api/orders', (req, res) => {
-    const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),hashes=ownerHashes(req,res);
-    const rows=db.prepare('SELECT * FROM customer_orders WHERE owner_hash IN (?,?) ORDER BY created_at DESC,rowid DESC LIMIT 50 OFFSET ?').all(...hashes,(page-1)*50);
-    const total=db.prepare('SELECT count(*) n FROM customer_orders WHERE owner_hash IN (?,?)').get(...hashes).n;
-    res.json({ok:true,page,total,orders:rows.map(customerView)});
-  });
-  app.get('/api/orders/:id/label', asyncH(async (req, res) => {
-    const row = owned(req, res, req.params.id);
-    if (!row.result) fail('البوليصة غير متاحة.',404);
-    if(getSetting('label_branding_confirmed')!=='true') fail('ملف البوليصة قيد مراجعة الإدارة؛ احتفظ برقم التتبع وتواصل مع الدعم.',409);
-    const pdf = await require('./label').download(JSON.parse(row.result).awsLabel);
-    res.set({'Content-Type':'application/pdf','Content-Disposition':'inline; filename=waybill.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"});res.send(pdf);
-  }));
-  app.get('/api/orders/:id', (req, res) => res.json({ ok: true, ...customerView(owned(req, res, req.params.id)) }));
-  app.post('/api/orders', asyncH(async (req, res) => {
-    const details=validate(req.body||{});
-    require('./customer-auth').assertSender(req,details.sender.phone);
-    const ownerHash=owner(req,res,true);
-    const key=req.get('Idempotency-Key')||'';
+async function createOrderFor(input,ownerHash,key,options={}) {
+  const details=validate(input);
     if(!/^[a-zA-Z0-9_-]{16,80}$/.test(key))fail('حدّث الصفحة ثم أعد إرسال الطلب؛ معرف المحاولة مطلوب.');
     // Ignore untrusted metadata when deciding whether this is the same request.
     const canonical={sender:details.sender,recipientName:details.recipientName,recipientPhone:details.recipientPhone,email:details.email,cityId:details.cityId,districtId:details.districtId,address:details.address,itemDescription:details.itemDescription,orderTotal:details.orderTotal,weightKg:details.weightKg,noOfBox:details.noOfBox,payment:'Prepaid'};
     const hash=crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
     const existing=db.prepare('SELECT * FROM checkout_meta WHERE owner_hash=? AND request_key=?').get(ownerHash,key);
-    if(existing){if(existing.body_hash!==hash)fail('هذه المحاولة مرتبطة ببيانات أخرى؛ ابدأ طلبًا جديدًا.',409);const row=life.rowFor(existing.order_id);return res.json({ok:true,orderId:row.id,orderNumber:life.number(row),state:row.state,reused:true});}
+    if(existing){if(existing.body_hash!==hash)fail('هذه المحاولة مرتبطة ببيانات أخرى؛ ابدأ طلبًا جديدًا.',409);const row=life.rowFor(existing.order_id);return {ok:true,orderId:row.id,orderNumber:life.number(row),state:row.state,reused:true};}
     await wallet.assertNewOrder();
     const cities=await torod.getCities();
     for(const party of [details.sender,{cityId:details.cityId,districtId:details.districtId}]){
@@ -152,33 +116,61 @@ function mount(app, asyncH, applyPricing) {
       const id=reserveOrderNumber();details.orderNumber=id;
       db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state) VALUES(?,?,?,'','order_creating')").run(id,ownerHash,JSON.stringify(details));
       db.prepare('INSERT INTO checkout_meta(order_id,owner_hash,request_key,body_hash) VALUES(?,?,?,?)').run(id,ownerHash,key,hash);
+      if(options.allowedCouriers)db.prepare('INSERT INTO order_courier_rules(order_id,allowed) VALUES(?,?)').run(id,JSON.stringify(options.allowedCouriers));
+      if(options.onReserved)options.onReserved(id);
       life.event(id,'order_creating','customer');return {id,reused:false};
     }).immediate();
     if(!reserved.reused)await life.locked(reserved.id,()=>life.prepareOrder(reserved.id,'customer'));
     const row=life.rowFor(reserved.id);
-    res.json({ok:true,orderId:row.id,orderNumber:life.number(row),state:row.state,reused:reserved.reused});
+    return {ok:true,orderId:row.id,orderNumber:life.number(row),state:row.state,reused:reserved.reused};
+}
+function responseView(req,res,row){const result=customerView(row);if(!ownerHashes(req,res).includes(row.owner_hash)){const d=result.order;result.order={recipientName:d.recipientName,recipientPhone:d.recipientPhone,city:d.city,district:d.district,address:d.address,itemDescription:d.itemDescription,orderTotal:d.orderTotal,weightKg:d.weightKg,noOfBox:d.noOfBox,payment:'Prepaid'};if(result.result){result.result.awsLabel='';result.result.labelPending=false;}result.recipientOnly=true;}return result;}
+function responseResult(req,res,row){return responseView(req,res,row).result;}
+function mount(app, asyncH, applyPricing) {
+  app.get('/api/session',(req,res)=>{owner(req,res,true);res.json({ok:true});});
+  app.get('/api/orders', (req, res) => {
+    const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),hashes=ownerHashes(req,res);
+    const search=String(req.query.search||'').slice(0,100),status=String(req.query.status||''),params=[...hashes,...hashes];
+    let where="(owner_hash IN (?,?) OR id IN (SELECT order_id FROM order_recipients WHERE owner_hash IN (?,?)))";
+    if(search){where+=" AND (instr(lower(id),lower(?))>0 OR instr(lower(COALESCE(json_extract(details,'$.recipientName'),'')),lower(?))>0 OR instr(COALESCE(json_extract(result,'$.trackingId'),''),?)>0)";params.push(search,search,search);}
+    const filters={payment:"state IN ('created','awaiting_payment','payment_failed','payment_expired')",issued:"state='shipped'",delivered:"lower(json_extract(result,'$.status')) IN ('delivered','تم التسليم')",review:"state IN ('order_creation_failed','order_creation_unknown','payment_review','shipping_failed','shipping_unknown','shipping_price_changed','refund_unknown')"};
+    if(status){if(!filters[status])fail('اختر حالة من القائمة.');where+=' AND ('+filters[status]+')';}
+    const rows=db.prepare('SELECT * FROM customer_orders WHERE '+where+' ORDER BY created_at DESC,rowid DESC LIMIT 50 OFFSET ?').all(...params,(page-1)*50);
+    const total=db.prepare('SELECT count(*) n FROM customer_orders WHERE '+where).get(...params).n;
+    res.json({ok:true,page,total,orders:rows.map(row=>responseView(req,res,row))});
+  });
+  app.get('/api/orders/:id/label', asyncH(async (req, res) => {
+    const row = owned(req, res, req.params.id);
+    if(!ownerHashes(req,res).includes(row.owner_hash))fail('البوليصة متاحة للمرسل من حسابه.',403);
+    if (!row.result) fail('البوليصة غير متاحة.',404);
+    if(getSetting('label_branding_confirmed')!=='true') fail('ملف البوليصة قيد مراجعة الإدارة؛ احتفظ برقم التتبع وتواصل مع الدعم.',409);
+    const pdf = await require('./label').download(JSON.parse(row.result).awsLabel);
+    res.set({'Content-Type':'application/pdf','Content-Disposition':'inline; filename=waybill.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"});res.send(pdf);
   }));
+  app.get('/api/orders/:id', (req, res) => res.json({ ok: true, ...responseView(req,res,owned(req, res, req.params.id)) }));
+  app.post('/api/orders', asyncH(async (req,res)=>{const input=require('./accounts').resolveSender(req,req.body||{});const details=validate(input);require('./customer-auth').assertSender(req,details.sender.phone);res.json(await createOrderFor(details,owner(req,res,true),req.get('Idempotency-Key')||'',{allowedCouriers:require('./customer-auth').session(req)?require('./accounts').profile(require('./customer-auth').session(req)).allowedCouriers:[]}));}));
   app.post('/api/orders/:id/retry-creation',asyncH(async(req,res)=>{
     const row=owned(req,res,req.params.id);if(row.state!=='order_creation_failed')fail('لا يمكن تكرار إنشاء طلب غير محسوم.',409);
-    await life.locked(row.id,()=>life.prepareOrder(row.id,'customer'));res.json({ok:true,...customerView(life.rowFor(row.id))});
+    await life.locked(row.id,()=>life.prepareOrder(row.id,'customer'));res.json({ok:true,...responseView(req,res,life.rowFor(row.id))});
   }));
   app.post('/api/orders/:id/sync',asyncH(async(req,res)=>{
-    const row=owned(req,res,req.params.id);await life.sync(row.id,'customer',{fulfill:true});res.json({ok:true,...customerView(life.rowFor(row.id))});
+    const row=owned(req,res,req.params.id);await life.sync(row.id,'customer',{fulfill:true});res.json({ok:true,...responseView(req,res,life.rowFor(row.id))});
   }));
   app.post('/api/orders/:id/cancel',(req,res)=>{owned(req,res,req.params.id);res.status(403).json({ok:false,error:'إلغاء الشحنة والاسترداد يتمان عن طريق إدارة المنصة.'});});
   app.post('/api/couriers', asyncH(async (req, res) => {
     const row = owned(req, res, req.body?.orderId);
     if (row.state !== 'created' && !row.selected_quote) fail('الطلب غير جاهز لعرض شركات الشحن؛ حدّث حالته.',409);
     if (row.state !== 'created') {
-      // Resume path: only ever return allowlisted carriers, even for quotes
-      // stored before the allowlist existed.
       const stored = row.selected_quote ? [JSON.parse(row.selected_quote)] : JSON.parse(row.quotes || '[]');
-      const allowed = onlyAllowedCouriers(stored);
-      if (!allowed.length) fail('شركة الشحن المختارة لهذا الطلب غير متاحة حالياً. ابدأ طلباً جديداً واختر من الشركات المعتمدة: SMSA، RedBox، Aramex، J&T.');
-      return res.json({ ok: true, couriers: allowed.map(publicQuote) });
+      const approved = onlyAllowedCouriers(stored);
+      if (!approved.length) fail('شركة هذا الطلب لم تعد متاحة للطلبات الجديدة. تابع حالة الطلب الحالي وتواصل مع الدعم قبل دفع أي مبلغ آخر.');
+      return res.json({ ok: true, couriers: approved.map(publicQuote) });
     }
-    const list = onlyAllowedCouriers(applyPricing(await torod.courierPartners(life.meta(row).provider_order_id, row.warehouse)));
+    const restriction=db.prepare('SELECT allowed FROM order_courier_rules WHERE order_id=?').get(row.id);
+    const allowed=restriction?JSON.parse(restriction.allowed):[];
+    const list = onlyAllowedCouriers(applyPricing(await torod.courierPartners(life.meta(row).provider_order_id, row.warehouse))).filter(q=>!allowed.length||allowed.includes(String(q.partnerId)));
     if (!list.length) fail(NO_ALLOWED_COURIERS_ERROR);
+
     const result = db.prepare("UPDATE customer_orders SET quotes=?,quote_expires=? WHERE id=? AND state='created'").run(JSON.stringify(list), Date.now() + 15 * 60_000, row.id);
     if (!result.changes) fail('تغيّرت حالة الطلب، حدّث الصفحة.', 409);
     const capacity=await wallet.available(row.id);
@@ -187,21 +179,21 @@ function mount(app, asyncH, applyPricing) {
   app.post('/api/invoices/moyasar',asyncH(async(req,res)=>{
     const row=owned(req,res,req.body?.orderId);
     const result=await life.startPayment(row.id,req.body?.courierPartnerId,{renew:req.body?.renew===true,previousInvoiceId:req.body?.previousInvoiceId});
-    res.json({ok:true,...result,...(result.alreadyShipped?{result:publicResult(life.rowFor(row.id),JSON.parse(life.rowFor(row.id).result))}:{})});
+    res.json({ok:true,...result,...(result.alreadyShipped?{result:responseResult(req,res,life.rowFor(row.id))}:{})});
   }));
   app.get('/api/invoices/moyasar/:id',asyncH(async(req,res)=>{
-    const row=db.prepare('SELECT o.* FROM customer_orders o LEFT JOIN invoice_attempts i ON i.order_id=o.id WHERE (o.payment_id=? OR i.invoice_id=?) AND o.owner_hash IN (?,?)').get(req.params.id,req.params.id,...ownerHashes(req,res));
+    const row=db.prepare('SELECT o.* FROM customer_orders o LEFT JOIN invoice_attempts i ON i.order_id=o.id WHERE (o.payment_id=? OR i.invoice_id=?) AND (o.owner_hash IN (?,?) OR o.id IN (SELECT order_id FROM order_recipients WHERE owner_hash IN (?,?)))').get(req.params.id,req.params.id,...ownerHashes(req,res),...ownerHashes(req,res));
     if(!row)fail('الدفع غير موجود أو لا يخص جلستك.',404);
-    await life.sync(row.id,'customer');res.json({ok:true,id:req.params.id,...customerView(life.rowFor(row.id))});
+    await life.sync(row.id,'customer');res.json({ok:true,id:req.params.id,...responseView(req,res,life.rowFor(row.id))});
   }));
   app.post('/api/ship',asyncH(async(req,res)=>{
     const row=owned(req,res,req.body?.orderId);
     if(!row.result && (req.body?.paymentId!==row.payment_id||req.body?.gateway!=='moyasar'||String(req.body?.courierPartnerId)!==String(JSON.parse(row.selected_quote||'{}').partnerId)))fail('بيانات الدفع أو شركة الشحن لا تطابق الطلب.');
-    const result=await life.ship(row.id);res.json({ok:true,...publicResult(life.rowFor(row.id),result)});
+    const result=await life.ship(row.id);res.json({ok:true,...responseResult(req,res,life.rowFor(row.id))});
   }));
   app.get('/api/shipments', (req, res) => {
     const rows = db.prepare(`SELECT s.*,json_extract(o.details,'$.orderNumber') order_number FROM shipments s JOIN customer_orders o ON o.id=s.order_id WHERE o.owner_hash IN (?,?) ORDER BY s.id DESC LIMIT 100`).all(...ownerHashes(req,res));
     res.json({ ok: true, shipments: rows.map(s => ({ id:s.id,order_id:s.order_id,order_number:s.order_number||s.order_id,tracking_id:s.tracking_id,courier_name:String(s.courier_name||'').replace(/torod|طرود/ig,'شركة الشحن'),recipient_name:s.recipient_name,recipient_phone:s.recipient_phone,price_sar:s.price_sar,payment:s.payment,status:s.status,aws_label:s.aws_label?`/api/orders/${encodeURIComponent(s.order_id)}/label`:'',tracking_url:'' })) });
   });
 }
-module.exports = { mount, validate, paymentMatches, customerView, publicResult };
+module.exports = { owner,ownerHashes,createOrderFor, mount, validate, paymentMatches, customerView, publicResult };

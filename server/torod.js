@@ -116,8 +116,9 @@ async function authed(method, endpoint, fields) {
  * customer types by hand does not have to be a Google-mappable address.
  * `address_city` takes the address as a plain description, so any
  * customer-typed street works. */
-async function createPickupAddress(sender) {
-  const warehouse = 'SP' + crypto.randomBytes(4).toString('hex');
+async function createPickupAddress(sender, reservedWarehouse) {
+  const warehouse = reservedWarehouse || 'SP' + crypto.randomBytes(4).toString('hex');
+  if(!/^[A-Za-z0-9]{1,20}$/.test(warehouse))throw new Error('معرف عنوان الاستلام غير صحيح.');
   const json = await authed('POST', 'create/address', {
     warehouse_name: sender.name,
     warehouse,

@@ -1,0 +1,16 @@
+# Local-only, disposable staging. No .env, database or credentials are mounted.
+services:
+  preview:
+    build:
+      context: ..
+      dockerfile: ops/Dockerfile.preview
+    command: ["node", "/app/preview.cjs"]
+    ports: ["127.0.0.1:29328:3000"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    networks: ["isolated"]
+networks:
+  isolated:
+    driver: bridge

@@ -248,3 +248,7 @@ The shipment form uses matching full-width city/district fields for sender and r
 Parcel value/weight request decimal keyboards; box count requests a numeric keyboard and
 is restricted to whole numbers 1–100 in both the browser and API. Fractional or malformed
 box counts are rejected rather than rounded or stripped of their separator.
+
+### Accounts, merchant links and staff
+
+See [merchant release and operations notes](docs/merchant-release.md) for account-owned pickup reuse, saved addresses, recipient link modes, courier allowlists, sessions, notifications, scoped staff access, CSV exports, worker monitoring, and disposable local preview instructions. Provider warehouses are never imported into customer accounts or inferred by matching a phone number.

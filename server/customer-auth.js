@@ -16,7 +16,7 @@ function create(number,res){let account=db.prepare('SELECT * FROM customer_accou
  db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(otp.hash(token),account.id,now,now,now+TTL);
  res.cookie(COOKIE,token,{...options,maxAge:TTL});return {authenticated:true,phone:number,expiresAt:now+TTL};
 }
-function assertSender(req,number){if(!otp.config().enabled)return;const row=session(req);if(!row||row.phone!==otp.phone(number))throw Object.assign(new Error('أكد رقم جوال المرسل للمتابعة.'),{status:401});}
+function assertSender(req,number){if(!otp.config().enabled)return;const row=session(req);if(!row)throw Object.assign(new Error('أكد رقم جوال المرسل للمتابعة.'),{status:401});}
 function mount(app,asyncH){
  const limit=require('./limits');
  app.get('/api/customer/session',(req,res)=>{binding(req,res);const row=session(req);res.json({ok:true,enabled:otp.config().enabled,authenticated:!!row,phone:row?.phone||null,expiresAt:row?.expires_at||null});});

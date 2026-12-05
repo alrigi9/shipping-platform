@@ -92,7 +92,10 @@ app.get('/api/address/lookup', (req, res) => res.status(410).json({
 }));
 
 require('./customer-auth').mount(app,asyncH);
+require('./accounts').mount(app,asyncH);
 require('./checkout').mount(app, asyncH, applyPricing);
+require('./recipient-links').mount(app,asyncH);
+require('./operations').publicRoutes(app,asyncH);
 app.use('/api/webhooks',limit(120,60_000,600));
 require('./lifecycle-routes').publicRoutes(app,asyncH);
 
@@ -127,6 +130,7 @@ app.use('/api/admin',(req,res,next)=>{
 app.post('/api/admin/reauth',limit(5,15*60_000,30),asyncH(async(req,res)=>{if(!await admin.verifyPassword(req.body?.password))return res.status(401).json({ok:false,error:'كلمة المرور غير صحيحة.'});const factor=require('./admin-factor');if(factor.enabled()&&!factor.verify(req.body?.otp))return res.status(401).json({ok:false,error:'رمز التحقق الإضافي غير صحيح.'});db.prepare("UPDATE admin_sessions SET created_at=datetime('now') WHERE token=?").run(req.adminSessionHash);res.json({ok:true});}));
 app.get('/api/admin/audit',(req,res)=>res.json({ok:true,events:db.prepare('SELECT * FROM admin_audit ORDER BY id DESC LIMIT 100').all()}));
 require('./authentica-routes')(app,asyncH);
+require('./operations').adminRoutes(app,asyncH);
 require('./lifecycle-routes').adminRoutes(app,asyncH);
 app.get('/api/admin/security',(req,res)=>res.json({ok:true,mfaEnabled:require('./admin-factor').enabled(),mustChangePassword:!!db.prepare('SELECT must_change_password FROM admin_auth WHERE id=1').get()?.must_change_password}));
 app.post('/api/admin/security/enroll',limit(5,15*60_000,20),asyncH(async(req,res)=>{

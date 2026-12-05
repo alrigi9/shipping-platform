@@ -248,7 +248,7 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
         if(rejectOrder)return new Response(JSON.stringify({message:'rejected fixture order'}),{status:422});
         return response({ data: { order_id: 'provider-' + ++orderSeq } });
       }
-      if (u.pathname.endsWith('/courier/partners')) return response({ data: [{ id: 7, name: 'Carrier', rate: 20 }] });
+      if (u.pathname.endsWith('/courier/partners')) return response({ data: [{ id: 7, name: 'SMSA', rate: 20 }] });
       if (u.pathname.endsWith('/order/ship/process')) { ships++; await new Promise(r => setTimeout(r, 20)); return response({ data: { tracking_id: 'tracking-' + fields.order_id, aws_label: 'https://labels.example/waybill.pdf' } }); }
     }
     if (u.hostname === 'api.moyasar.com') {
@@ -427,7 +427,7 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
       if(u.pathname.endsWith('/get-all/districts'))return json({data:[{id:1,name_ar:'District A'},{id:2,name_ar:'District B'}]});
       if(u.pathname.endsWith('/create/address'))return json({data:{warehouse:b.warehouse},status:true});
       if(u.pathname.endsWith('/order/create')){created++;const order={order_id:'life-provider-'+created,reference_id:b.reference_id,status:'Created',tracking_id:null,aws_label:null};providerOrders.set(order.order_id,order);if(mode==='order-timeout')throw new Error('fixture order timeout after acceptance');return json({data:order});}
-      if(u.pathname.endsWith('/courier/partners'))return json({data:[{id:7,name:'Carrier',rate}]});
+      if(u.pathname.endsWith('/courier/partners'))return json({data:[{id:7,name:'SMSA',rate}]});
       if(u.pathname.endsWith('/order/list')){const values=[...providerOrders.values()];const start=(Number(u.searchParams.get('page')||1)-1)*10;return json({data:values.slice(start,start+10)});}
       if(u.pathname.endsWith('/order/ship/process')){
         shipCount++;if(mode==='ship-rejected')return json({message:'fixture validation failure'},422);
@@ -578,7 +578,7 @@ test('carrier sale rules and payment fee snapshots stay private, validated and f
   assert.equal((await request('/api/admin/fees',{mada:{percent:-1,fixed:1},taxIncluded:true,taxPercent:0},headers)).status,400);
   assert.equal((await request('/api/admin/couriers/7/pricing',{type:'percent',value:25},headers)).status,200);
   await request('/api/admin/fees',{mada:{percent:1,fixed:1},visa:{percent:2,fixed:1},mastercard:{percent:3,fixed:1},taxIncluded:false,taxPercent:15},headers);
-  const quote=pricing.applyPricing([{partnerId:7,name:'Carrier',rate:20}])[0];
+  const quote=pricing.applyPricing([{partnerId:7,name:'SMSA',rate:20}])[0];
   assert.equal(quote.priceSar,25);
   await request('/api/admin/fees',{mada:{percent:99,fixed:99},taxIncluded:true,taxPercent:0},headers);
   assert.deepEqual(pricing.financials(quote,{raw:{payments:[{status:'paid',source:{company:'mada'}}]}}),{costSar:20,saleSar:25,feeSar:1.44,profitSar:3.56,feeSource:'configured_estimate',network:'mada',percent:1,fixed:1,taxIncluded:false,taxPercent:15});
@@ -751,7 +751,7 @@ test('customer OTP sessions are bound, persistent and revocable; sessions reuse 
  const token=login.cookie.split('=')[1];assert.equal(db.prepare('SELECT 1 FROM customer_sessions WHERE token_hash=?').get(token),undefined);
  assert.equal((await call('/api/customer/session',undefined,login.cookie)).body.authenticated,true);
  const reused=await call('/api/customer/otp/send',{phone:'551234567',requestId:crypto.randomUUID()},login.cookie);assert.equal(reused.body.authenticated,true);assert.equal(sends,1);
- auth.assertSender({headers:{cookie:login.cookie}},'0551234567');assert.throws(()=>auth.assertSender({headers:{cookie:login.cookie}},'0551234568'));
+ auth.assertSender({headers:{cookie:login.cookie}},'0551234567');assert.doesNotThrow(()=>auth.assertSender({headers:{cookie:login.cookie}},'0551234568'));assert.throws(()=>auth.assertSender({headers:{}},'0551234567'));
  const account=auth.session({headers:{cookie:login.cookie}});assert.equal(account.phone,'+966551234567');assert.notEqual(account.owner_hash,crypto.createHash('sha256').update(account.phone).digest('hex'));
  const guestToken='a'.repeat(64),guestHash=otp.hash(guestToken);db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state) VALUES('legacy-phone-order',?,?,'','created')").run(guestHash,JSON.stringify({sender:{phone:'0551234567'}}));assert.equal((await call('/api/orders/legacy-phone-order',undefined,login.cookie)).status,404);assert.equal((await call('/api/orders/legacy-phone-order',undefined,login.cookie+'; shipping='+guestToken)).status,200);
  db.prepare('UPDATE otp_events SET created_at=created_at-61000').run();const newSend=await call('/api/customer/otp/send',{phone:'551234567',requestId:crypto.randomUUID()},second.cookie);const login2=await call('/api/customer/otp/verify',{challengeId:newSend.body.challengeId,otp:'123456'},second.cookie);assert.equal(login2.status,200);assert.equal(auth.session({headers:{cookie:login2.cookie}}).owner_hash,account.owner_hash);
@@ -798,4 +798,92 @@ test('display dates use Gregorian calendar, Latin digits and Saudi timezone',()=
   assert.equal(format.date(Date.parse('2026-12-05T22:05:00Z')),'06/12/2026, 01:05');
   assert.equal(format.date(null),'—');assert.equal(format.date('invalid'),'—');
   assert.equal(format.digits('١.٥ / ۱۲۳'),'1.5 / 123');
+});
+
+test('merchant tenants own addresses, pickup mappings, sessions and links; recipient capabilities are narrow and single-use',async()=>{
+ const crypto=require('node:crypto'),otp=require('../server/authentica'),t=require('../server/torod'),w=require('../server/wallet'),life=require('../server/lifecycle');
+ const original={getCities:t.getCities,getDistricts:t.getDistricts,createPickupAddress:t.createPickupAddress,createOrder:t.createOrder,allCouriers:t.allCouriers,courierPartners:t.courierPartners,assertNewOrder:w.assertNewOrder,available:w.available};
+ let pickups=0,orders=0,providerReads=0;
+ t.getCities=async()=>{providerReads++;return [{id:1,name:'الرياض'}]};t.getDistricts=async()=>[{id:2,name:'العليا'}];t.allCouriers=async()=>[{id:7,name:'SMSA'},{id:8,name:'Aramex'}];
+ t.createPickupAddress=async()=>{pickups++;return 'TENANT'+pickups};t.createOrder=async()=>({orderId:'provider-'+(++orders)});t.courierPartners=async()=>[{partnerId:7,name:'SMSA',rate:20},{partnerId:8,name:'Aramex',rate:25}];w.assertNewOrder=async()=>{};w.available=async()=>100000;
+ const makeAccount=number=>{const id=crypto.randomUUID(),token=crypto.randomBytes(32).toString('hex'),owner=crypto.randomBytes(32).toString('hex'),now=Date.now();db.prepare('INSERT INTO customer_accounts(id,phone,owner_hash,created_at) VALUES(?,?,?,?)').run(id,number,owner,now);db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(otp.hash(token),id,now,now,now+86400000);return {id,owner,cookie:'shipping-customer='+token};};
+ const A=makeAccount('+966551111111'),B=makeAccount('+966552222222');require('../server/pricing').saveRule('7',{type:'percent',value:0,enabled:true});
+ const call=async(route,body,account=A,method=body===undefined?'GET':'POST')=>{await ready;const r=await fetch('http://127.0.0.1:'+server.address().port+route,{method,headers:{'Content-Type':'application/json',Cookie:account?.cookie||'','Idempotency-Key':crypto.randomUUID()},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,data:await r.json()};};
+ const body={label:'مستودعي',name:'مرسل مشترك',phone:'553333333',cityId:1,districtId:2,address:'شارع الاختبار مبنى 10'};
+ const orderBody={senderName:body.name,senderPhone:body.phone,senderCityId:1,senderDistrictId:2,senderCity:'الرياض',senderDistrict:'العليا',senderAddress:body.address,recipientName:'مستلم الاختبار',recipientPhone:'554444444',cityId:1,districtId:2,city:'الرياض',district:'العليا',address:'شارع آخر مبنى 20',itemDescription:'ملابس',orderTotal:100,weightKg:1,noOfBox:1};
+ try{
+  assert.equal((await call('/api/account/addresses',undefined,null)).status,401);
+  const a=(await call('/api/account/addresses',{...body,account_id:B.id,warehouse:'FORGED'})).data.address,b=(await call('/api/account/addresses',body,B)).data.address;
+  assert.ok(a.id);assert.ok(b.id);assert.notEqual(a.id,b.id);
+  assert.deepEqual((await call('/api/account/addresses')).data.addresses.map(x=>x.id),[a.id]);assert.equal(a.warehouse,undefined);
+  const before=providerReads;
+  for(const [route,method,payload]of [['/api/account/addresses/'+b.id,'PUT',{...body,version:1}],['/api/account/addresses/'+b.id,'DELETE',undefined],['/api/account/addresses/'+b.id+'/default','POST',{}],['/api/orders','POST',{...orderBody,senderAddressId:b.id,senderAddressVersion:1}],['/api/account/links','POST',{senderAddressId:b.id,senderAddressVersion:1}]])assert.equal((await call(route,payload,A,method)).status,404,route);
+  assert.equal(providerReads,before,'foreign addresses are rejected before any provider work');
+  const first=(await call('/api/orders',{...orderBody,senderAddressId:a.id,senderAddressVersion:1})).data;
+  assert.equal(first.state,'created');const firstRow=db.prepare('SELECT * FROM customer_orders WHERE id=?').get(first.orderId);assert.equal(firstRow.warehouse,'TENANT1');
+  await call('/api/orders',orderBody);assert.equal(pickups,1,'same owner and immutable address reuse one pickup');
+  const other=(await call('/api/orders',orderBody,B)).data;assert.equal(pickups,2,'same contact number never shares pickups across accounts');assert.equal(db.prepare('SELECT warehouse FROM customer_orders WHERE id=?').get(other.orderId).warehouse,'TENANT2');
+  const edited=await call('/api/account/addresses/'+a.id,{...body,address:'شارع جديد مبنى 99',version:1},A,'PUT');assert.equal(edited.data.address.version,2);
+  assert.equal((await call('/api/orders',{...orderBody,senderAddressId:a.id,senderAddressVersion:1})).status,409);
+  await call('/api/orders',{...orderBody,senderAddressId:a.id,senderAddressVersion:2});assert.equal(pickups,3);assert.equal(JSON.parse(db.prepare('SELECT details FROM customer_orders WHERE id=?').get(first.orderId).details).sender.address,body.address);
+  const pickupOriginal=t.createPickupAddress;let concurrentPickups=0;t.createPickupAddress=async()=>{concurrentPickups++;await new Promise(resolve=>setTimeout(resolve,30));return 'CONCURRENT'+concurrentPickups;};
+  const parallel=await Promise.all([call('/api/orders',{...orderBody,senderAddress:'شارع التزامن مبنى 50'}),call('/api/orders',{...orderBody,senderAddress:'شارع التزامن مبنى 50'})]);assert.ok(parallel.every(r=>r.data.state==='created'));assert.equal(concurrentPickups,1);t.createPickupAddress=pickupOriginal;
+  const bSession=(await call('/api/account/sessions',undefined,B)).data.sessions[0].id;assert.equal((await call('/api/account/sessions/'+bSession,undefined,A,'DELETE')).status,404);
+  await call('/api/account/carriers',{allowed:['7']});
+  const direct=(await call('/api/orders',orderBody)).data;assert.deepEqual((await call('/api/couriers',{orderId:direct.orderId})).data.couriers.map(c=>String(c.partnerId)),['7']);
+  const linkBody={senderAddressId:a.id,senderAddressVersion:2,mode:'address',itemDescription:'ملابس',orderTotal:100,weightKg:1,noOfBox:1,expiresHours:48,allowedCouriers:['7']};
+  assert.equal((await call('/api/account/links',{...linkBody,allowedCouriers:['8']})).status,400);
+  const l=(await call('/api/account/links',linkBody)).data;assert.ok(l.token);assert.equal(db.prepare('SELECT token_hash FROM recipient_links WHERE id=?').get(l.link.id).token_hash,otp.hash(l.token));
+  assert.equal((await call('/api/account/links/'+l.link.id,undefined,B,'DELETE')).status,404);assert.equal((await call('/api/account/links/'+l.link.id+'/token',{},B)).status,404);
+  assert.equal((await call('/api/account/links',undefined,B)).data.links.length,0);
+  const guest={cookie:'shipping='+crypto.randomBytes(32).toString('hex')},guest2={cookie:'shipping='+crypto.randomBytes(32).toString('hex')};
+  const opened=(await call('/api/recipient-links/open',{token:l.token},guest)).data;assert.equal(opened.sender,undefined);assert.equal(opened.recipient,undefined);assert.equal(opened.warehouse,undefined);
+  const preOrders=orders;const submitted=await call('/api/recipient-links/submit',{token:l.token,recipient:body},guest);assert.equal(submitted.status,200);assert.equal(orders,preOrders,'address-only submission does not create provider orders');
+  assert.equal((await call('/api/recipient-links/submit',{token:l.token,recipient:body},guest2)).status,409);
+  const started=(await call('/api/account/links/'+l.link.id+'/order',{})).data;assert.equal(started.state,'created');assert.equal((await call('/api/account/links/'+l.link.id+'/order',{})).data.orderId,started.orderId);assert.equal(orders,preOrders+1);
+  assert.equal((await call('/api/orders/'+started.orderId,undefined,guest)).status,404,'address-only guests have no order grant');
+  const paidLink=(await call('/api/account/links',{...linkBody,mode:'checkout'})).data;
+  const raced=await Promise.all([call('/api/recipient-links/submit',{token:paidLink.token,recipient:body},guest),call('/api/recipient-links/submit',{token:paidLink.token,recipient:body},guest)]);assert.equal(raced[0].status,200);assert.equal(raced[0].data.orderId,raced[1].data.orderId);
+  const id=raced[0].data.orderId;assert.equal((await call('/api/orders/'+id,undefined,guest2)).status,404);assert.equal((await call('/api/orders/'+id,undefined,B)).status,404);
+  const recipientOrder=(await call('/api/orders/'+id,undefined,guest)).data;assert.equal(recipientOrder.recipientOnly,true);assert.equal(recipientOrder.order.sender,undefined);assert.equal(recipientOrder.order.senderAddress,undefined);
+  assert.equal((await call('/api/orders/'+id+'/label',undefined,guest)).status,403);
+  assert.deepEqual((await call('/api/couriers',{orderId:id,allowedCouriers:['8']},guest)).data.couriers.map(c=>String(c.partnerId)),['7']);assert.notEqual((await call('/api/invoices/moyasar',{orderId:id,courierPartnerId:8},guest)).status,200);
+  assert.ok((await call('/api/orders?search='+id)).data.orders.some(o=>o.id===id));assert.equal((await call('/api/orders?search='+id,undefined,B)).data.orders.length,0);assert.equal((await call('/api/orders?status=delivered')).data.orders.length,0);
+  const revoked=(await call('/api/account/links',linkBody)).data;await call('/api/account/links/'+revoked.link.id,undefined,A,'DELETE');assert.equal((await call('/api/recipient-links/open',{token:revoked.token},guest)).status,410);
+  const expired=(await call('/api/account/links',linkBody)).data;db.prepare('UPDATE recipient_links SET expires_at=1 WHERE id=?').run(expired.link.id);assert.equal((await call('/api/recipient-links/submit',{token:expired.token,recipient:body},guest)).status,410);
+  const rotated=(await call('/api/account/links',linkBody)).data;const replacement=(await call('/api/account/links/'+rotated.link.id+'/token',{})).data;assert.equal((await call('/api/recipient-links/open',{token:rotated.token},guest)).status,404);assert.equal((await call('/api/recipient-links/open',{token:replacement.token},guest)).status,200);
+  life.event(first.orderId,'shipped','fixture');assert.ok((await call('/api/account/notifications')).data.notifications.some(n=>n.order_id===first.orderId));assert.ok(!(await call('/api/account/notifications',undefined,B)).data.notifications.some(n=>n.order_id===first.orderId));
+ }finally{Object.assign(t,Object.fromEntries(Object.entries(original).filter(([k])=>!['assertNewOrder','available'].includes(k))));w.assertNewOrder=original.assertNewOrder;w.available=original.available;}
+});
+
+test('staff access is explicit, read-only, role-scoped and immediately revocable; CSV neutralizes formulas',async()=>{
+ const crypto=require('crypto'),otp=require('../server/authentica'),ops=require('../server/operations');
+ const id=crypto.randomUUID(),token=crypto.randomBytes(32).toString('hex'),now=Date.now(),phone='+966559999991';db.prepare('INSERT INTO customer_accounts VALUES(?,?,?,?)').run(id,phone,'staff-owner-'+id,now);db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(otp.hash(token),id,now,now,now+86400000);
+ const ownerToken=crypto.randomBytes(32).toString('hex');db.prepare('INSERT INTO admin_sessions(token,expires_at,token_hash_version) VALUES(?,?,1)').run(otp.hash(ownerToken),new Date(now+86400000).toISOString());const h={Cookie:'shipping-customer='+token},owner={Cookie:'shipping-admin='+ownerToken};
+ assert.equal((await request('/api/team/orders',undefined,h)).status,403);
+ assert.equal((await request('/api/admin/staff',{phone,name:'موظف الفحص',role:'finance'},h)).status,401);
+ assert.equal((await request('/api/admin/staff',{phone,name:'موظف الفحص',role:'owner'},owner)).status,400);
+ assert.equal((await request('/api/admin/staff',{phone,name:'موظف الفحص',role:'support'},owner)).status,200);
+ const orders=await request('/api/team/orders',undefined,h);assert.equal(orders.status,200);const data=await orders.json();assert.ok(data.orders.length);assert.equal(data.orders[0].warehouse,undefined);assert.equal(data.orders[0].sender,undefined);assert.equal(data.orders[0].financial,undefined);
+ assert.equal((await request('/api/team/reports.csv',undefined,h)).status,403);assert.equal((await request('/api/admin/torod',undefined,h)).status,401);assert.equal((await request('/api/admin/orders/'+data.orders[0].id+'/refund',{},h)).status,401);
+ assert.equal((await request('/api/admin/staff',{phone,name:'موظف الفحص',role:'finance'},owner)).status,200);
+ const report=await request('/api/team/reports.csv',undefined,h);assert.equal(report.status,200);assert.match(report.headers.get('content-type'),/text\/csv/);assert.match(await report.text(),/رقم الطلب/);
+ for(const x of ['=HYPERLINK("x")','  +cmd','\t@SUM(1)','-cmd'])assert.ok(ops.csvCell(x).startsWith('"\''));assert.equal(ops.csvCell(-10),'"-10"');
+ assert.equal((await request('/api/admin/reports.csv?from=2026-12-05&to=2026-11-01',undefined,owner)).status,400);
+ const deletion=await fetch('http://127.0.0.1:'+server.address().port+'/api/admin/staff/'+id,{method:'DELETE',headers:owner});assert.equal(deletion.status,200);assert.equal((await request('/api/team/orders',undefined,h)).status,403);
+ assert.ok(db.prepare("SELECT count(*) n FROM admin_audit WHERE actor=?").get('staff:'+id).n>=3);
+});
+
+test('background reconciliation records health and backs off failed reads without repeating payment writes',()=>{
+ const script=`const assert=require('assert/strict'),app=require('./server/app'),{db}=require('./server/db'),life=require('./server/lifecycle'),t=require('./server/torod'),g=require('./server/gateways');
+ t.getConfig=()=>({clientId:'fixture',clientSecret:'fixture'});g.moyasarConfig=()=>({secretKey:'fixture'});let reads=0;g.getMoyasarInvoice=async()=>{reads++;throw new Error('fixture read unavailable');};g.createMoyasarInvoice=async()=>{throw new Error('must never create another invoice');};
+ db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state,payment_id,selected_quote,payment_response) VALUES('worker-fixture','owner','{}','pickup','awaiting_payment','invoice-fixture',?,?)").run(JSON.stringify({priceSar:20,basePriceSar:15,partnerId:7}),JSON.stringify({url:'https://example.invalid'}));
+ (async()=>{await life.tick();assert.equal(reads,1);const job=db.prepare('SELECT * FROM sync_schedule').get();assert.equal(job.failures,1);assert.ok(job.next_at>Date.now()+60000);const health=require('./server/operations').summary().worker;assert.ok(health.finished_at>=health.started_at);assert.match(health.last_error,/fixture read unavailable/);await life.tick();assert.equal(reads,1);assert.equal(db.prepare('SELECT payment_id FROM customer_orders').get().payment_id,'invoice-fixture');console.log('worker-pass');db.close();})().catch(e=>{console.error(e);process.exit(1)});`;
+ assert.match(execFileSync(process.execPath,['-e',script],{encoding:'utf8',env:{...process.env,DB_PATH:path.join(dir,'worker-test.db')}}),/worker-pass/);
+});
+
+test('approved carriers intersect merchant choices and stale unapproved quotes cannot start payment',async()=>{
+ const policy=require('../server/carrier-policy');for(const name of ['SMSA','سمسا','RedBox','ريد بوكس','Aramex','أرامكس','J&T'])assert.equal(policy.isAllowedCarrier({name}),true,name);for(const name of ['J&D','SENT','Runner'])assert.equal(policy.isAllowedCarrier({name}),false,name);
+ const crypto=require('crypto'),token=crypto.randomBytes(32).toString('hex'),id='stale-carrier-fixture';db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state,quotes,quote_expires) VALUES(?,?,?,'pickup','created',?,?)").run(id,crypto.createHash('sha256').update(token).digest('hex'),'{}',JSON.stringify([{partnerId:99,name:'J&D',priceSar:20,basePriceSar:15}]),Date.now()+60000);
+ const r=await request('/api/invoices/moyasar',{orderId:id,courierPartnerId:99},{Cookie:'shipping='+token});assert.equal(r.status,409);assert.match((await r.json()).error,/الشركات المعتمدة/);assert.equal(db.prepare('SELECT count(*) n FROM invoice_attempts WHERE order_id=?').get(id).n,0);
 });
