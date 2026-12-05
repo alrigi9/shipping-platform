@@ -130,12 +130,13 @@ async function loadAdminWallet(){
     const {wallet:w,mode}=await adminApi('/api/admin/wallet');
     document.getElementById('walletBalance').textContent=walletMoney(w.balanceSar);
     document.getElementById('walletAvailable').textContent=walletMoney(w.availableSar)+' ر.س';
-    document.getElementById('walletReserved').textContent=walletMoney(w.reservedSar)+' ر.س';
+    document.getElementById('walletIssuedCost').textContent=w.issuedCostSar==null?'—':walletMoney(w.issuedCostSar)+' ر.س';
+    const missing=document.getElementById('walletIssuedMissing');missing.textContent=w.issuedCostMissing?'لا يشمل '+w.issuedCostMissing+' بوليصة لم تتوفر تكلفتها بعد.':'';missing.classList.toggle('hidden',!w.issuedCostMissing);
     document.getElementById('walletMode').textContent=mode==='test'?'وضع الاختبار — هذا رصيد تجريبي':'وضع التشغيل الفعلي';
     document.getElementById('walletChecked').textContent='آخر تحديث للرصيد: '+shippingFormat.date(w.checkedAt);
     card.dataset.state=w.newOrdersAllowed?'ready':'low';
     status.textContent=w.newOrdersAllowed?'يمكن للعملاء إنشاء طلبات جديدة.':'الطلبات الجديدة متوقفة لأن المتاح أقل من 30 ريال. اشحن محفظتك لدى طرود ثم حدّث الرصيد.';
-    if(w.pendingDebitSar>0){const pending=document.getElementById('walletPending');pending.textContent='من المبلغ المخصص للطلبات، '+money(w.pendingDebitSar)+' ريال تخص شحنات صدرت بالفعل. ننتظر ظهور خصمها في رصيد طرود، حتى لا نستخدم المبلغ مرة أخرى.';pending.classList.remove('hidden');}
+    if(w.reservedSar>0){const pending=document.getElementById('walletPending');pending.textContent='طلبات قيد المعالجة أو مراجعة الخصم: '+money(w.reservedSar)+' ريال. يقلل النظام المتاح مؤقتًا بهذه القيمة حتى تتضح حالة هذه الطلبات. هذا ليس خصمًا جديدًا لدى طرود.';pending.classList.remove('hidden');}
   }catch(e){card.dataset.state='error';status.textContent='لم نستطع جلب الرصيد الآن. الأرقام الظاهرة قد تكون قديمة؛ اضغط «تحديث الرصيد» للمحاولة مجددًا. يتحقق النظام من الرصيد قبل السماح بأي دفعة جديدة.';}
   finally{walletLoading=false;button.disabled=false;}
 }

@@ -42,7 +42,8 @@ async function read() {
 const reserved=(snapshot,exclude)=>snapshot.holds.filter(h=>h.order_id!==exclude).reduce((sum,h)=>sum+h.amount_cents,0);
 function view(snapshot){
   const held=reserved(snapshot),pending=snapshot.holds.filter(h=>h.state==='debit_pending').reduce((sum,h)=>sum+h.amount_cents,0);
-  return {balanceSar:snapshot.balance/100,reservedSar:held/100,pendingDebitSar:pending/100,availableSar:Math.max(0,snapshot.balance-held)/100,minimumSar:MINIMUM/100,newOrdersAllowed:snapshot.balance-held>=MINIMUM,heldOrders:snapshot.holds.length,checkedAt:snapshot.checkedAt};
+  const issued=db.prepare("SELECT sum(json_extract(f.details,'$.costSar')) cost, sum(CASE WHEN json_extract(f.details,'$.costSar') IS NULL THEN 1 ELSE 0 END) missing FROM (SELECT DISTINCT order_id FROM shipments) s LEFT JOIN shipment_financials f ON f.order_id=s.order_id").get();
+  return {issuedCostSar:issued.cost??(issued.missing?null:0),issuedCostMissing:Number(issued.missing||0),balanceSar:snapshot.balance/100,reservedSar:held/100,pendingDebitSar:pending/100,availableSar:Math.max(0,snapshot.balance-held)/100,minimumSar:MINIMUM/100,newOrdersAllowed:snapshot.balance-held>=MINIMUM,heldOrders:snapshot.holds.length,checkedAt:snapshot.checkedAt};
 }
 async function status(){return locked(async()=>view(await read()));}
 async function assertNewOrder(){return locked(async()=>{const s=await read();if(s.balance-reserved(s)<MINIMUM)throw blocked();return view(s);});}
