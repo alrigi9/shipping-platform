@@ -343,12 +343,7 @@ function chatWaybill(r) {
 document.getElementById('shipBtn').addEventListener('click', () => verifyAndShip('form'));
 
 // ---------- WhatsApp-style structured chat (the default view) ----------
-// Address entry has TWO options (picked at the address step):
-//  A) National Address auto-fill: type the short code (4 letters + 4 digits),
-//     the server looks it up at Torod (GET /api/address/lookup) and auto-fills
-//     city/district/address; the user confirms before continuing. Wrong code
-//     -> "العنوان الوطني غلط، تأكد من الرمز" + retry / switch to manual.
-//  B) Manual entry: city, district and address typed by hand, no short code.
+// Both parties provide a city, district and full street address.
 const BASE_CHAT_STEPS = [
   { key: 'senderName', q: 'نبدأ بالمرسل: وش اسمه الكامل؟', validate: v => v.trim().length >= 2 || 'اكتب اسم المرسل كامل.' },
   { key: 'senderPhone', q: 'وش جوال المرسل؟', validate: v => /^05\d{8}$/.test(v.trim()) || 'اكتب جوال المرسل: 05 ثم 8 أرقام.' },
@@ -359,25 +354,18 @@ const BASE_CHAT_STEPS = [
   { key: 'recipientName', q: 'وش اسم المستلم؟', validate: (v) => v.trim().length >= 2 || 'الاسم قصير — اكتب الاسم كامل.' },
   { key: 'recipientPhone', q: 'وش رقم جوال المستلم؟ (يبدأ بـ 05 ويتكون من 10 أرقام)', validate: (v) => /^05\d{8}$/.test(v.trim()) || 'رقم الجوال غير صحيح — يجب أن يبدأ بـ 05 ويكون 10 أرقام.' },
   { key: 'email', q: 'وش البريد الإلكتروني للمستلم؟', validate: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || 'اكتب بريدًا إلكترونيًا صحيحًا.' },
-  { key: 'addressMethod', q: 'كيف تبي تدخل العنوان؟ اضغط على أحد الخيارين بالأسفل:', validate: () => true },
+  { key: 'city', q: 'وش مدينة المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المستلم.' },
+  { key: 'district', q: 'وش حي المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب حي المستلم.' },
+  { key: 'address', q: 'اكتب عنوان التوصيل: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان التوصيل.' },
   { key: 'itemDescription', q: 'وش وصف الشحنة؟ (مثال: ملابس)', validate: (v) => v.trim().length >= 3 || 'اكتب وصف الشحنة.' },
   { key: 'orderTotal', q: 'كم قيمة الطلب بالريال؟', validate: (v) => Number(v) > 0 || 'القيمة يجب أن تكون أكبر من صفر.' },
   { key: 'weightKg', q: 'كم وزن الشحنة بالكيلو؟ (أقصى 30 كغ)', validate: (v) => Number(v) > 0 && Number(v) <= 30 || 'الوزن يجب أن يكون بين 0 و 30 كغ.' },
   { key: 'payment', q: 'طريقة الدفع مسبق فقط — اضغط "الدفع المسبق" للمتابعة.', validate: (v) => /^prepaid$/i.test(v.trim()) || 'الدفع مسبق فقط — اضغط زر "الدفع المسبق" بالأسفل.' },
 ];
-// Sub-steps inserted right after 'addressMethod' depending on the choice.
-const CHAT_MANUAL_ADDRESS_STEPS = [
-  { key: 'city', q: 'وش المدينة؟', validate: (v) => v.trim().length >= 2 || 'اكتب اسم المدينة.' },
-  { key: 'district', q: 'وش الحي؟ (مثال: الأمل)', validate: (v) => v.trim().length >= 2 || 'اكتب اسم الحي.' },
-  { key: 'address', q: 'اكتب العنوان كامل (اسم الشارع ورقم المبنى):', validate: (v) => v.trim().length >= 5 || 'العنوان غير كامل.' },
-];
-const CHAT_SHORT_CODE_STEP = { key: 'shortAddressLookup', q: 'اكتب العنوان الوطني المختصر (4 أحرف و 4 أرقام — مثال: RBJA4250):', validate: (v) => /^[A-Za-z]{4}\d{4}$/.test(v.trim()) || 'العنوان الوطني غلط — لازم يكون 4 أحرف و 4 أرقام. تأكد من الرمز وحاول مرة ثانية.' };
 let chatSteps = [...BASE_CHAT_STEPS];
 const chatAnswers = {};
 let chatStep = 0;
 let chatStarted = false;
-let chatAwaitingConfirm = false; // waiting for the user to confirm a looked-up address
-let chatLookupResult = null;     // last /api/address/lookup result
 const chatBox = document.getElementById('chatBox');
 
 function chatMsg(text, who) {
@@ -411,54 +399,10 @@ function renderChips(items) {
 function chatAsk() {
   if (chatStep < chatSteps.length) {
     chatMsg(chatSteps[chatStep].q, 'bot');
-    if (chatSteps[chatStep].key === 'addressMethod') askAddressMethodChips();
     if (chatSteps[chatStep].key === 'payment') {
       renderChips([{ label: 'الدفع المسبق', primary: true, onClick: () => { chatMsg('الدفع المسبق', 'user'); chatAnswer('Prepaid'); } }]);
     }
   }
-}
-// The two address options, shown as two clear buttons at the address step.
-function askAddressMethodChips() {
-  renderChips([
-    { label: 'العنوان الوطني — يعبّي نفسه', primary: true, onClick: () => { chatMsg('العنوان الوطني — يعبّي نفسه', 'user'); chooseAddressMethod('auto'); } },
-    { label: 'أدخل العنوان يدوياً', onClick: () => { chatMsg('أدخل العنوان يدوياً', 'user'); chooseAddressMethod('manual'); } },
-  ]);
-}
-function chooseAddressMethod(mode) {
-  chatAnswers.addressMethod = mode;
-  if (mode === 'auto') {
-    chatSteps.splice(chatStep + 1, 0, CHAT_SHORT_CODE_STEP);
-  } else {
-    chatSteps.splice(chatStep + 1, 0, ...CHAT_MANUAL_ADDRESS_STEPS);
-  }
-  chatStep += 1;
-  chatAsk();
-}
-// After a looked-up address is shown, the user confirms it here.
-function confirmChatAddress() {
-  const f = chatLookupResult;
-  if (!f) return;
-  if (!f.cityId || !f.districtId || !f.address) { chatMsg('العنوان غير مكتمل؛ أدخله يدويًا.', 'bot'); switchChatToManual(); return; }
-  chatAnswers.city = f.cityName;
-  chatAnswers.cityId = f.cityId;
-  chatAnswers.district = f.districtName;
-  chatAnswers.districtId = f.districtId;
-  chatAnswers.address = f.address || '';
-  chatMsg('تم تأكيد العنوان.', 'user');
-  chatAwaitingConfirm = false;
-  chatLookupResult = null;
-  chatStep += 1; // move past the short-code step
-  chatAsk();
-}
-// From a looked-up address, switch to manual entry instead.
-function switchChatToManual() {
-  chatAwaitingConfirm = false;
-  chatLookupResult = null;
-  chatAnswers.addressMethod = 'manual';
-  chatSteps.splice(chatStep + 1, 0, ...CHAT_MANUAL_ADDRESS_STEPS);
-  chatStep += 1;
-  chatMsg('تمام، بندخل العنوان يدوياً.', 'bot');
-  chatAsk();
 }
 // Manual entry: try to resolve the typed city/district names to Torod IDs
 // using authoritative catalogs; an unresolved address must be corrected.
@@ -475,7 +419,7 @@ async function resolveNames(cityName, districtName) {
 async function resolveManualCityDistrict() {
   const sender = await resolveNames(chatAnswers.senderCity, chatAnswers.senderDistrict);
   chatAnswers.senderCityId = sender.cityId; chatAnswers.senderDistrictId = sender.districtId;
-  if (chatAnswers.addressMethod === 'manual') Object.assign(chatAnswers, await resolveNames(chatAnswers.city, chatAnswers.district));
+  Object.assign(chatAnswers, await resolveNames(chatAnswers.city, chatAnswers.district));
 }
 function startChatFlow() {
   if (chatStarted) return;
@@ -488,8 +432,6 @@ function startNewShipment() {
   Object.keys(chatAnswers).forEach((k) => delete chatAnswers[k]);
   chatSteps = [...BASE_CHAT_STEPS];
   chatStarted = false;
-  chatAwaitingConfirm = false;
-  chatLookupResult = null;
   resetFlow();
   hide(document.getElementById('chatSummaryCard'));
   chatMsg('أبغى شحنة جديدة؟ اضغط الزر بالأسفل.', 'bot');
@@ -498,34 +440,8 @@ function startNewShipment() {
 async function chatAnswer(val) {
   const step = chatSteps[chatStep];
   if (!step) return;
-  if (chatAwaitingConfirm) { chatMsg('اضغط "تأكيد العنوان" أو "تعديل يدوي" بالأسفل.', 'bot'); return; }
-  if (step.key === 'addressMethod') { chatMsg('اضغط على أحد الخيارين بالأسفل.', 'bot'); askAddressMethodChips(); return; }
   const valid = step.validate(val);
   if (valid !== true) { chatMsg(valid, 'bot'); return; }
-  // Option A: look the short code up at Torod and ask the user to confirm.
-  if (step.key === 'shortAddressLookup') {
-    const code = val.trim().toUpperCase();
-    chatAnswers.shortAddress = code;
-    chatMsg('جاري البحث عن عنوانك...', 'bot');
-    try {
-      const found = await api('/api/address/lookup?shortAddress=' + encodeURIComponent(code));
-      chatLookupResult = found;
-      chatAwaitingConfirm = true;
-      chatMsg(`لقيت عنوانك:\nالمدينة: ${found.cityName || '—'}\nالحي: ${found.districtName || '—'}\nالعنوان: ${found.address || '—'}\nهل هذا العنوان صحيح؟`, 'bot');
-      renderChips([
-        { label: 'تأكيد العنوان', primary: true, onClick: () => confirmChatAddress() },
-        { label: 'تعديل يدوي', onClick: () => switchChatToManual() },
-      ]);
-    } catch (e) {
-      // Wrong code or no data from Torod — exact message from the spec.
-      chatMsg(e.message, 'bot');
-      renderChips([
-        { label: 'حاول مرة ثانية', primary: true, onClick: () => { chatAsk(); } },
-        { label: 'أدخل العنوان يدوياً', onClick: () => switchChatToManual() },
-      ]);
-    }
-    return;
-  }
   let v = val;
   if (step.key === 'payment') v = 'Prepaid'; // Prepaid only.
   chatAnswers[step.key] = v;
@@ -544,7 +460,6 @@ async function chatAnswer(val) {
     district: chatAnswers.district,
     districtId: Number(chatAnswers.districtId),
     address: chatAnswers.address,
-    shortAddress: chatAnswers.shortAddress || '',
     itemDescription: chatAnswers.itemDescription,
     orderTotal: Number(chatAnswers.orderTotal),
     weightKg: Number(chatAnswers.weightKg),
@@ -584,84 +499,48 @@ document.getElementById('chatInput').addEventListener('keydown', (e) => { if (e.
 chatMsg('أهلاً بك! أقدر أساعدك تصدر بوليصة شحنة: تجاوب على أسئلتي، تختار شركة الشحن، تدفع، وتوصلك البوليصة هنا في المحادثة.', 'bot');
 renderChips([{ label: 'أبغى شحنة', primary: true, onClick: () => { chatMsg('أبغى شحنة', 'user'); startChatFlow(); } }]);
 
-// ---------- web form: two address options (same as the chat) ----------
-let formAddressMode = 'auto'; // 'auto' = National Address auto-fill | 'manual' = by hand
-function setFormAddressMode(mode) {
-  formAddressMode = mode;
-  document.getElementById('addrAutoPanel').classList.toggle('hidden', mode !== 'auto');
-  document.getElementById('addrManualPanel').classList.remove('hidden');
-  document.getElementById('addrAutoBtn').style.fontWeight = mode === 'auto' ? 'bold' : 'normal';
-  document.getElementById('addrManualBtn').style.fontWeight = mode === 'manual' ? 'bold' : 'normal';
-}
-document.getElementById('addrAutoBtn').addEventListener('click', () => setFormAddressMode('auto'));
-document.getElementById('addrManualBtn').addEventListener('click', () => setFormAddressMode('manual'));
-setFormAddressMode('auto');
-
-// Option A (form): look the short code up at Torod and auto-fill the fields.
-// The filled values stay editable — the user reviews them before submitting.
-document.getElementById('formLookupBtn').addEventListener('click', async () => {
-  const codeEl = document.getElementById('formShortCode');
-  const resEl = document.getElementById('formLookupResult');
-  const errEl = document.getElementById('formLookupError');
-  hideError(resEl); hideError(errEl);
-  const code = codeEl.value.trim().toUpperCase();
-  if (!/^[A-Za-z]{4}\d{4}$/.test(code)) {
-    showError(errEl, 'العنوان الوطني غلط، تأكد من الرمز');
-    return;
-  }
-  try {
-    const found = await api('/api/address/lookup?shortAddress=' + encodeURIComponent(code));
-    if (!found.cityId || !found.districtId || !found.address) throw new Error('العنوان المسترجع غير مكتمل؛ أدخله يدويًا.');
-    const citySel = document.getElementById('citySelect');
-    const districtSel = document.getElementById('districtSelect');
-    if (found.cityId) {
-      if (![...citySel.options].some((o) => o.value === String(found.cityId))) {
-        const opt = document.createElement('option');
-        opt.value = found.cityId; opt.textContent = found.cityName || found.cityId;
-        citySel.appendChild(opt);
-      }
-      citySel.value = String(found.cityId);
-      await loadFormDistricts(found.cityId);
-    }
-    if (found.districtId) {
-      if (![...districtSel.options].some((o) => o.value === String(found.districtId))) {
-        const opt = document.createElement('option');
-        opt.value = found.districtId; opt.textContent = found.districtName || found.districtId;
-        districtSel.appendChild(opt);
-      }
-      districtSel.value = String(found.districtId);
-    }
-    document.querySelector('#webForm input[name="address"]').value = found.address || '';
-    document.getElementById('formShortAddressHidden').value = found.shortAddress || code;
-    show(document.getElementById('addrManualPanel'));
-    resEl.textContent = `تم العثور على العنوان: ${found.cityName || ''} — ${found.districtName || ''} — ${found.address || ''}. راجع البيانات بالأسفل وعدّلها إذا احتجت، ثم أرسل النموذج.`;
-    show(resEl);
-  } catch (e) {
-    // Wrong code or no data from Torod — exact message from the spec.
-    showError(errEl, e.message);
-  }
-});
-
+// ---------- address catalogs for manual entry ----------
 function fillOptions(sel, items, placeholder) {
   sel.replaceChildren(new Option(placeholder, ''));
   for (const item of items) sel.add(new Option(item.name || item.name_ar || item.name_en || item.title || String(item.id), String(item.id)));
 }
+let formCitiesRequest=null;
 async function loadFormCities() {
-  try {
-    const r = await api('/api/cities');
-    for (const id of ['citySelect','senderCitySelect']) fillOptions(document.getElementById(id), r.data || [], 'اختر المدينة');
-  } catch (e) { showError(document.getElementById('webError'), 'تعذر تحميل المدن: ' + e.message); }
+  if(formCitiesRequest)return formCitiesRequest;
+  formCitiesRequest=(async()=>{
+    const selects=['citySelect','senderCitySelect'].map(id=>document.getElementById(id));
+    const statuses=document.querySelectorAll('[data-city-status]'),retries=document.querySelectorAll('[data-city-retry]');
+    for(const sel of selects){sel.disabled=true;fillOptions(sel,[],'جاري تحميل المدن…');}
+    statuses.forEach(el=>el.textContent='جاري تحميل المدن…');retries.forEach(hide);
+    try {
+      const r=await api('/api/cities');
+      if(!Array.isArray(r.data)||!r.data.length)throw new Error('لا توجد مدن متاحة حاليًا.');
+      for(const sel of selects){fillOptions(sel,r.data,'اختر المدينة');sel.disabled=false;}
+      statuses.forEach(el=>el.textContent='');
+    } catch(e) {
+      for(const sel of selects)fillOptions(sel,[],'تعذر تحميل المدن');
+      statuses.forEach(el=>el.textContent='تعذر تحميل المدن. أعد المحاولة.');retries.forEach(show);
+    } finally {formCitiesRequest=null;}
+  })();
+  return formCitiesRequest;
 }
-async function loadFormDistricts(cityId, target = 'districtSelect') {
-  const sel = document.getElementById(target);
-  fillOptions(sel, [], 'اختر الحي');
-  sel.dataset.cityId = String(cityId);
-  if (!cityId) return;
+async function loadFormDistricts(cityId, target='districtSelect') {
+  const sel=document.getElementById(target),status=document.querySelector('[data-district-status="'+target+'"]'),retry=document.querySelector('[data-district-retry="'+target+'"]');
+  sel.dataset.cityId=String(cityId);sel.disabled=true;hide(retry);status.textContent='';
+  fillOptions(sel,[],cityId?'جاري تحميل الأحياء…':'اختر المدينة أولًا');
+  if(!cityId)return;
   try {
-    const r = await api('/api/districts?city_id=' + cityId);
-    if (sel.dataset.cityId === String(cityId)) fillOptions(sel, r.data || [], 'اختر الحي');
-  } catch (e) { showError(document.getElementById('webError'), 'تعذر تحميل الأحياء: ' + e.message); }
+    const r=await api('/api/districts?city_id='+cityId);
+    if(sel.dataset.cityId!==String(cityId))return;
+    if(!Array.isArray(r.data)||!r.data.length){fillOptions(sel,[],'لا توجد أحياء متاحة');status.textContent='لا توجد أحياء متاحة لهذه المدينة حاليًا.';show(retry);return;}
+    fillOptions(sel,r.data,'اختر الحي');sel.disabled=false;
+  } catch(e) {
+    if(sel.dataset.cityId!==String(cityId))return;
+    fillOptions(sel,[],'تعذر تحميل الأحياء');status.textContent='تعذر تحميل الأحياء. أعد المحاولة.';show(retry);
+  }
 }
+document.querySelectorAll('[data-city-retry]').forEach(button=>button.addEventListener('click',loadFormCities));
+document.querySelectorAll('[data-district-retry]').forEach(button=>button.addEventListener('click',()=>loadFormDistricts(Number(document.getElementById(button.dataset.districtRetry==='senderDistrictSelect'?'senderCitySelect':'citySelect').value),button.dataset.districtRetry)));
 document.getElementById('citySelect').addEventListener('change', e => loadFormDistricts(Number(e.target.value)));
 document.getElementById('senderCitySelect').addEventListener('change', e => loadFormDistricts(Number(e.target.value), 'senderDistrictSelect'));
 // Fetch address catalogs only when a shipment form is requested, not on admin load.
@@ -687,7 +566,6 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
     district: districtSel.options[districtSel.selectedIndex]?.textContent?.trim() || '',
     districtId: Number(f.get('districtId')),
     address: f.get('address').trim(),
-    shortAddress: (f.get('shortAddress') || '').trim(),
     itemDescription: f.get('itemDescription').trim(),
     orderTotal: Number(f.get('orderTotal')),
     weightKg: Number(f.get('weightKg')),

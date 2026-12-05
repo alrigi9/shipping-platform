@@ -188,7 +188,9 @@
         <label for="senderPhone">جوال المرسل</label><input id="senderPhone" name="senderPhone" required inputmode="tel" pattern="05[0-9]{8}" placeholder="05xxxxxxxx" autocomplete="tel-national">
         <label for="senderEmail">بريد المرسل</label><input id="senderEmail" name="senderEmail" type="email" required autocomplete="email">
         <label for="senderCitySelect">مدينة المرسل</label><select id="senderCitySelect" name="senderCityId" required><option value="">اختر المدينة</option></select>
-        <label for="senderDistrictSelect">حي المرسل</label><select id="senderDistrictSelect" name="senderDistrictId" required><option value="">اختر الحي</option></select>
+        <p class="hint" data-city-status role="status"></p><button type="button" class="secondary hidden" data-city-retry>إعادة تحميل المدن</button>
+        <label for="senderDistrictSelect">حي المرسل</label><select id="senderDistrictSelect" name="senderDistrictId" required><option value="">اختر المدينة أولًا</option></select>
+        <p class="hint" data-district-status="senderDistrictSelect" role="status"></p><button type="button" class="secondary hidden" data-district-retry="senderDistrictSelect">إعادة تحميل الأحياء</button>
         <label for="senderAddress">عنوان استلام الشحنة</label><input id="senderAddress" name="senderAddress" required minlength="5" placeholder="الشارع ورقم المبنى والتفاصيل اللازمة للاستلام">
         <p class="hint">تُستلم هذه الشحنة من المرسل المكتوب هنا. أدخل بياناته لكل شحنة.</p>
         </fieldset>
@@ -209,12 +211,14 @@
             <select name="cityId" id="citySelect" required>
               <option value="">اختر المدينة</option>
             </select>
+            <p class="hint" data-city-status role="status"></p><button type="button" class="secondary hidden" data-city-retry>إعادة تحميل المدن</button>
           </div>
           <div>
             <label>الحي</label>
             <select name="districtId" id="districtSelect" required>
-              <option value="">اختر الحي</option>
+              <option value="">اختر المدينة أولًا</option>
             </select>
+            <p class="hint" data-district-status="districtSelect" role="status"></p><button type="button" class="secondary hidden" data-district-retry="districtSelect">إعادة تحميل الأحياء</button>
           </div>
         </div>
         <label>العنوان</label>
