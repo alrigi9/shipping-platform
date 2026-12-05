@@ -1,0 +1,31 @@
+name: shipping-platform
+services:
+  app:
+    image: ${SHIPPING_IMAGE:?image required}
+    restart: unless-stopped
+    init: true
+    env_file: ${SHIPPING_SHARED_DIR:?shared directory required}/.env
+    environment:
+      APP_REVISION: ${SHIPPING_REVISION:?revision required}
+    volumes:
+      - ${SHIPPING_SHARED_DIR}/data:/app/data
+    ports:
+      - "127.0.0.1:18089:3000"
+    networks:
+      edge:
+        aliases: [shipping-platform-app]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+networks:
+  edge:
+    external: true
+    name: lamha-staging_frontend

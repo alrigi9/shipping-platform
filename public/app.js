@@ -15,8 +15,8 @@ function hideError(el) { hide(el); el.textContent = ''; }
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
     ...opts,
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.ok === false) throw new Error(json.error || `خطأ HTTP ${res.status}`);
@@ -664,6 +664,12 @@ async function adminApi(path, opts = {}) {
   return api(path, { ...opts, headers: { ...(opts.headers || {}), ...adminHeaders() } });
 }
 function route() {
+  const [hashRoute, hashQuery = ''] = window.location.hash.split('?');
+  const setupToken = new URLSearchParams(hashQuery).get('setup');
+  if (hashRoute === '#/admin' && setupToken) {
+    sessionStorage.setItem('adminSetupToken', setupToken);
+    history.replaceState(null, '', window.location.pathname + window.location.search + '#/admin');
+  }
   const isAdmin = window.location.hash === '#/admin';
   document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
   if (isAdmin) {
@@ -708,7 +714,12 @@ async function loadAdmin() {
 }
 document.getElementById('adminSetupBtn').addEventListener('click', async () => {
   try {
-    const r = await api('/api/admin/setup', { method: 'POST', body: JSON.stringify({ password: document.getElementById('adminNewPass').value }) });
+    const r = await api('/api/admin/setup', {
+      method: 'POST',
+      headers: { 'x-setup-token': sessionStorage.getItem('adminSetupToken') || '' },
+      body: JSON.stringify({ password: document.getElementById('adminNewPass').value }),
+    });
+    sessionStorage.removeItem('adminSetupToken');
     adminToken = r.token; sessionStorage.setItem('adminToken', adminToken);
     await loadAdmin(); showAdminOk('تم إنشاء كلمة مرور الأدمن.');
   } catch (e) { showAdminError(e.message); }

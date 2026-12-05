@@ -9,6 +9,7 @@
  * Target audience: individuals (أفراد).
  */
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const { db, getAllSettings } = require('./db');
 const torod = require('./torod');
@@ -60,7 +61,7 @@ function applyPricing(couriers) {
 }
 
 // ---------- public API ----------
-app.get('/api/health', (req, res) => res.json({ ok: true, mode: gw.APP_MODE, torodBase: torod.BASE }));
+app.get('/api/health', (req, res) => res.json({ ok: true, mode: gw.APP_MODE, torodBase: torod.BASE, revision: process.env.APP_REVISION || 'development' }));
 
 app.get('/api/cities', asyncH(async (req, res) => {
   const cities = await torod.getCities(Number(req.query.region_id || 1));
@@ -196,6 +197,15 @@ app.get('/api/shipments', (req, res) => {
 app.get('/api/admin/status', (req, res) => res.json({ ok: true, hasPassword: admin.hasPassword(), mode: gw.APP_MODE }));
 
 app.post('/api/admin/setup', asyncH(async (req, res) => {
+  const expected = process.env.ADMIN_SETUP_TOKEN || '';
+  const supplied = req.get('x-setup-token') || '';
+  if (!expected || Buffer.byteLength(supplied) !== Buffer.byteLength(expected) ||
+      !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
+    return res.status(403).json({ ok: false, error: 'إنشاء حساب الأدمن يتطلب رابط الإعداد الخاص بالمالك.' });
+  }
+  if (admin.hasPassword()) {
+    return res.status(409).json({ ok: false, error: 'تم إعداد حساب الأدمن مسبقاً — سجل دخولك.' });
+  }
   const token = admin.setupPassword(req.body?.password);
   res.json({ ok: true, token });
 }));
