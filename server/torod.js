@@ -232,10 +232,10 @@ async function catalog(endpoint, query, normalize) {
   try { return await promise; } catch (e) { catalogs.delete(key); throw e; }
 }
 function getRegions() {
-  return catalog('regions', { country_id: 1 }, r => ({ id: r.region_id || r.id, name: r.region_name_ar || r.region_name }));
+  return catalog('get-all/regions', { country_id: 1 }, r => ({ id: r.region_id || r.id, name: r.region_name_ar || r.region_name }));
 }
 async function getCities(regionId) {
-  if (regionId) return catalog('cities', { region_id: regionId }, c => ({ ...c, id: c.id || c.cities_id, name: c.city_name_ar || c.name_ar || c.city_name || c.name, name_en: c.city_name || c.name_en }));
+  if (regionId) return catalog('get-all/cities', { region_id: regionId }, c => ({ ...c, id: c.id || c.cities_id, name: c.city_name_ar || c.name_ar || c.city_name || c.name, name_en: c.city_name || c.name_en }));
   const regions = await getRegions();
   const cities = [];
   for (let i = 0; i < regions.length; i += 3) {
@@ -246,7 +246,7 @@ async function getCities(regionId) {
 }
 async function getDistricts(cityId) {
   if (!Number.isInteger(cityId) || cityId <= 0) throw new Error('اختر المدينة أولًا.');
-  return catalog('districts', { cities_id: cityId }, d => ({ ...d, id: d.id, name: d.name_ar || d.name_en || d.name }));
+  return catalog('get-all/districts', { cities_id: cityId }, d => ({ ...d, id: d.id, name: d.name_ar || d.name_en || d.name }));
 }
 
 // ---------- National Address short-code lookup (Option A) ----------
