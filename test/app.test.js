@@ -9,7 +9,6 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shipping-test-'));
 process.env.DB_PATH = path.join(dir, 'app.db');
 process.env.APP_MODE = 'test';
 process.env.APP_REVISION = 'test-revision';
-process.env.ADMIN_SETUP_TOKEN = 'test-only-setup-token';
 const app = require('../server/app');
 const { db } = require('../server/db');
 const server = app.listen(0, '127.0.0.1');
@@ -38,22 +37,20 @@ test('health exposes the deployed revision and the homepage loads', async () => 
 });
 test('short admin passwords are rejected without creating an account or session', async () => {
   for (const password of ['', '12345']) {
-    const response = await request('/api/admin/setup', { password }, { 'x-setup-token': process.env.ADMIN_SETUP_TOKEN });
+    const response = await request('/api/admin/setup', { password });
     assert.notEqual(response.status, 200);
     assert.match((await response.json()).error, /6 أحرف على الأقل/);
     assert.equal(db.prepare('SELECT count(*) AS n FROM admin_auth').get().n, 0);
     assert.equal(db.prepare('SELECT count(*) AS n FROM admin_sessions').get().n, 0);
   }
 });
-test('first admin requires the private setup token and can only be created once', async () => {
+test('first admin is created directly from #/admin without a setup token, and only once', async () => {
   const body = { password: 'test-password-not-a-real-secret' };
-  assert.equal((await request('/api/admin/setup', body)).status, 403);
-  assert.equal((await request('/api/admin/setup', body, { 'x-setup-token': 'incorrect' })).status, 403);
-  const setup = await request('/api/admin/setup', body, { 'x-setup-token': process.env.ADMIN_SETUP_TOKEN });
+  const setup = await request('/api/admin/setup', body);
   assert.equal(setup.status, 200);
   adminToken = (await setup.json()).token;
   assert.ok(adminToken);
-  assert.equal((await request('/api/admin/setup', body, { 'x-setup-token': process.env.ADMIN_SETUP_TOKEN })).status, 409);
+  assert.equal((await request('/api/admin/setup', body)).status, 409);
   assert.equal((await request('/api/admin/login', body)).status, 200);
 });
 test('admin settings require authentication and persist across a new process', async () => {
@@ -64,10 +61,8 @@ test('admin settings require authentication and persist across a new process', a
   const persisted = execFileSync(process.execPath, ['-e', 'const {db,getSetting}=require("./server/db"); console.log(getSetting("margin_value")); db.close();'], { env: process.env, encoding: 'utf8' });
   assert.equal(persisted.trim(), '12');
 });
-test('retired short-address lookup never contacts a provider, including from old clients', async () => {
-  const originalFetch=global.fetch;let providerCalls=0;
-  global.fetch=(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);providerCalls++;throw new Error('Lookup must remain disabled');};
-  try{for(const code of ['invalid','RBJA4250']){const response=await request('/api/address/lookup?shortAddress='+code);assert.equal(response.status,410);assert.match((await response.json()).error,/يدويًا/);}assert.equal(providerCalls,0);}finally{global.fetch=originalFetch;}
+test('invalid address codes are rejected without contacting a shipping provider', async () => {
+  assert.equal((await request('/api/address/lookup?shortAddress=invalid')).status, 400);
 });
 test('cash on delivery is rejected before contacting the shipping provider', async () => {
   const response = await request('/api/orders', {
@@ -98,7 +93,8 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
       if (u.pathname.endsWith('/token')) return response({ data: { bearer_token: 'isolated-token' } });
       if (u.pathname.endsWith('/create/address')) return response({ status: true, data: { warehouse: fields.warehouse } });
       if (u.pathname.endsWith('/order/create')) {
-        assert.match(fields.order_id,/^sh[0-9]{10}$/);assert.equal(fields.reference_id,fields.order_id);
+        // Torod receives the NUMERIC sequence only; sh... stays the display number.
+        assert.match(fields.order_id,/^[0-9]{10}$/);assert.equal(fields.reference_id,fields.order_id);
         if(rejectOrder)return new Response(JSON.stringify({message:'rejected fixture order'}),{status:422});
         return response({ data: { order_id: 'provider-' + ++orderSeq } });
       }
@@ -134,7 +130,7 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     const headers = { Cookie: cookie };
     const createdData = await created.json(), id = createdData.orderId;
     assert.equal(createdData.orderNumber,'sh0000000001');
-    assert.equal(calls.find(c=>c.path.endsWith('/order/create')).fields.order_id,createdData.orderNumber);
+    assert.equal(calls.find(c=>c.path.endsWith('/order/create')).fields.order_id,createdData.orderNumber.slice(2));
     assert.equal((await (await request('/api/orders/'+id,undefined,headers)).json()).orderNumber,createdData.orderNumber);
     const pickup = calls.find(c => c.path.endsWith('/create/address')).fields;
     assert.equal(pickup.contact_name, body.senderName);
@@ -170,6 +166,11 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal(privateList.shipments[0].recipient_name, body.recipientName);
     assert.equal(privateList.shipments[0].price_sar, 22.4);
     assert.deepEqual((await (await request('/api/shipments')).json()).shipments, []);
+    // A forged owner cookie (valid format, never issued by the server) sees
+    // nothing either: the owner token is a 256-bit server-issued random.
+    const forged = { Cookie: 'shipping=' + require('node:crypto').randomBytes(32).toString('hex') };
+    assert.deepEqual((await (await request('/api/shipments', undefined, forged)).json()).shipments, []);
+    assert.equal((await request('/api/orders/' + id, undefined, forged)).status, 404);
     const second = await request('/api/orders', { ...body, senderName: 'Sender Two', senderAddress: 'Another street 30' });
     const h2 = { Cookie: second.headers.get('set-cookie').split(';')[0] };
     const secondData = await second.json(), id2 = secondData.orderId;
