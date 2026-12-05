@@ -9,7 +9,6 @@
  * Target audience: individuals (أفراد).
  */
 const path = require('path');
-const crypto = require('crypto');
 const express = require('express');
 const { db, getAllSettings, getSetting, setSetting } = require('./db');
 const torod = require('./torod');
@@ -72,9 +71,20 @@ app.get('/api/districts', asyncH(async (req, res) => {
   res.json({ ok: true, data: districts });
 }));
 
-// Retired lookup: old browser tabs receive a clear response without a provider call.
-app.get('/api/address/lookup', (req, res) => res.status(410).json({
-  ok: false, error: 'البحث بالعنوان المختصر غير متاح حاليًا. أدخل المدينة والحي والعنوان يدويًا.',
+// National Address short-code lookup (Option A — auto-fill).
+// Returns { cityId, cityName, districtId, districtName, address, zipCode }
+// or 404 with "العنوان الوطني غلط، تأكد من الرمز" when the code is wrong
+// or Torod returns no address data. Torod keys must be configured first.
+app.get('/api/address/lookup', asyncH(async (req, res) => {
+  const code = String(req.query.shortAddress || '').trim().toUpperCase();
+  if (!/^[A-Z]{4}\d{4}$/.test(code)) {
+    return res.status(400).json({ ok: false, error: 'العنوان الوطني غلط، تأكد من الرمز' });
+  }
+  const found = await torod.lookupAddressByShortCode(code);
+  if (!found) {
+    return res.status(404).json({ ok: false, error: 'العنوان الوطني غلط، تأكد من الرمز' });
+  }
+  res.json({ ok: true, ...found });
 }));
 
 require('./checkout').mount(app, asyncH, applyPricing);
@@ -84,15 +94,14 @@ require('./lifecycle-routes').publicRoutes(app,asyncH);
 // ---------- Admin API ----------
 app.get('/api/admin/status', (req, res) => res.json({ ok: true, hasPassword: admin.hasPassword(), mode: gw.APP_MODE }));
 
+// First-time admin setup works directly from #/admin while no password
+// exists yet — no setup link/token is required. The setup is one-time-only:
+// once a password exists, this route refuses (409) and the owner must log
+// in and change it from inside Admin. Short/empty passwords are rejected
+// by setupPassword with a clear Arabic message. Attempts are rate-limited.
 app.post('/api/admin/setup', asyncH(async (req, res) => {
-  const expected = process.env.ADMIN_SETUP_TOKEN || '';
-  const supplied = req.get('x-setup-token') || '';
-  if (!expected || Buffer.byteLength(supplied) !== Buffer.byteLength(expected) ||
-      !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
-    return res.status(403).json({ ok: false, error: 'إنشاء حساب الأدمن يتطلب رابط الإعداد الخاص بالمالك.' });
-  }
   if (admin.hasPassword()) {
-    return res.status(409).json({ ok: false, error: 'تم إعداد حساب الأدمن مسبقاً — سجل دخولك.' });
+    return res.status(409).json({ ok: false, error: 'تم إعداد حساب الأدمن مسبقاً — سجل دخولك لتغيير كلمة المرور من داخل الأدمن.' });
   }
   const token = await admin.setupPassword(req.body?.password);
   res.json({ ok: true, token });

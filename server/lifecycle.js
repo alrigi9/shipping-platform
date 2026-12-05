@@ -129,7 +129,9 @@ async function prepareOrder(id,actor){
   }catch(e){state(id,e.definitiveRejection?'order_creation_failed':'order_creation_unknown',actor);error(id,'order_creation_error',e,actor);return rowFor(id);}
 }
 async function recoverOrder(row,actor){
-  const m=meta(row),found=await torod.findOrder(m.provider_order_id,number(row));
+  // Torod stores the NUMERIC reference (the 10 digits of the sh... number),
+  // so recovery must look it up by that reference, not by the sh... number.
+  const m=meta(row),found=await torod.findOrder(m.provider_order_id,torod.numericReference(number(row)));
   if(!found)return null;
   if(!found.order_id)fail('رد متابعة الطلب غير مكتمل.');
   if(!m.provider_order_id){db.prepare('UPDATE checkout_meta SET provider_order_id=? WHERE order_id=?').run(String(found.order_id),row.id);db.prepare('UPDATE order_numbers SET provider_order_id=? WHERE sequence=?').run(String(found.order_id),Number(number(row).slice(2)));}
