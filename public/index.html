@@ -97,6 +97,20 @@
         <div class="hint">يبدأ بـ 05 ويتكون من 10 أرقام.</div>
         <label>البريد الإلكتروني</label>
         <input name="email" type="email" placeholder="example@mail.com">
+        <label>طريقة إدخال العنوان</label>
+        <div class="row">
+          <button type="button" class="secondary" id="addrAutoBtn">العنوان الوطني — يعبّي نفسه</button>
+          <button type="button" class="secondary" id="addrManualBtn">أدخل العنوان يدوياً</button>
+        </div>
+        <div id="addrAutoPanel">
+          <label>العنوان الوطني المختصر</label>
+          <input id="formShortCode" placeholder="4 أحرف و 4 أرقام — مثال: RBJA4250" maxlength="8">
+          <button type="button" class="primary" id="formLookupBtn">ابحث وعبّي العنوان</button>
+          <div id="formLookupResult" class="ok hidden"></div>
+          <div id="formLookupError" class="error hidden"></div>
+          <div class="hint">نكتب الرمز المختصر، والمدينة والحي والعنوان تنعبّى تلقائياً من طرود — راجعها قبل الإرسال، وتقدر تعدلها.</div>
+        </div>
+        <div id="addrManualPanel" class="hidden">
         <div class="row">
           <div>
             <label>المدينة</label>
@@ -113,8 +127,8 @@
         </div>
         <label>العنوان</label>
         <input name="address" required minlength="5" placeholder="اسم الحي والشارع ورقم المبنى">
-        <label>العنوان الوطني المختصر (اختياري)</label>
-        <input name="shortAddress" placeholder="4 أحرف و 4 أرقام — مثال: RBJA4250">
+        </div>
+        <input type="hidden" name="shortAddress" id="formShortAddressHidden" value="">
         <label>وصف الشحنة</label>
         <input name="itemDescription" required minlength="3" placeholder="مثال: ملابس">
         <div class="row">
