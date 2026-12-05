@@ -824,9 +824,11 @@ api('/api/health').then(h => {
 async function loadPendingOrders() {
   if(location.hash.startsWith('#/admin')||window.paymentReturnActive)return;
   await sessionReady;
-  if(!location.hash.startsWith('#/admin')&&location.hash===customerRoutes.shipments)loadShipments();
+  if(location.hash.split('?')[0]===customerRoutes.shipments)await loadShipments();
 }
-loadPendingOrders();
+// orders-ui.js loads after this script. Wait for it before restoring a
+// bookmarked order or the detail URL saved after a payment return.
+document.addEventListener('DOMContentLoaded',loadPendingOrders,{once:true});
 
 
 let catalogStatusTimer;
