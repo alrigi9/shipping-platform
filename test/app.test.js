@@ -35,6 +35,40 @@ test('health exposes the deployed revision and the homepage loads', async () => 
   assert.equal(home.status, 200);
   assert.match(await home.text(), /<title>بوليصات شحن للأفراد<\/title>/);
 });
+test('slow city catalogs return loading without cancelling provider work', async () => {
+  const torod = require('../server/torod'), original = torod.getCities;
+  let complete;
+  const pending = new Promise(resolve => { complete = resolve; });
+  torod.getCities = () => pending;
+  try {
+    const loading = await request('/api/cities');
+    assert.equal(loading.status, 202);
+    assert.equal((await loading.json()).loading, true);
+    complete([{ id: 3, name: 'الرياض' }]);
+    const ready = await request('/api/cities');
+    assert.equal(ready.status, 200);
+    assert.equal((await ready.json()).data[0].id, 3);
+  } finally { complete([]); torod.getCities = original; }
+});
+test('Torod catalogs use get-all routes and load every page before caching', () => {
+  const script=`
+    const assert=require('node:assert/strict');let calls=[];
+    const json=data=>new Response(JSON.stringify({status:true,data}),{headers:{'Content-Type':'application/json'}});
+    global.fetch=async(url)=>{const u=new URL(url);calls.push(u.pathname+u.search);const page=Number(u.searchParams.get('page'));
+      if(u.pathname==='/en/api/token')return json({bearer_token:'catalog-fixture'});
+      if(u.pathname==='/en/api/get-all/regions'){assert.equal(u.searchParams.get('country_id'),'1');return json([{region_id:1,region_name_ar:'الأولى'},{region_id:2,region_name_ar:'الثانية'}]);}
+      if(u.pathname==='/en/api/get-all/cities'){
+        if(u.searchParams.get('region_id')==='2')return json([{id:3,city_name_ar:'الرياض'}]);
+        return json(page===1?Array.from({length:50},(_,i)=>({id:1000+i,city_name_ar:'مدينة '+i})):[{id:2000,city_name_ar:'آخر مدينة'}]);
+      }
+      if(u.pathname==='/en/api/get-all/districts'){assert.equal(u.searchParams.get('cities_id'),'3');return json(page===1?Array.from({length:50},(_,i)=>({id:i+1,name_ar:'حي '+i})):[{id:51,name_ar:'آخر حي'}]);}
+      throw new Error('Unexpected provider route: '+u.pathname);
+    };
+    (async()=>{const t=require('./server/torod');const cities=await t.getCities();assert.equal(cities.length,52);assert.ok(cities.some(c=>c.id===2000&&c.name==='آخر مدينة'));const districts=await t.getDistricts(3);assert.equal(districts.length,51);const count=calls.length;await t.getCities();await t.getDistricts(3);assert.equal(calls.length,count);assert.equal(calls.filter(p=>p.includes('/get-all/cities')).length,3);assert.equal(calls.filter(p=>p.includes('/get-all/districts')).length,2);console.log('catalogs-pass');require('./server/db').db.close();})().catch(e=>{console.error(e);process.exit(1)});
+  `;
+  const result=execFileSync(process.execPath,['-e',script],{encoding:'utf8',env:{...process.env,DB_PATH:path.join(dir,'catalog-test.db'),TOROD_CLIENT_ID:'catalog-fixture',TOROD_CLIENT_SECRET:'catalog-fixture'}});
+  assert.match(result,/catalogs-pass/);
+});
 test('short admin passwords are rejected without creating an account or session', async () => {
   for (const password of ['', '12345']) {
     const response = await request('/api/admin/setup', { password });
@@ -61,8 +95,20 @@ test('admin settings require authentication and persist across a new process', a
   const persisted = execFileSync(process.execPath, ['-e', 'const {db,getSetting}=require("./server/db"); console.log(getSetting("margin_value")); db.close();'], { env: process.env, encoding: 'utf8' });
   assert.equal(persisted.trim(), '12');
 });
-test('invalid address codes are rejected without contacting a shipping provider', async () => {
-  assert.equal((await request('/api/address/lookup?shortAddress=invalid')).status, 400);
+test('retired short-address lookup never contacts a provider, including from old clients', async () => {
+  const originalFetch=global.fetch;let providerCalls=0;
+  global.fetch=(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);providerCalls++;throw new Error('Lookup must remain disabled');};
+  try{for(const code of ['invalid','RBJA4250']){const response=await request('/api/address/lookup?shortAddress='+code);assert.equal(response.status,410);assert.match((await response.json()).error,/يدويًا/);}assert.equal(providerCalls,0);}finally{global.fetch=originalFetch;}
+});
+test('Saudi mobiles validate both parties and payment defaults to prepaid', () => {
+  const {validate}=require('../server/checkout');
+  const body={senderName:'Sender',senderPhone:'966500000001',senderEmail:'sender@example.test',senderCityId:3,senderDistrictId:1,senderCity:'Riyadh',senderDistrict:'District',senderAddress:'Street 10',recipientName:'Recipient',recipientPhone:'966500000002',email:'recipient@example.test',cityId:3,districtId:1,city:'Riyadh',district:'District',address:'Street 20',itemDescription:'Clothes',orderTotal:100,weightKg:1};
+  for(const phone of ['500000001','0500000001','966500000001','+966500000001']) {
+    const result=validate({...body,senderPhone:phone,recipientPhone:phone});
+    assert.equal(result.sender.phone,'0500000001');assert.equal(result.recipientPhone,'0500000001');assert.equal(result.payment,'Prepaid');
+  }
+  for(const key of ['senderPhone','recipientPhone'])for(const phone of ['400000001','50000000','5000000001','966400000001','971500000001','5a0000001','5 0000001','٥٠٠٠٠٠٠٠١'])assert.throws(()=>validate({...body,[key]:phone}));
+  for(const payment of ['COD','Bank','',null])assert.throws(()=>validate({...body,payment}));
 });
 test('cash on delivery is rejected before contacting the shipping provider', async () => {
   const response = await request('/api/orders', {
