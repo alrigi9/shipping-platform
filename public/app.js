@@ -73,7 +73,6 @@ function showView(name,{navigate=true}={}) {
 }
 document.getElementById('homeCreateBtn').addEventListener('click',()=>showView('form'));
 document.getElementById('chatLauncher').addEventListener('click',()=>showView('chat'));
-document.getElementById('goFormBtn').addEventListener('click',()=>showView('form'));
 document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click',()=>showView('home')));
 
 // ---------- shared order state ----------
