@@ -52,6 +52,9 @@ shipping-platform/
 ├── public/           # Static Arabic RTL frontend (works from a phone)
 │   ├── index.html
 │   └── app.js
+├── scripts/          # Auto-deploy (no new dependencies)
+│   ├── webhook.js       # GitHub webhook listener (HMAC-SHA256, port 3105)
+│   └── deploy-auto.sh   # Deploy steps: pull → npm ci → check → restart → health
 ├── .env.example      # Placeholders ONLY — no real keys
 ├── ecosystem.config.js  # PM2
 ├── nginx.conf.example   # Reverse proxy example
@@ -167,7 +170,7 @@ sudo bash deploy.sh --nginx yourdomain.com
 3. أدخل مفاتيح طرود وميسر من الأدمن (أو تأكد أنها محفوظة من `.env`).
 4. اضبط الهامش والشركات المعطلة.
 
-### 7. التحديث لاحقاً — Updating
+### 7. التحديث لاحقاً — Updating (يدوي)
 
 ```bash
 cd ~/shipping-platform
@@ -175,6 +178,103 @@ git pull
 npm ci --omit=dev
 pm2 restart shipping-platform
 ```
+
+---
+
+## النشر التلقائي | Auto-deploy
+
+بدل التحديث اليدوي أعلاه، كل push على فرع `main` في GitHub ينشر نفسه تلقائياً على السيرفر: مستمع صغير (`scripts/webhook.js`) يتحقق من توقيع GitHub (HMAC-SHA256)، ثم يشغّل `scripts/deploy-auto.sh` (سحب → تثبيت → فحص صياغة → إعادة تشغيل PM2 → فحص الصحة). **قاعدة البيانات والمفاتيح محفوظة دائماً**: السكربت لا يحذف ولا يستبدل `.env` أو `data/app.db` أبداً، ويلغي النشر إذا اختفى أي منهما بعد السحب.
+
+### أ) أولاً: احفظ تعديلات السيرفر في GitHub
+
+**قبل تفعيل النشر التلقائي**، أي تعديل عملته على السيرفر نفسه (مثلاً إصلاح في إعدادات الأدمن أو أي ملف عدّلته يدوياً على السيرفر) يجب حفظه في GitHub أولاً — وإلا فإن `git pull` سيفشل بسبب التعديلات المحلية، ولن ينشر أي تحديث جديد. من السيرفر:
+
+```bash
+cd ~/shipping-platform
+git status            # شوف أي ملفات معدّلة
+git add -A
+git commit -m "Save server-side fixes (Admin settings, ...)"
+git push
+```
+
+قاعدة ذهبية بعدها: **لا تعدّل الكود على السيرفر أبداً** — عدّل في GitHub (أو محلياً وادفع)، واترك النشر التلقائي يسحب التحديث.
+
+### ب) إعداد سرّ الويبهوك
+
+في `.env` على السيرفر (أنشئ سراً عشوائياً طويلاً، مثال: `openssl rand -hex 32`):
+
+```bash
+GITHUB_WEBHOOK_SECRET=<سر طويل عشوائي — نفس القيمة التي ستضعها في GitHub>
+WEBHOOK_PORT=3105
+```
+
+> بدون `GITHUB_WEBHOOK_SECRET` يرفض المستمع التشغيل أصلاً — لا يقبل أي طلب غير موقّع.
+
+### ج) تشغيل المستمع بـ PM2
+
+```bash
+cd ~/shipping-platform
+pm2 start ecosystem.config.js   # يشغّل التطبيق + المستمع (shipping-webhook)
+pm2 save                        # ليعودا تلقائياً بعد إعادة تشغيل السيرفر
+pm2 status                      # يجب أن ترى shipping-platform و shipping-webhook
+```
+
+إذا كان التطبيق يعمل أصلاً وتريد إضافة المستمع فقط:
+
+```bash
+pm2 start scripts/webhook.js --name shipping-webhook
+pm2 save
+```
+
+تحقق أن المستمع يستمع: `curl http://127.0.0.1:3105/` — يجب أن يرجع `{"ok":true,"service":"shipping-webhook"}`.
+
+### د) إضافة الويبهوك في GitHub
+
+في المستودع: **Settings → Webhooks → Add webhook**:
+
+| الحقل | القيمة |
+|---|---|
+| Payload URL | `http://<SERVER-IP>:3105/webhook` (مثال: `http://187.7.21.129:3105/webhook`) |
+| Content type | `application/json` |
+| Secret | نفس `GITHUB_WEBHOOK_SECRET` في `.env` بالضبط |
+| Which events | **Just the push event** |
+| Active | ✅ مفعّل |
+
+بعد الحفظ، GitHub يرسل حدث `ping` — إذا ظهر في السجلات "GitHub ping received" فالإعداد صحيح. بعدها أي push على `main` ينشر تلقائياً خلال ثوانٍ.
+
+### هـ) فتح المنفذ في الجدار الناري
+
+```bash
+sudo ufw allow 3105/tcp
+```
+
+> المستمع يقبل فقط طلبات GitHub الموقّعة بالسر (HMAC-SHA256) وحدث push على `main` فقط — أي طلب آخر يرفض بـ 401/404. السر هو الحماية، فلا تشاركه أبداً.
+
+### و) السجلات والتراجع
+
+**السجلات:**
+
+```bash
+pm2 logs shipping-webhook        # طلبات GitHub + نتائج النشر
+pm2 logs shipping-platform       # سجلات التطبيق بعد النشر
+curl http://127.0.0.1:3000/api/health   # يجب أن يرجع ok
+```
+
+**التراجع عن نشر خاطئ** — أي طريقة تعيد الكود القديم، ثم push (فينشر تلقائياً) أو إعادة تشغيل يدوية:
+
+```bash
+# الطريقة 1 (المفضلة): إلغاء آخر commit من GitHub نفسه، ثم push — النشر التلقائي يسحب الإلغاء
+git revert HEAD
+git push
+
+# الطريقة 2 (على السيرفر مباشرة): الرجوع لآخر commit سليم ثم إعادة تشغيل
+cd ~/shipping-platform
+git log --oneline -5            # انسخ رقم الـ commit السليم
+git reset --hard <COMMIT>
+pm2 restart shipping-platform
+```
+
+> بعد التراجع اليدوي بالطريقة 2، لا تنسَ أن `git push` التالي من مكان آخر سيعيد نشر النسخة الخاطئة — ألغِها من GitHub بالطريقة 1 أيضاً.
 
 ---
 
@@ -217,6 +317,9 @@ pm2 restart shipping-platform
 | **Apple Pay لا يظهر في صفحة ميسر** | Apple Pay غير مفعّل في حساب التاجر في لوحة ميسر، أو الدومين غير موثّق لـ Apple Pay — راجع قسم Apple Pay أعلاه. المنصة لا تستطيع التحقق من هذا من الكود. |
 | **"العنوان الوطني غلط، تأكد من الرمز"** | الرمز المختصر غير صحيح، أو طرود لم يرجع بيانات له، أو مسار البحث في `ADDRESS_LOOKUP_CANDIDATES` لا يطابق نقطة طرود الفعلية (انظر قسم "البحث عن العنوان الوطني" أعلاه). جرّب الرمز مرة ثانية، أو بدّل للإدخال اليدوي — التدفق لا يتعطل. إذا ظهرت رسالة مفاتيح طرود بدلها، أدخل مفاتيح Sandbox في الأدمن أولاً. |
 | **قائمة الشركات فارغة** | طرود يرجع السعر في حقل `rate` — هذا المشروع يقرأ `rate` بالضبط. إذا كانت القائمة فارغة، تحقق أن الطلب غير مشحون أصلاً (طرود يرد 406 للطلبات المشحونة) وأن لا شركات معطلة في إعدادات الأدمن. |
+| **النشر التلقائي لا يعمل — لا يصل أي push** | تحقق بالترتيب: (1) `pm2 status` — هل `shipping-webhook` يعمل؟ (2) `curl http://127.0.0.1:3105/` يرجع ok؟ (3) هل المنفذ مفتوح `sudo ufw status` (3105/tcp)؟ (4) في GitHub → Settings → Webhooks → آخر توصيل (Recent Deliveries) — هل وصل الطلب؟ إذا كان يرد 401 فالسر في GitHub لا يطابق `GITHUB_WEBHOOK_SECRET` في `.env` — طابقهما وأعد تشغيل المستمع `pm2 restart shipping-webhook`. |
+| **النشر التلقائي يفشل عند `git pull`** | السيرفر فيه تعديلات محلية غير محفوظة — `git pull --ff-only` يرفض الدمج. احفظها أولاً: `git add -A && git commit -m "..." && git push` من السيرفر (انظر قسم "النشر التلقائي" — أ)، ثم ادفع تحديثاً جديداً من GitHub. |
+| **النشر التلقائي ألغى نفسه — `.env` أو `data/app.db` مفقود** | حارس الحماية أوقف النشر عمداً حتى لا تُفقد المفاتيح/البيانات. تأكد أن الملفين موجودان (`ls -l .env data/app.db`) — إذا حُذفا بالخطأ، أعد إنشاء `.env` من `.env.example` وأدخل المفاتيح من الأدمن، وتُبنى `data/app.db` تلقائياً عند تشغيل التطبيق. |
 | **الموقع لا يفتح بعد النشر** | `pm2 status` و `pm2 logs shipping-platform` — تأكد أن المنفذ 3000 يعمل، وأن nginx يعيد التوجيه، وأن الجدار الناري يسمح بـ 80/443 (`sudo ufw allow 'Nginx Full'`). |
 | **PM2 لا يعود بعد إعادة التشغيل** | أعد تشغيل `sudo env PATH=$PATH:/usr/bin pm2 startup systemd -u hesham --hp /home/hesham` ثم `pm2 save`. |
 
@@ -241,7 +344,7 @@ pm2 restart shipping-platform
 - **Moyasar API** — يعمل من السيرفر بشرط هيدرات المتصفح المذكورة أعلاه (وإلا فـ Tap بديل).
 - **Tap API** — يعمل من أي سيرفر.
 
-> ملاحظة: أي تعديل مستقبلي على المنصة يتم على الكود هنا (GitHub) ثم `git pull` + `pm2 restart` على السيرفر — وليس عبر أدوات Muse.
+> ملاحظة: أي تعديل مستقبلي على المنصة يتم على الكود هنا (GitHub) ثم `git pull` + `pm2 restart` على السيرفر — وليس عبر أدوات Muse. أو فعّل **النشر التلقائي** (قسم "النشر التلقائي" أعلاه) فينشر كل push على `main` نفسه تلقائياً.
 
 ---
 
