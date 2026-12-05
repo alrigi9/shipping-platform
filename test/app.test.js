@@ -95,6 +95,20 @@ test('admin settings require authentication and persist across a new process', a
   const persisted = execFileSync(process.execPath, ['-e', 'const {db,getSetting}=require("./server/db"); console.log(getSetting("margin_value")); db.close();'], { env: process.env, encoding: 'utf8' });
   assert.equal(persisted.trim(), '12');
 });
+test('admin credential indicators reveal only masked suffixes and remain authenticated', async () => {
+  const keys={TOROD_CLIENT_ID:'fixture-client-AB12',TOROD_CLIENT_SECRET:'fixture-secret-CD34',MOYASAR_PUBLISHABLE_KEY:'pk_test_fixture_EF56',MOYASAR_SECRET_KEY:'sk_test_fixture_GH78'};
+  const previous=Object.fromEntries(Object.keys(keys).map(key=>[key,process.env[key]]));Object.assign(process.env,keys);
+  try {
+    for(const route of ['/api/admin/torod','/api/admin/moyasar'])assert.equal((await request(route)).status,401);
+    const headers={'x-admin-token':adminToken};
+    const t=await (await request('/api/admin/torod',undefined,headers)).json(),m=await (await request('/api/admin/moyasar',undefined,headers)).json();
+    assert.equal(t.maskedClientId,'••••••AB12');assert.equal(t.maskedClientSecret,'••••••CD34');assert.equal(t.configured,true);
+    assert.equal(m.maskedPublishableKey,'••••••EF56');assert.equal(m.maskedSecretKey,'••••••GH78');assert.equal(m.mode,'test');
+    for(const value of Object.values(keys))assert.equal(JSON.stringify({t,m}).includes(value),false);
+    process.env.TOROD_CLIENT_SECRET='xyz';assert.equal((await (await request('/api/admin/torod',undefined,headers)).json()).maskedClientSecret,'••••••');
+    delete process.env.TOROD_CLIENT_SECRET;assert.equal((await (await request('/api/admin/torod',undefined,headers)).json()).maskedClientSecret,null);
+  } finally {for(const [key,value]of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}
+});
 test('retired short-address lookup never contacts a provider, including from old clients', async () => {
   const originalFetch=global.fetch;let providerCalls=0;
   global.fetch=(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);providerCalls++;throw new Error('Lookup must remain disabled');};

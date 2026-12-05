@@ -106,6 +106,7 @@ document.addEventListener('admin-loaded',adminTask(async()=>{const results=await
 async function loadLabelBranding(){const r=await adminApi('/api/admin/label-branding');document.getElementById('labelBrandingConfirmed').checked=r.confirmed;}
 document.getElementById('saveLabelBranding').addEventListener('click',adminTask(async()=>{await adminApi('/api/admin/label-branding',{method:'POST',body:JSON.stringify({confirmed:document.getElementById('labelBrandingConfirmed').checked})});showAdminOk('تم حفظ إعداد البوليصة.');}));
 
+const walletMoney=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 let walletLoading=false;
 async function loadAdminWallet(){
   if(walletLoading)return;walletLoading=true;
@@ -113,9 +114,9 @@ async function loadAdminWallet(){
   button.disabled=true;status.textContent='جاري التحقق من الرصيد…';
   try{
     const {wallet:w,mode}=await adminApi('/api/admin/wallet');
-    document.getElementById('walletBalance').textContent=money(w.balanceSar);
-    document.getElementById('walletAvailable').textContent=money(w.availableSar)+' ر.س';
-    document.getElementById('walletReserved').textContent=money(w.reservedSar)+' ر.س';
+    document.getElementById('walletBalance').textContent=walletMoney(w.balanceSar);
+    document.getElementById('walletAvailable').textContent=walletMoney(w.availableSar)+' ر.س';
+    document.getElementById('walletReserved').textContent=walletMoney(w.reservedSar)+' ر.س';
     document.getElementById('walletMode').textContent=mode==='test'?'المحفظة التجريبية':'المحفظة الفعلية';
     document.getElementById('walletChecked').textContent='آخر تحقق: '+new Date(w.checkedAt).toLocaleString('ar-SA');
     card.dataset.state=w.newOrdersAllowed?'ready':'low';

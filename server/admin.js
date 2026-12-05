@@ -76,13 +76,16 @@ async function changePassword(current, nextPw) {
   db.prepare('DELETE FROM admin_sessions').run();
 }
 
-// ---------- masked config views (never return a secret) ----------
+// ---------- masked config views (never return a complete credential) ----------
+const maskLastFour=value=>value?'••••••'+(String(value).length>4?String(value).slice(-4):''):null;
 function torodView() {
-  const { row, clientId } = torod.getConfig();
+  const { row, clientId, clientSecret } = torod.getConfig();
   return {
-    configured: !!(clientId && (row?.client_secret || process.env.TOROD_CLIENT_SECRET)),
+    configured: !!(clientId && clientSecret),
     verified: !!row?.verified,
-    maskedClientId: clientId ? torod.mask(clientId) : null,
+    maskedClientId: maskLastFour(clientId),
+    maskedClientSecret: maskLastFour(clientSecret),
+    mode: gw.APP_MODE,
     baseUrl: torod.BASE,
   };
 }
@@ -91,7 +94,9 @@ function moyasarView() {
   return {
     configured: !!(c.publishableKey && c.secretKey),
     verified: c.verified,
-    maskedPublishableKey: c.publishableKey ? c.publishableKey.slice(0, 7) + '••••••' + c.publishableKey.slice(-4) : null,
+    maskedPublishableKey: maskLastFour(c.publishableKey),
+    maskedSecretKey: maskLastFour(c.secretKey),
+    mode: gw.APP_MODE,
   };
 }
 // ---------- Torod keys: save (verified or unverified) ----------

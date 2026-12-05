@@ -195,7 +195,7 @@ app.get('/api/admin/orders/review',(req,res)=>{
 
 app.get('/api/admin/wallet', asyncH(async (req, res) => {
   const wallet = await require('./wallet').status();
-  res.json({ ok: true, wallet, mode: gw.APP_MODE });
+  res.json({ ok: true, wallet, balance: wallet.balanceSar, mode: gw.APP_MODE });
 }));
 
 app.get('/api/admin/overview', asyncH(async (req, res) => {
@@ -204,7 +204,7 @@ app.get('/api/admin/overview', asyncH(async (req, res) => {
 }));
 
 // ---------- static frontend (public site — NO admin link anywhere here) ----------
-app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use(express.static(path.join(__dirname, '..', 'public'),{setHeaders:(res,file)=>{if(/\.(html|js|css)$/.test(file))res.set('Cache-Control','no-cache, max-age=0, must-revalidate');}}));
 app.use('/api', (req,res)=>res.status(404).json({ok:false,error:'المسار غير موجود.'}));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
