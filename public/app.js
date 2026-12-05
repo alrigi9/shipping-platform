@@ -63,8 +63,10 @@ function showView(name,{navigate=true,load=true}={}) {
   if(name==='chat')return openChat();
   closeChat(false);
   if(!customerRoutes[name])name='form';
+  for(const [id,view] of [['customerLogin','account'],['customerOrdersLink','shipments']]){const link=document.getElementById(id);if(name===view)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');}
   for(const v of Object.keys(customerRoutes))document.getElementById('view-'+v).classList.toggle('hidden',v!==name);
   if(navigate&&location.hash!==customerRoutes[name])history.pushState(null,'',location.pathname+location.search+customerRoutes[name]);
+  if(name==='account')document.querySelectorAll('.account-nav a').forEach((link,index)=>{if(index===0)link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');});
   if (name !== 'form') hide(document.getElementById('flowCard'));
   if (name === 'shipments' && load) loadShipments();
   if(name==='account'&&load)window.loadAccountPage?.();

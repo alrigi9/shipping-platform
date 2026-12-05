@@ -10,7 +10,6 @@
   body { margin: 0; font-family: -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f6f8; color: #1a1a1a; }
   header { background:#fff; color:#173e32; padding:22px max(16px, calc((100% - 616px) / 2)); border-bottom:1px solid #e1e9e5; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
   header .customer-account-bar { margin-top:0; width:100%; padding-top:8px; border-top:1px solid #edf1ef; }
-  #customerLogin { min-height:44px; padding:8px 18px; font-size:14px; color:#0b6e4f; }
   .test-badge { margin-inline-start:auto; flex-shrink:0; padding:3px 10px; border:1px solid #e3c98f; border-radius:20px; color:#7a5b12; font-size:12px; font-weight:600; background:#fff8e6; }
   header h1 { margin:0; font-size:20px; line-height:1.5; font-weight:700; }
   header p { margin:4px 0 0; font-size:13px; line-height:1.7; color:#63776e; }
@@ -189,7 +188,11 @@
   .otp-check { display:flex; align-items:center; gap:10px; margin:18px 0; } .otp-check input { width:22px; height:22px; flex-shrink:0; margin:0; }
   .otp-balance { font-size:18px; } .otp-balance strong { font-size:34px; color:#0b6e4f; }
   .otp-event { border:1px solid #dce6e0; padding:12px; border-radius:10px; margin:10px 0; overflow-wrap:anywhere; } .otp-event p { margin:5px 0; }
-  .customer-account-bar { display:flex; align-items:center; flex-wrap:wrap; gap:16px; margin-top:12px; } .admin-mode .customer-account-bar { display:none; }
+  .customer-account-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .customer-account-bar :is(button,a) { display:inline-flex; justify-content:center; align-items:center; min-height:44px; min-width:100px; padding:10px 18px; border:1px solid #dbe6e1; border-radius:10px; background:#f4f8f6; color:#284d40; font-size:14px; font-weight:600; line-height:1.4; text-decoration:none; }
+  .customer-account-bar :is(button,a):hover { background:#e8f2ed; border-color:#9ab9aa; }
+  .customer-account-bar [aria-current="page"] { background:#0b6e4f; border-color:#0b6e4f; color:#fff; }
+  .customer-account-bar [aria-current="page"]:hover { background:#095c43; } .admin-mode .customer-account-bar { display:none; }
   #customerOtpDialog { box-sizing:border-box; width:calc(100% - 32px); max-width:430px; max-height:85dvh; overflow:auto; border:1px solid #dce6e0; border-radius:18px; padding:24px; color:#173e32; }
   #customerOtpDialog::backdrop { background:rgba(15,35,30,.5); } .otp-close { float:left; font-size:24px; padding:0 12px; } #customerOtpMessage { white-space:pre-line; }
   .parcel-numbers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; align-items:start; }
@@ -202,7 +205,16 @@
   .finance-totals .finance-card .hint { line-height:1.6; margin-bottom:0; }
   .wallet-metrics .hint { line-height:1.6; margin-bottom:0; }
   dialog { box-sizing:border-box; max-width:min(560px,calc(100vw - 24px)); max-height:85dvh; overflow:auto; border:1px solid #dce6e0; border-radius:16px; padding:20px; } dialog::backdrop { background:rgba(0,35,25,.4); } .action-row { display:flex; gap:8px; flex-wrap:wrap; } .search-row { display:flex; gap:8px; flex-wrap:wrap; } .search-row input { flex:1; min-width:160px; }
-  .account-nav { display:flex; flex-wrap:wrap; gap:14px; margin:16px 0; } .account-nav a { color:#0b6e4f; }
+  .account-nav { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; margin:22px 0; }
+  .account-nav a { grid-column:span 2; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; min-width:0; min-height:76px; padding:10px 5px; border:1px solid #dbe6e1; border-radius:10px; background:#f4f8f6; color:#284d40; text-decoration:none; font-size:13px; line-height:1.5; font-weight:600; text-align:center; }
+  .account-nav a:nth-last-child(-n+2) { grid-column:span 3; }
+  .account-nav svg { width:20px; height:20px; flex-shrink:0; }
+  .account-nav a:hover { background:#e8f2ed; border-color:#9ab9aa; }
+  .account-nav a[aria-current="location"] { background:#0b6e4f; border-color:#0b6e4f; color:#fff; }
+  #accountContent > section[id] { scroll-margin-top:20px; }
+  #accountContent > section[id]:focus { outline:none; }
+  #accountContent > section[id]:focus-visible { outline:3px solid #2379ad; outline-offset:3px; }
+  @media(min-width:600px) { .account-nav { grid-template-columns:repeat(5,minmax(0,1fr)); } .account-nav a,.account-nav a:nth-last-child(-n+2) { grid-column:span 1; } }
   .account-item { border:1px solid #dce6e0; border-radius:10px; padding:14px; margin:10px 0; overflow-wrap:anywhere; } .account-item p { margin:6px 0; } .account-item .action-row { flex-wrap:wrap; }
   .carrier-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:6px; } .carrier-checks label { display:flex; align-items:center; gap:8px; font-weight:400; } .carrier-checks input { width:20px; height:20px; }
   #view-account .settings-box { margin:16px 0; } #customerOrderSearch { flex-wrap:wrap; } #customerOrderSearch select { flex:1; min-width:130px; }
@@ -290,7 +302,7 @@
 
   <section id="view-account" class="hidden"><div class="card"><div class="section-heading"><h2>حسابي</h2><button type="button" class="secondary" data-form>إنشاء شحنة</button></div><button id="refreshAccount" class="secondary">تحديث حسابي</button><p id="accountMessage" role="status"></p><div id="accountGate" class="hidden"><p>سجّل الدخول لعرض عناوينك وطلباتك وروابط عملائك.</p><button id="accountSignIn" class="primary">تسجيل الدخول</button></div><div id="accountContent" class="hidden">
     <a id="teamEntry" href="#/team" class="secondary hidden">مساحة الموظفين</a>
-    <nav class="account-nav" aria-label="أقسام حسابي"><a href="#accountProfile">بياناتي</a><a href="#accountAddresses">عناويني</a><a href="#accountLinks">روابط العملاء</a><a href="#accountNotifications">الإشعارات</a><a href="#accountDevices">الجلسات</a></nav>
+    <nav class="account-nav" aria-label="أقسام حسابي"><a href="#accountProfile" aria-current="location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg><span>بياناتي</span></a><a href="#accountAddresses"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>عناويني</span></a><a href="#accountLinks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 13 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/></svg><span>روابط العملاء</span></a><a href="#accountNotifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></svg><span>الإشعارات</span></a><a href="#accountDevices"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></svg><span>الجلسات</span></a></nav>
     <section id="accountProfile" class="settings-box"><h3>بيانات الحساب</h3><p id="accountPhone" dir="ltr"></p><form id="accountProfileForm"><label for="accountName">اسمك أو اسم المتجر</label><input id="accountName" minlength="2" maxlength="100" required><label for="accountKind">نوع الحساب</label><select id="accountKind"><option value="individual">فرد</option><option value="merchant">متجر / تاجر</option></select><button class="primary">حفظ بيانات الحساب</button></form></section>
     <section id="accountAddresses" class="settings-box"><div class="section-heading"><h3>عناوين الاستلام المحفوظة</h3><button id="accountNewAddress" class="secondary">إضافة عنوان</button></div><p class="hint">عناوينك خاصة بحسابك. تغيير عنوان محفوظ لا يغيّر عناوين شحنات سابقة.</p><div id="accountAddressList"></div></section>
     <section class="settings-box"><h3>شركات الشحن المفضلة</h3><p class="hint">اختر الشركات التي تريد إتاحتها في روابط عملائك. ترك الجميع دون تحديد يعني السماح بجميع الشركات المتاحة.</p><div id="accountCarriers" class="carrier-checks"></div><button id="accountSaveCarriers" class="secondary">حفظ الشركات</button></section>
