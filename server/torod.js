@@ -181,6 +181,116 @@ async function getDistricts(cityId) {
   return Array.isArray(json?.data) ? json.data : [];
 }
 
+// ---------- National Address short-code lookup (Option A) ----------
+// Torod's Merchant API documents a "Get Address Details" endpoint, but the
+// public Postman collection does not publish its exact path (downloading the
+// collection needs a Postman API key), and Torod's own short-code resolver
+// is a separate SA Commerce Pro service (api.ext.torod.co, site key +
+// credits) — not the Merchant API. So this tries the Merchant-API candidate
+// paths, in order, and normalises whatever shape comes back. If none of
+// them returns usable address data, it returns null and the caller shows
+// "العنوان الوطني غلط، تأكد من الرمز" and offers manual entry instead.
+// (If Torod later confirms a different canonical path, add it at the front
+// of ADDRESS_LOOKUP_CANDIDATES.)
+const ADDRESS_LOOKUP_CANDIDATES = [
+  { method: 'GET', endpoint: (code) => `get-address-details?short_address=${encodeURIComponent(code)}` },
+  { method: 'GET', endpoint: (code) => `address/details?short_address=${encodeURIComponent(code)}` },
+  { method: 'POST', endpoint: () => 'address/details', fields: (code) => ({ short_address: code }) },
+  { method: 'GET', endpoint: (code) => `get-all/addresses?short_address=${encodeURIComponent(code)}` },
+];
+
+function strField(d, keys) {
+  for (const k of keys) {
+    const v = d[k];
+    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+  }
+  return '';
+}
+function numField(d, keys) {
+  for (const k of keys) {
+    const n = Number(d[k]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+function normName(s) {
+  return String(s || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+}
+// Match a city/district name against a Torod list whose item shape is not
+// documented — compare against every string field of every item.
+function matchIdByName(list, name, idKeys) {
+  const target = normName(name);
+  if (!target) return null;
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const id = numField(item, idKeys);
+    if (!id) continue;
+    const names = Object.values(item).filter((v) => typeof v === 'string').map(normName);
+    if (names.some((n) => n === target || (n && (target.includes(n) || n.includes(target))))) return id;
+  }
+  return null;
+}
+async function matchCityId(cityName) {
+  try {
+    const cities = await getCities(1);
+    return matchIdByName(cities, cityName, ['id', 'city_id', 'cityId']);
+  } catch { return null; }
+}
+async function matchDistrictId(cityId, districtName) {
+  try {
+    const districts = await getDistricts(cityId);
+    return matchIdByName(districts, districtName, ['id', 'district_id', 'districtId']);
+  } catch { return null; }
+}
+
+// Normalise one address record from any candidate endpoint into
+// { shortAddress, cityId, cityName, districtId, districtName, address, zipCode }
+// or null when it carries no usable address information.
+async function normalizeAddressData(d, code) {
+  if (!d || typeof d !== 'object') return null;
+  const address = strField(d, ['address', 'full_address', 'street_address', 'address_line', 'short_address_text']);
+  const cityName = strField(d, ['city_name', 'cityName', 'city', 'city_title']);
+  const districtName = strField(d, ['district_name', 'districtName', 'district', 'district_title']);
+  let cityId = numField(d, ['city_id', 'cityId', 'cityID']);
+  let districtId = numField(d, ['district_id', 'districtId', 'districtID']);
+  if (!address && !cityName && !districtName && !cityId && !districtId) return null;
+  if (cityName && !cityId) cityId = await matchCityId(cityName);
+  if (districtName && !districtId && cityId) districtId = await matchDistrictId(cityId, districtName);
+  return {
+    shortAddress: strField(d, ['short_address', 'shortAddress', 'short_code']) || code,
+    cityId: cityId || null,
+    cityName: cityName || '',
+    districtId: districtId || null,
+    districtName: districtName || '',
+    address: address || [cityName, districtName].filter(Boolean).join(' — '),
+    zipCode: strField(d, ['zip_code', 'zipCode', 'postcode', 'postal_code']),
+  };
+}
+
+/** Look up a National Address short code (4 letters + 4 digits) at Torod.
+ *  Returns the normalised address or null when nothing was found. Throws
+ *  only when Torod keys are not configured (fail fast, before probing). */
+async function lookupAddressByShortCode(shortCode) {
+  const code = String(shortCode || '').trim().toUpperCase();
+  if (!/^[A-Z]{4}\d{4}$/.test(code)) return null;
+  await getToken(); // Fail fast if Torod keys are missing (throws a clear error).
+  for (const cand of ADDRESS_LOOKUP_CANDIDATES) {
+    try {
+      const json = cand.method === 'POST'
+        ? await authed('POST', cand.endpoint(), cand.fields(code))
+        : await authed('GET', cand.endpoint(code));
+      const data = Array.isArray(json?.data) ? json.data[0] : (json?.data || json);
+      if (!data || typeof data !== 'object') continue;
+      const norm = await normalizeAddressData(data, code);
+      if (norm) return norm;
+    } catch (e) {
+      // 404/422/empty from one candidate — try the next one.
+      continue;
+    }
+  }
+  return null;
+}
+
 async function getWalletBalance() {
   const json = await authed('GET', 'get-wallet-balance');
   return json?.data ?? json;
@@ -203,6 +313,7 @@ module.exports = {
   shipOrder,
   getCities,
   getDistricts,
+  lookupAddressByShortCode,
   getWalletBalance,
   getOverview,
 };

@@ -72,6 +72,22 @@ app.get('/api/districts', asyncH(async (req, res) => {
   res.json({ ok: true, data: districts });
 }));
 
+// National Address short-code lookup (Option A — auto-fill).
+// Returns { cityId, cityName, districtId, districtName, address, zipCode }
+// or 404 with "العنوان الوطني غلط، تأكد من الرمز" when the code is wrong
+// or Torod returns no address data. Torod keys must be configured first.
+app.get('/api/address/lookup', asyncH(async (req, res) => {
+  const code = String(req.query.shortAddress || '').trim().toUpperCase();
+  if (!/^[A-Z]{4}\d{4}$/.test(code)) {
+    return res.status(400).json({ ok: false, error: 'العنوان الوطني غلط، تأكد من الرمز' });
+  }
+  const found = await torod.lookupAddressByShortCode(code);
+  if (!found) {
+    return res.status(404).json({ ok: false, error: 'العنوان الوطني غلط، تأكد من الرمز' });
+  }
+  res.json({ ok: true, ...found });
+}));
+
 // Create a Torod order (no payment / shipping yet).
 app.post('/api/orders', asyncH(async (req, res) => {
   const b = req.body || {};
