@@ -36,6 +36,15 @@ test('health exposes the deployed revision and the homepage loads', async () => 
   assert.equal(home.status, 200);
   assert.match(await home.text(), /منصة الشحن/);
 });
+test('short admin passwords are rejected without creating an account or session', async () => {
+  for (const password of ['', '12345']) {
+    const response = await request('/api/admin/setup', { password }, { 'x-setup-token': process.env.ADMIN_SETUP_TOKEN });
+    assert.notEqual(response.status, 200);
+    assert.match((await response.json()).error, /6 أحرف على الأقل/);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM admin_auth').get().n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM admin_sessions').get().n, 0);
+  }
+});
 test('first admin requires the private setup token and can only be created once', async () => {
   const body = { password: 'test-password-not-a-real-secret' };
   assert.equal((await request('/api/admin/setup', body)).status, 403);

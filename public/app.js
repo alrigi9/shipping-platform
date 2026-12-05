@@ -690,8 +690,8 @@ async function initAdmin() {
     if (adminToken) { await loadAdmin(); }
   } catch (e) { showAdminError(e.message); }
 }
-function showAdminError(msg) { const el = document.getElementById('adminError'); el.textContent = msg; show(el); }
-function showAdminOk(msg) { const el = document.getElementById('adminOk'); el.textContent = msg; show(el); }
+function showAdminError(msg) { hide(document.getElementById('adminOk')); const el = document.getElementById('adminError'); el.textContent = msg; show(el); }
+function showAdminOk(msg) { hide(document.getElementById('adminError')); const el = document.getElementById('adminOk'); el.textContent = msg; show(el); }
 
 async function loadAdmin() {
   try {
@@ -699,6 +699,7 @@ async function loadAdmin() {
       adminApi('/api/admin/torod'), adminApi('/api/admin/moyasar'),
       adminApi('/api/admin/tap'), adminApi('/api/admin/settings'),
     ]);
+    hide(document.getElementById('adminError'));
     show(document.getElementById('adminPanel')); hide(document.getElementById('adminGate'));
     document.getElementById('torodStatus').textContent = t.configured ? `مضبوط: ${t.maskedClientId || ''} — ${t.verified ? 'تم التحقق' : 'لم يتم التحقق'} — ${t.baseUrl}` : 'غير مضبوط';
     document.getElementById('moyasarStatus').textContent = m.configured ? `مضبوط: ${m.maskedPublishableKey || ''} — ${m.verified ? 'تم التحقق' : 'لم يتم التحقق'}` : 'غير مضبوط';
@@ -714,10 +715,12 @@ async function loadAdmin() {
 }
 document.getElementById('adminSetupBtn').addEventListener('click', async () => {
   try {
+    const password = document.getElementById('adminNewPass').value;
+    if (password.length < 6) throw new Error('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
     const r = await api('/api/admin/setup', {
       method: 'POST',
       headers: { 'x-setup-token': sessionStorage.getItem('adminSetupToken') || '' },
-      body: JSON.stringify({ password: document.getElementById('adminNewPass').value }),
+      body: JSON.stringify({ password }),
     });
     sessionStorage.removeItem('adminSetupToken');
     adminToken = r.token; sessionStorage.setItem('adminToken', adminToken);

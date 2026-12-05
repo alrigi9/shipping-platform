@@ -187,6 +187,8 @@
   <section id="tab-admin" class="hidden">
     <div class="card">
       <h2 style="margin-top:0">الأدمن</h2>
+      <div id="adminError" class="error hidden" role="alert"></div>
+      <div id="adminOk" class="ok hidden" role="status"></div>
       <div id="adminGate">
         <p class="small">هذه الصفحة مخفية ولا تظهر في الموقع العام. أدخل كلمة مرور الأدمن.</p>
         <div id="adminSetupBox" class="hidden">
@@ -199,7 +201,6 @@
           <input id="adminPass" type="password" placeholder="كلمة المرور">
           <button class="primary" id="adminLoginBtn">دخول</button>
         </div>
-        <div id="adminGateError" class="error hidden"></div>
       </div>
       <div id="adminPanel" class="hidden">
         <div class="row">
@@ -248,8 +249,6 @@
         <button class="secondary" id="walletBtn">عرض الرصيد</button>
         <div id="walletBox" class="small"></div>
 
-        <div id="adminError" class="error hidden"></div>
-        <div id="adminOk" class="ok hidden"></div>
       </div>
     </div>
   </section>
