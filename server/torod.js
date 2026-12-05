@@ -193,6 +193,11 @@ async function getDistricts(cityId) {
 // (If Torod later confirms a different canonical path, add it at the front
 // of ADDRESS_LOOKUP_CANDIDATES.)
 const ADDRESS_LOOKUP_CANDIDATES = [
+  // Proven 2026-12-05 via the Torod Sandbox API: POST get-address-details,
+  // multipart field named `address` (without it Torod returns 422
+  // "The address is required"); an unregistered code returns HTTP 406
+  // "The address is not valid".
+  { method: 'POST', endpoint: () => 'get-address-details', fields: (code) => ({ address: code }) },
   { method: 'GET', endpoint: (code) => `get-address-details?short_address=${encodeURIComponent(code)}` },
   { method: 'GET', endpoint: (code) => `address/details?short_address=${encodeURIComponent(code)}` },
   { method: 'POST', endpoint: () => 'address/details', fields: (code) => ({ short_address: code }) },
