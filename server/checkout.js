@@ -9,6 +9,26 @@ const wallet = require('./wallet');
 const {SHIPPING_EMAIL} = require('./contact');
 const COOKIE = process.env.NODE_ENV === 'production' ? '__Host-shipping' : 'shipping';
 const fail = (message, status = 400) => { const e = new Error(message); e.status = status; throw e; };
+
+// Customer-facing courier allowlist (owner request): only these 4 carriers
+// are ever shown or sold to customers — SMSA, RedBox, Aramex, J&T.
+// Matching is case-insensitive on the normalized name (lowercase, spaces
+// and hyphens removed; Arabic letters normalized so أ/إ/آ → ا). Both the
+// display name and the provider name are checked, because Torod may return
+// an Arabic title. "J&T" is matched literally, so the different carrier
+// "J&D" is NEVER matched. The admin disabled-couriers setting and the
+// per-courier pricing rules in pricing.applyPricing() still apply on top
+// of this allowlist (they run before it in the fresh-quotes path).
+const ALLOWED_CARRIER_NAMES = ['smsa', 'سمسا', 'redbox', 'ريدبوكس', 'aramex', 'ارامكس', 'j&t', 'جياندتي', 'جيتي'];
+function normalizeCarrierName(v) {
+  return String(v || '').toLowerCase().replace(/[\s\-]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u065F\u0670\u0640]/g, '');
+}
+function isAllowedCarrier(c) {
+  const names = [normalizeCarrierName(c?.name), normalizeCarrierName(c?.providerName), normalizeCarrierName(c?.title)];
+  return ALLOWED_CARRIER_NAMES.some(a => names.some(n => n.includes(a)));
+}
+function onlyAllowedCouriers(list) { return (list || []).filter(isAllowedCarrier); }
+const NO_ALLOWED_COURIERS_ERROR = 'لا توجد شركات شحن متاحة حالياً من الشركات المعتمدة (SMSA، RedBox، Aramex، J&T) لهذا العنوان. جرّب عنواناً آخر أو تواصل مع الدعم.';
 function guestOwner(req, res, create = false) {
   let token = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
   if (!/^[a-f0-9]{64}$/.test(token || '')) {
@@ -149,9 +169,16 @@ function mount(app, asyncH, applyPricing) {
   app.post('/api/couriers', asyncH(async (req, res) => {
     const row = owned(req, res, req.body?.orderId);
     if (row.state !== 'created' && !row.selected_quote) fail('الطلب غير جاهز لعرض شركات الشحن؛ حدّث حالته.',409);
-    if (row.state !== 'created') return res.json({ ok: true, couriers: row.selected_quote ? [publicQuote(JSON.parse(row.selected_quote))] : JSON.parse(row.quotes).map(publicQuote) });
-    const list = applyPricing(await torod.courierPartners(life.meta(row).provider_order_id, row.warehouse));
-    if (!list.length) fail('لا توجد شركات شحن متاحة لهذا العنوان.');
+    if (row.state !== 'created') {
+      // Resume path: only ever return allowlisted carriers, even for quotes
+      // stored before the allowlist existed.
+      const stored = row.selected_quote ? [JSON.parse(row.selected_quote)] : JSON.parse(row.quotes || '[]');
+      const allowed = onlyAllowedCouriers(stored);
+      if (!allowed.length) fail('شركة الشحن المختارة لهذا الطلب غير متاحة حالياً. ابدأ طلباً جديداً واختر من الشركات المعتمدة: SMSA، RedBox، Aramex، J&T.');
+      return res.json({ ok: true, couriers: allowed.map(publicQuote) });
+    }
+    const list = onlyAllowedCouriers(applyPricing(await torod.courierPartners(life.meta(row).provider_order_id, row.warehouse)));
+    if (!list.length) fail(NO_ALLOWED_COURIERS_ERROR);
     const result = db.prepare("UPDATE customer_orders SET quotes=?,quote_expires=? WHERE id=? AND state='created'").run(JSON.stringify(list), Date.now() + 15 * 60_000, row.id);
     if (!result.changes) fail('تغيّرت حالة الطلب، حدّث الصفحة.', 409);
     const capacity=await wallet.available(row.id);
