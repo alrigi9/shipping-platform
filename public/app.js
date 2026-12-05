@@ -545,7 +545,7 @@ document.getElementById('chatSend').addEventListener('click', chatSend);
 document.getElementById('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') chatSend(); });
 
 // Greeting + "أبغى شحنة" starter chip (chat is the landing page).
-chatMsg('أهلاً بك في منصة الشحن! أقدر أساعدك تصدر بوليصة شحنة في دقائق: تجاوب على أسئلتي، تختار شركة الشحن، تدفع، وتوصلك البوليصة هنا في المحادثة.', 'bot');
+chatMsg('أهلاً بك! أقدر أساعدك تصدر بوليصة شحنة: تجاوب على أسئلتي، تختار شركة الشحن، تدفع، وتوصلك البوليصة هنا في المحادثة.', 'bot');
 renderChips([{ label: 'أبغى شحنة', primary: true, onClick: () => { chatMsg('أبغى شحنة', 'user'); startChatFlow(); } }]);
 
 // ---------- web form: two address options (same as the chat) ----------

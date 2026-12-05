@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>منصة الشحن — بوليصات شحن للأفراد</title>
+<title>بوليصات شحن للأفراد</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f6f8; color: #1a1a1a; }
@@ -59,7 +59,6 @@
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; }
   .small { font-size: 13px; color: #555; }
-  footer { text-align: center; color: #888; font-size: 12px; padding: 20px; }
 
   body.admin-mode main { max-width: 1440px; }
   body.admin-mode #shipmentsBtn { display:none; }
@@ -119,14 +118,14 @@
   .chat-launcher:hover { background:#08563e; }
   .chat-launcher svg { width:27px; height:27px; }
   body.admin-mode .chat-launcher, body.chat-mode .chat-launcher { display:none; }
-  footer { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
+  main { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
   .back-home { min-height:44px; margin-bottom:8px; font-size:14px; }
   @media(max-width:700px) { header { padding:16px; } header h1 { font-size:19px; } header p { font-size:12px; } body.home-mode main { padding-top:18px; } .home-intro { padding:25px 21px; grid-template-columns:1fr; gap:28px; } .home-intro h2 { font-size:30px; } .home-lead { font-size:16px; margin-bottom:20px; } .home-steps { border-inline-start:0; border-top:1px solid #dce6e0; padding:22px 0 0; } .home-steps h3 { margin-bottom:20px; } .home-steps li { padding-bottom:20px; } }
 </style>
 </head>
 <body>
 <header>
-  <a class="brand" href="#/" aria-label="منصة الشحن — الرئيسية"><h1>منصة الشحن</h1><p>شحن للأفراد من عنوانك</p></a>
+  <a class="brand" href="#/" aria-label="الرئيسية"><h1>شحن للأفراد من عنوانك</h1></a>
 </header>
 <div class="banner" id="serviceStatus">المنصة قيد التجهيز للإطلاق.</div>
 
@@ -375,7 +374,6 @@
     </div>
   </section>
 </main>
-<footer>منصة الشحن للأفراد</footer>
 <button class="chat-launcher" id="chatLauncher" type="button" aria-label="فتح المحادثة" aria-controls="view-chat" title="مساعد الشحن">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg>
 </button>
