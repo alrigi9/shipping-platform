@@ -59,14 +59,14 @@ document.addEventListener('pointerdown',e=>{if(!chatPanel.classList.contains('hi
 window.addEventListener('resize',fitChatPanel);
 window.visualViewport?.addEventListener('resize',fitChatPanel);
 window.visualViewport?.addEventListener('scroll',fitChatPanel);
-function showView(name,{navigate=true}={}) {
+function showView(name,{navigate=true,load=true}={}) {
   if(name==='chat')return openChat();
   closeChat(false);
   if(!customerRoutes[name])name='form';
   for(const v of Object.keys(customerRoutes))document.getElementById('view-'+v).classList.toggle('hidden',v!==name);
   if(navigate&&location.hash!==customerRoutes[name])history.pushState(null,'',location.pathname+location.search+customerRoutes[name]);
   if (name !== 'form') hide(document.getElementById('flowCard'));
-  if (name === 'shipments') loadShipments();
+  if (name === 'shipments' && load) loadShipments();
   if (name === 'form' && document.getElementById('citySelect').options.length <= 1) loadFormCities();
   window.scrollTo(0,0);
 }
@@ -644,6 +644,8 @@ async function adminApi(path, opts = {}) {
 function route() {
   const [hashRoute] = window.location.hash.split('?');
   const isAdmin = window.location.hash === '#/admin';
+  if(isAdmin){window.paymentReturnActive=false;document.documentElement.classList.remove('payment-return');hide(document.getElementById('paymentReturn'));}
+  if(window.paymentReturnActive){hide(document.getElementById('view-form'));show(document.getElementById('paymentReturn'));return;}
   document.body.classList.toggle('admin-mode', isAdmin);
   document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
   if (isAdmin) {
@@ -761,16 +763,8 @@ api('/api/health').then(h => {
   banner.classList.toggle('hidden', h.ready === true);
 }).catch(() => {});
 async function loadPendingOrders() {
-  if(location.hash.startsWith('#/admin'))return;
-  try{
-    await sessionReady;
-    if(location.hash.startsWith('#/admin'))return;
-    const returning=new URLSearchParams(location.search).get('order');
-    if(returning){
-      // Fetch the owned order directly, including orders outside the first history page.
-      try{await api('/api/orders/'+encodeURIComponent(returning));await api('/api/orders/'+encodeURIComponent(returning)+'/sync',{method:'POST',body:'{}'});}catch{}
-      if(!location.hash.startsWith('#/admin'))showView('shipments');
-    }else if(location.hash===customerRoutes.shipments)loadShipments();
-  }catch{}
+  if(location.hash.startsWith('#/admin')||window.paymentReturnActive)return;
+  await sessionReady;
+  if(!location.hash.startsWith('#/admin')&&location.hash===customerRoutes.shipments)loadShipments();
 }
 loadPendingOrders();

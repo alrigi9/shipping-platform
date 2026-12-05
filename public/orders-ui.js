@@ -13,12 +13,13 @@ function action(box,label,fn){const b=document.createElement('button');b.classNa
 function table(parent,headers,rows){const wrap=document.createElement('div');wrap.className='table-scroll';const t=document.createElement('table');t.className='admin-table';const head=document.createElement('tr');for(const name of headers){const th=document.createElement('th');th.textContent=name;head.appendChild(th);}const thead=document.createElement('thead');thead.appendChild(head);t.appendChild(thead);const body=document.createElement('tbody');for(const values of rows){const tr=document.createElement('tr');for(const value of values)cell(tr,value);body.appendChild(tr);}t.appendChild(body);wrap.appendChild(t);parent.appendChild(wrap);}
 function heading(parent,text){const h=document.createElement('h4');h.textContent=text;parent.appendChild(h);}
 function adoptOrder(order){Object.assign(state,{orderId:order.id,orderNumber:order.orderNumber,order:order.order,selected:order.selected,paymentId:order.paymentId||order.invoiceId,gateway:'moyasar'});saveFlow();}
-async function customerPay(order,renew=false){
+async function customerPay(order,renew=false,sameTab=false){
   adoptOrder(order);
   const result=await api('/api/invoices/moyasar',{method:'POST',body:JSON.stringify({orderId:order.id,courierPartnerId:order.selected?.partnerId,renew,previousInvoiceId:order.lifecycle.invoiceId})});
-  if(result.alreadyPaid||result.alreadyShipped)return renderCustomerOrders();
+  if(result.alreadyPaid||result.alreadyShipped){if(sameTab)return finishPaymentReturn(await api('/api/orders/'+encodeURIComponent(order.id)));return renderCustomerOrders();}
   if(result.requiresReview||!safeUrl(result.url))throw new Error(result.message||'لا يوجد رابط دفع متاح؛ حدّث حالة الطلب.');
   state.paymentId=result.id;saveFlow();
+  if(sameTab){location.assign(safeUrl(result.url));return;}
   const link=document.createElement('a');link.href=safeUrl(result.url);link.target='_blank';link.rel='noopener noreferrer';link.textContent='فتح صفحة دفع الطلب '+order.orderNumber;
   document.getElementById('shipmentsList').prepend(link);window.open(safeUrl(result.url),'_blank','noopener,noreferrer');
 }
@@ -92,7 +93,7 @@ function orderCard(order,isAdmin=false){
   return card;
 }
 let customerOrdersPage=1;
-async function renderCustomerOrders(){const box=document.getElementById('shipmentsList'),opened=new Set([...box.querySelectorAll('details[open]')].map(e=>e.dataset.orderId));try{const r=await api('/api/orders?page='+customerOrdersPage);box.replaceChildren();if(!r.orders.length){box.textContent='لا توجد طلبات أو شحنات بعد.';return;}for(const o of r.orders){const card=orderCard(o);card.open=opened.has(o.id)||new URLSearchParams(location.search).get('order')===o.id;box.appendChild(card);}const pager=document.createElement('div');pager.className='pagination';action(pager,'السابق',async()=>{customerOrdersPage--;await renderCustomerOrders();}).disabled=r.page<=1;const label=document.createElement('span');label.textContent='صفحة '+r.page+' — '+r.total+' طلب';pager.appendChild(label);action(pager,'التالي',async()=>{customerOrdersPage++;await renderCustomerOrders();}).disabled=r.page*50>=r.total;box.appendChild(pager);}catch(e){box.textContent=e.message;}}
+async function renderCustomerOrders(){const box=document.getElementById('shipmentsList'),opened=new Set([...box.querySelectorAll('details[open]')].map(e=>e.dataset.orderId));try{const selected=new URLSearchParams(location.search).get('order');if(selected){const order=await api('/api/orders/'+encodeURIComponent(selected));const card=orderCard(order);card.open=true;box.replaceChildren(card);return;}const r=await api('/api/orders?page='+customerOrdersPage);box.replaceChildren();if(!r.orders.length){box.textContent='لا توجد طلبات أو شحنات بعد.';return;}for(const o of r.orders){const card=orderCard(o);card.open=opened.has(o.id)||new URLSearchParams(location.search).get('order')===o.id;box.appendChild(card);}const pager=document.createElement('div');pager.className='pagination';action(pager,'السابق',async()=>{customerOrdersPage--;await renderCustomerOrders();}).disabled=r.page<=1;const label=document.createElement('span');label.textContent='صفحة '+r.page+' — '+r.total+' طلب';pager.appendChild(label);action(pager,'التالي',async()=>{customerOrdersPage++;await renderCustomerOrders();}).disabled=r.page*50>=r.total;box.appendChild(pager);}catch(e){box.textContent=e.message;}}
 let allOrdersPage=1;
 async function loadAllAdminOrders(){
   const box=document.getElementById('allOrdersList'),opened=new Set([...box.querySelectorAll('details[open]')].map(e=>e.dataset.orderId));

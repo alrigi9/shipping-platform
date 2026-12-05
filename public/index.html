@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>بوليصات شحن للأفراد</title>
+<script src="/payment-return.js"></script>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f6f8; color: #1a1a1a; }
@@ -56,6 +57,15 @@
   .ship { border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-top: 8px; font-size: 14px; }
   .ship a { color: #0b6e4f; }
   .hidden { display: none !important; }
+  html.payment-return #view-form,html.payment-return #view-shipments,html.payment-return #flowCard,html.payment-return #chatLauncher { display:none !important; }
+  html.payment-return #paymentReturn { display:block !important; }
+  .payment-return-card { text-align:center; padding:32px 20px; }
+  .payment-return-card h2 { margin-top:0; }
+  .payment-return-card p { line-height:1.8; }
+  .payment-return-card button { margin-top:12px; min-height:48px; }
+  .payment-return-card[aria-busy="true"]::before { content:""; display:block; width:32px; height:32px; margin:0 auto 20px; border:4px solid #dcece5; border-top-color:#0b6e4f; border-radius:50%; animation:payment-spin 1s linear infinite; }
+  @keyframes payment-spin { to { transform:rotate(360deg); } }
+  @media(prefers-reduced-motion:reduce){ .payment-return-card[aria-busy="true"]::before { animation:none; } }
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; }
   .small { font-size: 13px; color: #555; }
@@ -172,6 +182,11 @@
 <div class="banner" id="serviceStatus">المنصة قيد التجهيز للإطلاق.</div>
 
 <main>
+  <section id="paymentReturn" class="card payment-return-card hidden" aria-busy="true" aria-labelledby="paymentReturnTitle">
+    <div role="status" aria-live="polite"><h2 id="paymentReturnTitle">جاري تأكيد الدفع</h2>
+    <p id="paymentReturnMessage">نتحقق من نتيجة الدفع ونجهّز طلبك. لا تدفع مرة أخرى ولا تنشئ طلبًا جديدًا.</p></div>
+    <div id="paymentReturnActions"></div>
+  </section>
   <!-- ============ Shipment form (primary flow) ============ -->
   <section id="view-form">
     <div class="card">
