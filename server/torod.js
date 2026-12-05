@@ -52,6 +52,7 @@ async function torodRaw(method, endpoint, { fields, token } = {}) {
     const msg = (json && (json.message || JSON.stringify(json.errors || json))) || text.slice(0, 500);
     const err = new Error(`Torod ${method} ${endpoint} -> HTTP ${res.status}: ${msg}`);
     err.status = res.status;
+    err.definitiveRejection = [400,401,403,404,405,415,422].includes(res.status);
     err.body = json || text;
     throw err;
   }
@@ -115,8 +116,9 @@ async function createPickupAddress(sender) {
 }
 
 /** Create a Torod order. `o` uses the frontend field names; maps to Postman fields. */
-async function createOrder(o) {
-  const referenceId = reserveOrderNumber();
+async function createOrder(o, reservedNumber) {
+  const referenceId = reservedNumber || reserveOrderNumber();
+  if (!/^sh[0-9]{10}$/.test(referenceId)) throw new Error('رقم الطلب غير صالح.');
   const phone = String(o.recipientPhone || '').replace(/^0/, '966');
   const json = await authed('POST', 'order/create', {
     name: o.recipientName,
@@ -183,6 +185,7 @@ async function shipOrder(orderId, warehouse, courierPartnerId, type = 'normal') 
   });
   const d = json?.data || {};
   return {
+    shipmentId: d.shipment_id == null ? null : String(d.shipment_id),
     trackingId: String(d.tracking_id || ''),
     awsLabel: d.aws_label || '',
     trackingUrl: d.tracking_url || '',
@@ -362,6 +365,20 @@ async function quoteWithoutOrder(input) {
   return json.data.map(c => ({id:c.id,partnerId:c.id,providerName:c.name||c.title,name:c.title_arabic||c.name||c.title,rate:Number(c.rate),days:parseDays(c.approximate_delivery_time),deliveryTime:c.approximate_delivery_time||''}));
 }
 
+// A missing record is not proof that an ambiguous write failed.
+async function findOrder(providerId, reference) {
+  const seen=new Set();
+  for(let page=1;page<=100;page++) {
+    const json=await authed('GET','order/list?page='+page);
+    if(!Array.isArray(json?.data)) throw new Error('رد متابعة الطلب غير صالح.');
+    const matches=json.data.filter(o=>(providerId && String(o.order_id)===String(providerId)) || (reference && [o.order_id,o.reference_id].some(v=>String(v)===reference)));
+    if(matches.length>1) throw new Error('أكثر من طلب يطابق المرجع؛ يلزم مراجعة.');
+    if(matches.length)return matches[0];
+    for(const o of json.data){if(seen.has(String(o.order_id)))throw new Error('تعذر إكمال صفحات متابعة الطلب.');seen.add(String(o.order_id));}
+    if(json.data.length<10)return null;
+  }
+  throw new Error('تعذر العثور على الطلب ضمن صفحات المتابعة المتاحة.');
+}
 async function getWalletBalance() {
   const json = await authed('GET', 'get-wallet-balance');
   return json?.data ?? json;
@@ -380,6 +397,7 @@ module.exports = {
   getToken,
   createPickupAddress,
   createOrder,
+  findOrder,
   courierPartners,
   shipOrder,
   getCities,

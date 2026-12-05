@@ -89,6 +89,8 @@ app.get('/api/address/lookup', asyncH(async (req, res) => {
 }));
 
 require('./checkout').mount(app, asyncH, applyPricing);
+app.use('/api/webhooks',limit(120,60_000,600));
+require('./lifecycle-routes').publicRoutes(app,asyncH);
 
 // ---------- Admin API ----------
 app.get('/api/admin/status', (req, res) => res.json({ ok: true, hasPassword: admin.hasPassword(), mode: gw.APP_MODE }));
@@ -118,6 +120,7 @@ app.post('/api/admin/logout', (req, res) => {
 });
 
 app.use('/api/admin', admin.requireSession);
+require('./lifecycle-routes').adminRoutes(app,asyncH);
 
 app.post('/api/admin/change-password', asyncH(async (req, res) => {
   await admin.changePassword(req.body?.currentPassword, req.body?.newPassword);
@@ -178,11 +181,18 @@ app.get('/api/admin/shipments',(req,res)=>{
   const args=[term,term,term,term,term];
   const rows=db.prepare(`SELECT s.*,f.details financial,o.details customer,o.state order_state FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id LEFT JOIN customer_orders o ON o.id=s.order_id WHERE ${where} ORDER BY s.id DESC LIMIT 50 OFFSET ?`).all(...args,(page-1)*50);
   const total=db.prepare(`SELECT count(*) n FROM shipments s LEFT JOIN customer_orders o ON o.id=s.order_id WHERE ${where}`).get(...args).n;
-  const totals=db.prepare(`SELECT count(*) count, sum(s.price_sar) sales, sum(json_extract(f.details,'$.costSar')) costs, sum(json_extract(f.details,'$.feeSar')) fees, sum(json_extract(f.details,'$.profitSar')) profits, sum(CASE WHEN json_extract(f.details,'$.profitSar') IS NULL THEN 1 ELSE 0 END) unknown FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id`).get();
-  res.json({ok:true,page,total,totals,shipments:rows.map(({financial,customer,...s})=>({...s,order_number:(customer?JSON.parse(customer).orderNumber:null)||s.order_id,financial:financial?JSON.parse(financial):null,sender:customer?JSON.parse(customer).sender:null}))});
+  const refundJoin="LEFT JOIN payment_transactions pt ON pt.id=json_extract(o.result,'$.paymentTransactionId')";
+  const totals=db.prepare(`SELECT count(*) count, sum(s.price_sar) sales, sum(COALESCE(pt.refunded,0))/100.0 refunds, sum(s.price_sar-COALESCE(pt.refunded,0)/100.0) net_sales, sum(json_extract(f.details,'$.costSar')) costs, sum(json_extract(f.details,'$.feeSar')) fees, sum(json_extract(f.details,'$.profitSar')-COALESCE(pt.refunded,0)/100.0) profits, sum(CASE WHEN json_extract(f.details,'$.profitSar') IS NULL THEN 1 ELSE 0 END) unknown FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id LEFT JOIN customer_orders o ON o.id=s.order_id ${refundJoin}`).get();
+  res.json({ok:true,page,total,totals,shipments:rows.map(({financial,customer,...s})=>{
+    const order=db.prepare('SELECT result FROM customer_orders WHERE id=?').get(s.order_id);
+    const result=order?.result?JSON.parse(order.result):null;
+    const transaction=result?.paymentTransactionId?db.prepare('SELECT refunded FROM payment_transactions WHERE id=?').get(result.paymentTransactionId):null;
+    const refundSar=(transaction?.refunded||0)/100, f=financial?JSON.parse(financial):null;
+    return {...s,order_number:(customer?JSON.parse(customer).orderNumber:null)||s.order_id,refund_sar:refundSar,net_sale_sar:s.price_sar-refundSar,financial:f?{...f,profitSar:f.profitSar==null?null:Math.round((f.profitSar-refundSar)*100)/100}:null,sender:customer?JSON.parse(customer).sender:null};
+  })});
 });
 app.get('/api/admin/orders/review',(req,res)=>{
-  const rows=db.prepare(`SELECT o.id,json_extract(o.details,'$.orderNumber') order_number,o.state,o.gateway,o.payment_id,o.created_at,p.status payment_status FROM customer_orders o LEFT JOIN payments p ON p.id=o.payment_id WHERE o.state IN ('payment_creating','shipping') OR (o.state='awaiting_payment' AND p.status IN ('failed','declined','expired','canceled','cancelled','refunded','voided','abandoned','timedout')) ORDER BY o.created_at DESC LIMIT 100`).all();
+  const rows=db.prepare(`SELECT o.id,json_extract(o.details,'$.orderNumber') order_number,o.state,o.gateway,o.payment_id,o.created_at,p.status payment_status FROM customer_orders o LEFT JOIN payments p ON p.id=o.payment_id WHERE o.state IN ('payment_creating','shipping','order_creation_failed','order_creation_unknown','order_review','payment_review','shipping_failed','shipping_unknown','shipping_price_changed','refund_requested','refund_processing','refund_unknown','cancellation_pending') OR (o.state='awaiting_payment' AND p.status IN ('failed','declined','expired','canceled','cancelled','refunded','voided','abandoned','timedout')) ORDER BY o.created_at DESC LIMIT 100`).all();
   res.json({ok:true,orders:rows});
 });
 

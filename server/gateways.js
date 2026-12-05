@@ -79,18 +79,18 @@ async function moyasarFetch(path, { method = 'GET', body } = {}) {
 }
 
 /** Create a Moyasar invoice. amountSar in SAR (converted to halalas). */
-async function createMoyasarInvoice({ orderId, amountSar, description }) {
+async function createMoyasarInvoice({ orderId, amountSar, description, attemptId }) {
   const amount = Math.round(Number(amountSar) * 100); // halalas
   const json = await moyasarFetch('/invoices', {
     method: 'POST',
-    body: { amount, currency: 'SAR', description: description || `Shipment ${orderId}`, metadata: {order_id:String(orderId)} },
+    body: { amount, currency: 'SAR', description: description || `Shipment ${orderId}`, metadata: {order_id:String(orderId),attempt_id:attemptId||''}, expired_at:new Date(Date.now()+30*60_000).toISOString(), success_url:(process.env.PUBLIC_ORIGIN||'https://shipping.187.7.21.129.sslip.io').replace(/\/$/,'')+'/?order='+encodeURIComponent(orderId), back_url:(process.env.PUBLIC_ORIGIN||'https://shipping.187.7.21.129.sslip.io').replace(/\/$/,'')+'/?order='+encodeURIComponent(orderId) },
   });
   if (!json || typeof json.id !== 'string' || !json.id || typeof json.url !== 'string') throw new Error('لم يرجع مزود الدفع رابطًا ورقمًا صالحين؛ يحتاج الطلب مراجعة.');
   db.prepare(
     `INSERT INTO payments (id, gateway, order_id, amount_sar, status) VALUES (?, 'moyasar', ?, ?, 'initiated')
      ON CONFLICT(id) DO UPDATE SET status = 'initiated', updated_at = datetime('now')`
   ).run(String(json.id), String(orderId), Number(amountSar));
-  return { id: String(json.id), url: json.url, status: json.status, amountFormat: json.amount_format };
+  return { id: String(json.id), url: json.url, status: json.status, amountFormat: json.amount_format, raw:json };
 }
 
 async function getMoyasarInvoice(id) {
@@ -100,6 +100,20 @@ async function getMoyasarInvoice(id) {
   return { id: String(json.id), status, url: json.url, amountFormat: json.amount_format, raw: json };
 }
 
+async function cancelInvoice(id) { return moyasarFetch('/invoices/'+encodeURIComponent(id)+'/cancel',{method:'PUT'}); }
+async function getPayment(id) { return moyasarFetch('/payments/'+encodeURIComponent(id)); }
+async function refundPayment(id, amount) { return moyasarFetch('/payments/'+encodeURIComponent(id)+'/refund',{method:'POST',body:{amount}}); }
+async function findInvoice(orderId,attemptId) {
+  for(let page=1;page<=100;page++){
+    const result=await moyasarFetch('/invoices?page='+page);
+    if(!Array.isArray(result?.invoices))throw new Error('تعذر قراءة قائمة الفواتير.');
+    const matches=result.invoices.filter(i=>i.metadata?.order_id===orderId&&i.metadata?.attempt_id===attemptId);
+    if(matches.length>1)throw new Error('توجد فواتير متكررة؛ راجع حساب الدفع.');
+    if(matches.length)return matches[0];
+    if(!result.meta?.next_page)return null;
+  }
+  throw new Error('تعذر إكمال البحث عن الفاتورة.');
+}
 module.exports = {
   APP_MODE,
   IS_TEST,
@@ -109,4 +123,5 @@ module.exports = {
   moyasarConfig,
   createMoyasarInvoice,
   getMoyasarInvoice,
+  cancelInvoice, getPayment, refundPayment, findInvoice,
 };

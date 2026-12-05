@@ -118,6 +118,41 @@ CREATE TABLE IF NOT EXISTS order_numbers (
   created_at TEXT DEFAULT (datetime('now'))
 );`);
 
+// Additive lifecycle records; old orders and provider identifiers stay intact.
+db.exec(`
+CREATE TABLE IF NOT EXISTS checkout_meta (
+  order_id TEXT PRIMARY KEY, owner_hash TEXT NOT NULL, request_key TEXT,
+  body_hash TEXT, provider_order_id TEXT,
+  payment_state TEXT NOT NULL DEFAULT 'unpaid', shipping_state TEXT NOT NULL DEFAULT 'not_created',
+  last_error TEXT, last_sync TEXT, review_cost REAL, cancel_requested INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(owner_hash,request_key)
+);
+CREATE TABLE IF NOT EXISTS invoice_attempts (
+  attempt_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, invoice_id TEXT UNIQUE,
+  status TEXT NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'SAR',
+  url TEXT, expired_at TEXT, created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS invoice_attempts_order ON invoice_attempts(order_id);
+CREATE TABLE IF NOT EXISTS payment_transactions (
+  id TEXT PRIMARY KEY, invoice_id TEXT NOT NULL, order_id TEXT NOT NULL,
+  status TEXT NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL,
+  refunded INTEGER NOT NULL DEFAULT 0, fee INTEGER, network TEXT, reference_number TEXT,
+  message TEXT, created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS payment_transactions_order ON payment_transactions(order_id);
+CREATE TABLE IF NOT EXISTS order_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL, type TEXT NOT NULL,
+  actor TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}', created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS order_events_order ON order_events(order_id,id);
+CREATE TABLE IF NOT EXISTS order_locks (order_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS refund_requests (
+  id TEXT PRIMARY KEY, order_id TEXT NOT NULL, payment_id TEXT NOT NULL, amount INTEGER NOT NULL,
+  prior_refunded INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now'))
+);
+`);
+
 // ---- settings helpers (defaults match the tested prototype) ----
 const DEFAULT_SETTINGS = {
   margin_type: 'percent',

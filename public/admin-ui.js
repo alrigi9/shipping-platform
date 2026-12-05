@@ -17,7 +17,7 @@ function cell(row, value, detail) {
 async function loadAdminShipments() {
   const r=await adminApi('/api/admin/shipments?page='+adminState.page+'&search='+encodeURIComponent(document.getElementById('shipmentSearch').value));
   const totals=document.getElementById('financeTotals');totals.replaceChildren();
-  for(const [title,value] of [['إجمالي المبيعات',r.totals.sales],['تكلفة الشحن المعروفة',r.totals.costs],['رسوم الدفع المعروفة',r.totals.fees],['الربح التقديري المعروف',r.totals.profits]]){
+  for(const [title,value] of [['صافي المبيعات بعد الاسترداد',r.totals.net_sales],['تكلفة الشحن المعروفة',r.totals.costs],['رسوم الدفع المعروفة',r.totals.fees],['الربح التقديري المعروف',r.totals.profits]]){
     const box=document.createElement('div');box.innerHTML=safeHtml`<span class="small">${title}</span><strong>${money(value)} <small>ر.س</small></strong>`;totals.appendChild(box);
   }
   if(r.totals.unknown){const note=document.createElement('p');note.className='hint';note.textContent=`${r.totals.unknown} شحنة لا تتوفر بيانات ربحها، وليست ضمن الربح المعروض.`;totals.appendChild(note);}
@@ -25,14 +25,14 @@ async function loadAdminShipments() {
   for(const s of r.shipments){
     const tr=document.createElement('tr'),f=s.financial;
     cell(tr,s.order_number||s.order_id,s.created_at);cell(tr,s.courier_name,s.tracking_id);cell(tr,s.sender?.name,s.sender?.phone);cell(tr,s.recipient_name,s.recipient_phone);
-    cell(tr,money(f?.costSar));cell(tr,money(s.price_sar));cell(tr,networkNames[f?.network]||f?.network||'غير معروف');
+    cell(tr,money(f?.costSar));cell(tr,money(s.price_sar));cell(tr,money(s.refund_sar));cell(tr,money(s.net_sale_sar));cell(tr,networkNames[f?.network]||f?.network||'غير معروف');
     cell(tr,f?.percent==null?'—':`${f.percent}% + ${money(f.fixed)} ر.س`);
     cell(tr,money(f?.feeSar),f?.feeSource==='provider_estimate'?'تقدير ميسر':f?.feeSource==='configured_estimate'?'حسب الإعدادات':'غير متوفر');
     cell(tr,money(f?.profitSar));const last=cell(tr,s.status);
     if(s.aws_label){const download=document.createElement('button');download.className='view-link';download.textContent='معاينة البوليصة';download.addEventListener('click',adminTask(async()=>{const response=await fetch('/api/admin/shipments/'+encodeURIComponent(s.order_id)+'/label',{headers:adminHeaders()});if(!response.ok){const error=await response.json();throw new Error(error.error||'تعذر تحميل البوليصة.');}const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download='waybill.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}));last.appendChild(download);}
     rows.appendChild(tr);
   }
-  if(!r.shipments.length){const tr=document.createElement('tr');cell(tr,'لا توجد شحنات مطابقة.').colSpan=11;rows.appendChild(tr);}
+  if(!r.shipments.length){const tr=document.createElement('tr');cell(tr,'لا توجد شحنات مطابقة.').colSpan=13;rows.appendChild(tr);}
   document.getElementById('shipmentsPage').textContent=`صفحة ${r.page} — ${r.total} شحنة`;
   document.getElementById('shipmentsPrev').disabled=r.page<=1;document.getElementById('shipmentsNext').disabled=r.page*50>=r.total;
   const pending=await adminApi('/api/admin/orders/review'),box=document.getElementById('reviewOrders');box.replaceChildren();

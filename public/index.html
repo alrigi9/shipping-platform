@@ -86,11 +86,20 @@
   .check-label { display:flex; align-items:center; gap:8px; font-weight:400; }
   #adminGate { max-width:420px; margin:30px auto; } #reviewOrders .ship { background:#fffaf0; }
   @media(max-width:760px) { .admin-layout { grid-template-columns:1fr; gap:16px; } .admin-nav { position:static; display:flex; flex-wrap:wrap; gap:5px; padding:8px; } .admin-nav .nav-title { width:100%; padding:5px; } .nav-item { width:auto; flex:1; white-space:nowrap; font-size:13px; padding:10px; } .nav-bottom { display:flex; width:100%; margin:0; padding:5px 0 0; } .finance-totals { grid-template-columns:repeat(2,minmax(0,1fr)); } .settings-grid { grid-template-columns:1fr; } .rates-form { grid-template-columns:repeat(2,minmax(0,1fr)); } .admin-content h2 { font-size:21px; } .settings-box { padding:12px; } }
+
+  .order-card { border:1px solid #dce6e0; border-radius:10px; padding:14px; margin:12px 0; background:#fff; min-width:0; }
+  .order-card summary { cursor:pointer; display:flex; justify-content:space-between; gap:12px; align-items:center; font-weight:700; }
+  .order-status { font-size:12px; padding:5px 9px; border-radius:6px; background:#eaf6f0; color:#205a40; }
+  .order-data { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:14px 0; } .order-data div { background:#f7f9f8; padding:10px; border-radius:6px; overflow-wrap:anywhere; } .order-data span { display:block; color:#697a71; font-size:12px; margin-bottom:5px; }
+  .order-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; } .order-actions button,.order-actions a { font-size:14px; }
+  .order-history { padding-inline-start:20px; font-size:13px; line-height:1.7; } .order-history li { margin:7px 0; }
+  .order-card p { overflow-wrap:anywhere; } .order-card input { margin:5px 0; }
+  @media(max-width:760px){ #allOrdersSearch { flex-wrap:wrap; } #allOrdersSearch select { width:100%; } .order-card { padding:10px; } .order-data { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
 <header>
-  <button class="hdr-btn" id="shipmentsBtn">شحناتي</button>
+  <button class="hdr-btn" id="shipmentsBtn">طلباتي وشحناتي</button>
   <h1>منصة الشحن</h1>
   <p>بوليصات شحن للأفراد — الدفع مسبق فقط</p>
 </header>
@@ -197,7 +206,7 @@
   <section id="view-shipments" class="hidden">
     <div class="card">
       <button class="view-link" id="backToChatBtn2">← رجوع للمحادثة</button>
-      <h2 style="margin-top:0">شحناتي</h2>
+      <h2 style="margin-top:0">طلباتي وشحناتي</h2>
       <button class="secondary" id="refreshShipments">تحديث القائمة</button>
       <div id="shipmentsList"></div>
     </div>
@@ -258,10 +267,13 @@
           <section data-admin-panel="shipments">
             <div class="section-heading"><div><h2>الشحنات</h2><p class="small">متابعة الشحنات وتكلفتها وعائدها في مكان واحد.</p></div><button class="secondary" id="adminRefreshShipments">تحديث</button></div>
             <div id="financeTotals" class="finance-totals"></div>
-            <p class="hint">الربح تقديري بعد تكلفة الشحن ورسوم الدفع، وقبل المصروفات الأخرى. رسوم ميسر المقدمة عبر API تقديرية أيضًا؛ طابقها مع كشف التسوية. الأرقام غير المتوفرة تظهر بشرطة.</p>
+            <p class="hint">الربح تقديري بعد تكلفة الشحن ورسوم الدفع، وقبل المصروفات الأخرى. رسوم ميسر المقدمة عبر API تقديرية أيضًا؛ طابقها مع كشف التسوية. الأرقام غير المتوفرة تظهر بشرطة. الربح المعروض يخصم الاسترداد من العملية التي موّلت الشحنة؛ تكاليف الناقل ورسوم الدفع تبقى تقديرية حتى التسوية.</p>
             <form id="shipmentSearchForm" class="search-row"><input id="shipmentSearch" aria-label="بحث الشحنات" placeholder="رقم الطلب، التتبع، المستلم أو الشركة"><button class="secondary">بحث</button></form>
-            <div class="table-scroll"><table class="admin-table"><thead><tr><th>الطلب / التاريخ</th><th>شركة الشحن / التتبع</th><th>المرسل</th><th>المستلم</th><th>التكلفة</th><th>البيع</th><th>شبكة الدفع</th><th>النسبة / الثابت</th><th>رسوم ميسر</th><th>الربح التقديري</th><th>الحالة</th></tr></thead><tbody id="adminShipmentsRows"></tbody></table></div>
+            <div class="table-scroll"><table class="admin-table"><thead><tr><th>الطلب / التاريخ</th><th>شركة الشحن / التتبع</th><th>المرسل</th><th>المستلم</th><th>التكلفة</th><th>البيع</th><th>المسترد</th><th>صافي البيع</th><th>شبكة الدفع</th><th>النسبة / الثابت</th><th>رسوم ميسر</th><th>الربح التقديري</th><th>الحالة</th></tr></thead><tbody id="adminShipmentsRows"></tbody></table></div>
             <div class="pagination"><button class="secondary" id="shipmentsPrev">السابق</button><span id="shipmentsPage"></span><button class="secondary" id="shipmentsNext">التالي</button></div>
+            <div class="section-heading"><h3>جميع الطلبات ومحاولات الدفع</h3><button class="secondary" id="refreshAllOrders">تحديث الطلبات</button></div>
+            <form id="allOrdersSearch" class="search-row"><input id="allOrderQuery" placeholder="رقم الطلب، الفاتورة، عملية ميسر أو التتبع" aria-label="بحث كل الطلبات"><select id="allOrderStatus" aria-label="حالة الطلب"><option value="">كل الحالات</option></select><button class="secondary">بحث</button></form>
+            <div id="allOrdersList"></div><div class="pagination"><button class="secondary" id="allOrdersPrev">السابق</button><span id="allOrdersPage"></span><button class="secondary" id="allOrdersNext">التالي</button></div>
             <h3>طلبات تحتاج متابعة</h3><p class="hint">الطلبات المعلقة أو المدفوعات غير المكتملة. راجعها لدى المزود قبل أي محاولة دفع أو إصدار جديدة.</p><div id="reviewOrders"></div>
           </section>
           <section data-admin-panel="torod" class="hidden">
@@ -272,7 +284,7 @@
               <label for="torodClientSecret">Client Secret</label><input id="torodClientSecret" type="password" autocomplete="new-password">
               <button class="primary" id="saveTorodBtn">حفظ والتحقق من الربط</button>
               <div class="action-row"><button class="secondary" id="saveTorodUnverifiedBtn">حفظ بدون تحقق</button><button class="secondary" id="clearTorodBtn">حذف المفاتيح</button></div>
-              <h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button><h3>محفظة طرود</h3><button class="secondary" id="walletBtn">عرض الرصيد</button><div id="walletBox" class="small"></div>
+              <h3>تحديثات الشحن</h3><p class="hint">أضف رابط إشعارات الشحن في حساب المزود لتحديث الحالة. التحقق يستخدم مفتاح الربط السري، مع إعادة قراءة الحالة من API.</p><input id="shippingWebhookUrl" readonly aria-label="رابط إشعارات الشحن"><h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button><h3>محفظة طرود</h3><button class="secondary" id="walletBtn">عرض الرصيد</button><div id="walletBox" class="small"></div>
             </div><div class="settings-box">
               <h3>التسعير الافتراضي</h3><p class="hint">يُطبق على الشركات التي لم تخصص لها قاعدة تسعير.</p>
               <label for="setMargin">الهامش (%)</label><input id="setMargin" type="number" min="0" step="0.01">
@@ -301,6 +313,7 @@
               <button class="primary" id="saveMoyasarBtn">حفظ والتحقق من الربط</button>
               <div class="action-row"><button class="secondary" id="saveMoyasarUnverifiedBtn">حفظ بدون تحقق</button><button class="secondary" id="clearMoyasarBtn">حذف المفاتيح</button></div>
             </div><div class="settings-box">
+              <h3>تحديثات الدفع التلقائية</h3><p class="hint">أضف الرابط والسر في إعدادات Webhooks لدى ميسر واختر أحداث الدفع والاسترداد. المتابعة الدورية تعمل أيضًا عند ضبط مفاتيح المزودين.</p><input id="moyasarWebhookUrl" readonly aria-label="رابط إشعارات ميسر"><button class="secondary" type="button" id="webhookSecretBtn">إنشاء / تغيير سر الإشعارات</button><input id="webhookSecretValue" type="password" readonly aria-label="سر إشعارات ميسر"><p id="webhookVerification" class="small"></p><button class="secondary" type="button" id="refreshWebhooksBtn">تحديث رمز التحقق</button>
               <h3>رسوم الدفع</h3><p class="hint">لكل عملية: نسبة من مبلغ البيع + مبلغ ثابت. اترك الحقلين فارغين إذا لم تعرف الرسم؛ لا يُفترض أنه صفر. الرسوم لا تُضاف تلقائيًا إلى سعر العميل.</p>
               <form id="feesForm"><div id="feeFields"></div>
                 <label class="check-label"><input id="feeTaxIncluded" type="checkbox" checked> الرسوم المدخلة شاملة ضريبة الخدمة</label>
@@ -317,5 +330,6 @@
 <footer>منصة الشحن للأفراد</footer>
 <script src="/app.js"></script>
 <script src="/admin-ui.js"></script>
+<script src="/orders-ui.js"></script>
 </body>
 </html>

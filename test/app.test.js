@@ -19,7 +19,7 @@ async function request(route, body, headers = {}) {
   await ready;
   return fetch(`http://127.0.0.1:${server.address().port}${route}`, {
     ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
-    headers: { 'Content-Type': 'application/json', ...headers },
+    headers: { 'Content-Type': 'application/json', ...(route==='/api/orders'&&body!==undefined?{'Idempotency-Key':require('node:crypto').randomUUID()}:{}), ...headers },
   });
 }
 after(async () => {
@@ -108,11 +108,11 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
         if(rejectPayment)return new Response(JSON.stringify({message:'invalid request'}),{status:422});
         if(ambiguousPayment)throw new Error('provider timeout');
         const id = 'payment-' + ++paymentSeq;
-        const value = { id, status: 'initiated', amount: fields.amount, currency: fields.currency, url: 'https://payments.example/' + id };
+        const value = { id, payments:[], status: 'initiated', amount: fields.amount, currency: fields.currency, url: 'https://payments.example/' + id };
         invoices.set(id, value); return response(value);
       }
       const value = invoices.get(u.pathname.split('/').pop());
-      if (value) return response(value);
+      if (value) {if(value.status==='paid')value.payments=[{id:'tx-'+value.id,invoice_id:value.id,status:'paid',amount:value.amount,currency:value.currency,refunded:0}];return response(value);}
     }
     throw new Error('Unexpected external request in isolated test: ' + u.pathname);
   };
@@ -151,11 +151,11 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal((await request('/api/shipments')).status, 200);
     const shipBody = { orderId: id, courierPartnerId: 7, gateway: 'moyasar', paymentId: pay.id, warehouse: 'ATTACKER', recipientName: '<img src=x onerror=alert(1)>', quotedPriceSar: 0.01 };
     assert.equal((await request('/api/ship', shipBody)).status, 404);
-    assert.equal((await request('/api/ship', shipBody, headers)).status, 400);
+    assert.equal((await request('/api/ship', shipBody, headers)).status, 409);
     const invoice = invoices.get(pay.id); invoice.status = 'paid'; invoice.currency = 'USD';
-    assert.equal((await request('/api/ship', shipBody, headers)).status, 400);
+    assert.equal((await request('/api/ship', shipBody, headers)).status, 409);
     invoice.currency = 'SAR'; invoice.amount = 1;
-    assert.equal((await request('/api/ship', shipBody, headers)).status, 400);
+    assert.equal((await request('/api/ship', shipBody, headers)).status, 409);
     invoice.amount = 2240;
     const raced = await Promise.all([request('/api/ship', shipBody, headers), request('/api/ship', shipBody, headers)]);
     assert.deepEqual(raced.map(r => r.status).sort(), [200, 409]);
@@ -181,10 +181,10 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     const secondPay=await (await request('/api/invoices/moyasar',{orderId:id2,courierPartnerId:7},h2)).json();
     invoices.get(secondPay.id).status='expired';
     const terminal=await (await request('/api/invoices/moyasar',{orderId:id2,courierPartnerId:7},h2)).json();
-    assert.equal(terminal.requiresReview,true);
+    assert.equal(terminal.canRenew,true);
     assert.equal(terminal.id,secondPay.id);
     assert.equal(paymentSeq,2,'no second payment created for expired invoice');
-    const review=await (await request('/api/admin/orders/review',undefined,{'x-admin-token':adminToken})).json();
+    const review=await (await request('/api/admin/orders',undefined,{'x-admin-token':adminToken})).json();
     assert.ok(review.orders.some(o=>o.id===id2));
     assert.equal((await request('/api/ship',{orderId:id2,courierPartnerId:7,gateway:'moyasar',paymentId:secondPay.id},h2)).status,409);
     assert.equal((await request('/api/orders/'+id,undefined,h2)).status,404);
@@ -217,12 +217,145 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     const search=await (await request('/api/admin/shipments?search=sh0000000001',undefined,{'x-admin-token':adminToken})).json();
     assert.equal(search.total,1);
     assert.equal(privateList.shipments[0].order_number,'sh0000000001');
-    rejectOrder=true;assert.equal((await request('/api/orders',body,headers)).status,422);rejectOrder=false;
+    rejectOrder=true;assert.equal((await (await request('/api/orders',body,headers)).json()).state,'order_creation_failed');rejectOrder=false;
     const afterFailure=await (await request('/api/orders',body,headers)).json();
     assert.equal(afterFailure.orderNumber,'sh0000000005','failed attempts are reserved and never recycled');
     assert.equal((await request('/api/admin/shipments')).status,401);
 
   } finally { global.fetch = originalFetch; }
+});
+
+test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cancelled and refunded operations',async()=>{
+  const originalFetch=global.fetch,providerOrders=new Map(),invoices=new Map();
+  let created=0,invoiceCount=0,shipCount=0,refundCount=0,mode='',client=30,rate=20;
+  const adminHeaders={'x-admin-token':adminToken};
+  const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
+  global.fetch=async(url,options={})=>{
+    if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);
+    const u=new URL(url),b=options.body instanceof FormData?Object.fromEntries(options.body):JSON.parse(options.body||'{}');
+    if(u.hostname==='demo.stage.torod.co'){
+      if(u.pathname.endsWith('/token'))return json({data:{bearer_token:'lifecycle-fixture'}});
+      if(u.pathname.endsWith('/regions'))return json({data:[{region_id:1,region_name_ar:'Region'}]});
+      if(u.pathname.endsWith('/cities'))return json({data:[{id:3,city_name_ar:'Riyadh'},{id:4,city_name_ar:'Jeddah'}]});
+      if(u.pathname.endsWith('/districts'))return json({data:[{id:1,name_ar:'District A'},{id:2,name_ar:'District B'}]});
+      if(u.pathname.endsWith('/create/address'))return json({data:{warehouse:b.warehouse},status:true});
+      if(u.pathname.endsWith('/order/create')){created++;const order={order_id:'life-provider-'+created,reference_id:b.reference_id,status:'Created',tracking_id:null,aws_label:null};providerOrders.set(order.order_id,order);if(mode==='order-timeout')throw new Error('fixture order timeout after acceptance');return json({data:order});}
+      if(u.pathname.endsWith('/courier/partners'))return json({data:[{id:7,name:'Carrier',rate}]});
+      if(u.pathname.endsWith('/order/list')){const values=[...providerOrders.values()];const start=(Number(u.searchParams.get('page')||1)-1)*10;return json({data:values.slice(start,start+10)});}
+      if(u.pathname.endsWith('/order/ship/process')){
+        shipCount++;if(mode==='ship-rejected')return json({message:'fixture validation failure'},422);
+        const order=providerOrders.get(b.order_id);assert.ok(order,'fulfillment must use provider identifier, not local order ID');Object.assign(order,{shipment_id:'shipment-'+created,tracking_id:'track-'+b.order_id,aws_label:'https://labels.example/fixture.pdf',status:'Ready For Pickup'});
+        if(mode==='ship-timeout')throw new Error('fixture ship timeout after acceptance');await new Promise(r=>setTimeout(r,10));return json({data:order});
+      }
+    }
+    if(u.hostname==='api.moyasar.com'){
+      if(u.pathname==='/v1/invoices'&&options.method==='POST'){
+        invoiceCount++;const id='life-invoice-'+invoiceCount,invoice={id,status:'initiated',amount:b.amount,currency:'SAR',payments:[],metadata:b.metadata,url:'https://payments.example/'+id,expired_at:b.expired_at};invoices.set(id,invoice);
+        if(mode==='invoice-timeout')throw new Error('fixture invoice timeout after acceptance');return json(invoice);
+      }
+      if(u.pathname==='/v1/invoices')return json({invoices:[...invoices.values()],meta:{next_page:null}});
+      const invoice=invoices.get(u.pathname.split('/')[3]);
+      if(invoice&&u.pathname.endsWith('/cancel')){invoice.status='canceled';if(mode==='cancel-timeout')throw new Error('fixture cancellation timeout');return json(invoice);}
+      if(invoice){if(mode==='refund-verification-denied')return json({message:'fixture read access denied'},403);return json(invoice);}
+      if(u.pathname.endsWith('/refund')){
+        refundCount++;const paymentId=u.pathname.split('/')[3];const invoice=[...invoices.values()].find(i=>i.payments.some(p=>p.id===paymentId));const p=invoice.payments.find(p=>p.id===paymentId);p.refunded+=b.amount;if(p.refunded===p.amount){p.status='refunded';invoice.status='refunded';}
+        if(mode==='refund-timeout')throw new Error('fixture refund timeout after acceptance');if(mode==='refund-accepted-read-fails')mode='refund-verification-denied';return json(p);
+      }
+    }
+    throw new Error('Unmocked lifecycle provider path: '+u.pathname);
+  };
+  const body={senderName:'Life sender',senderPhone:'0500000001',senderEmail:'sender@example.test',senderCityId:3,senderDistrictId:1,senderCity:'Riyadh',senderDistrict:'District A',senderAddress:'Pickup street 10',recipientName:'Life recipient',recipientPhone:'0500000002',email:'recipient@example.test',cityId:4,districtId:2,city:'Jeddah',district:'District B',address:'Delivery street 20',itemDescription:'Clothes',orderTotal:100,weightKg:1,noOfBox:1,payment:'Prepaid'};
+  const newOrder=async()=>{const h={'X-Forwarded-For':'198.51.100.'+client++};const response=await request('/api/orders',body,h);assert.equal(response.status,200);h.Cookie=response.headers.get('set-cookie').split(';')[0];const order=await response.json();return {id:order.orderId,h};};
+  const start=async o=>{await request('/api/couriers',{orderId:o.id},o.h);const res=await request('/api/invoices/moyasar',{orderId:o.id,courierPartnerId:7},o.h);assert.equal(res.status,200);const p=await res.json();o.invoice=p.id;return p;};
+  const pay=(o,status='paid')=>{const i=invoices.get(o.invoice);i.status=status==='paid'?'paid':'initiated';const p={id:'transaction-'+o.invoice,invoice_id:o.invoice,status,amount:i.amount,currency:'SAR',refunded:0,fee:125,source:{company:'mada',reference_number:'123456789012',message:'fixture'},created_at:new Date().toISOString()};i.payments=[p];return p;};
+  const view=async o=>(await (await request('/api/orders/'+o.id,undefined,o.h)).json());
+  const sync=async(o,headers=o.h)=>request('/api/orders/'+o.id+'/sync',{},headers);
+  try{
+    // One submitted intent survives repeated clicks and network retries.
+    const session=await request('/api/session');const h={Cookie:session.headers.get('set-cookie').split(';')[0],'X-Forwarded-For':'198.51.100.'+client++,'Idempotency-Key':'fixed-request-key-lifecycle'};
+    const beforeCreated=created;
+    const raced=await Promise.all([request('/api/orders',body,h),request('/api/orders',body,h)]);
+    const first=await raced[0].json(),second=await raced[1].json();assert.equal(first.orderId,second.orderId);assert.equal(created,beforeCreated+1);
+    assert.equal((await request('/api/orders',{...body,weightKg:2},h)).status,409);
+    assert.equal((await request('/api/orders/'+first.orderId)).status,404);
+    // Decline keeps the same invoice; no fulfillment and no second invoice.
+    const declined=await newOrder();await start(declined);pay(declined,'failed');const beforeShip=shipCount;
+    await sync(declined);let current=await view(declined);assert.equal(current.state,'payment_failed');assert.equal(current.lifecycle.transactions[0].id,'transaction-'+declined.invoice);assert.equal(shipCount,beforeShip);
+    const reused=await (await request('/api/invoices/moyasar',{orderId:declined.id,courierPartnerId:7},declined.h)).json();assert.equal(reused.id,declined.invoice);assert.equal(reused.canRetry,true);
+    // Authorization/3DS is not a successful payment.
+    pay(declined,'authorized');await sync(declined);assert.equal((await view(declined)).lifecycle.paymentState,'authorized');assert.equal(shipCount,beforeShip);
+    assert.equal((await request('/api/invoices/moyasar',{orderId:declined.id,courierPartnerId:7,renew:true,previousInvoiceId:declined.invoice},declined.h)).status,409);
+    // Once captured, simultaneous verification issues only one shipment.
+    pay(declined);const paidResults=await Promise.all([sync(declined),sync(declined)]);assert.deepEqual(paidResults.map(r=>r.status).sort(),[200,409]);assert.equal(shipCount,beforeShip+1);
+    current=await view(declined);assert.equal(current.state,'shipped');assert.ok(current.result.shipmentId);assert.ok(current.result.localShipmentId);assert.equal(current.result.paymentTransactionId,'transaction-'+declined.invoice);assert.equal(current.lifecycle.transactions[0].reference_number,'123456789012');assert.equal(current.lifecycle.transactions[0].fee,undefined);
+    await sync(declined);assert.equal(shipCount,beforeShip+1);
+    const afterPaid=await (await request('/api/invoices/moyasar',{orderId:declined.id,courierPartnerId:7},declined.h)).json();assert.equal(afterPaid.alreadyShipped,true);
+    // Late carrier updates preserve identity and fulfillment count.
+    const providerId=db.prepare('SELECT provider_order_id FROM checkout_meta WHERE order_id=?').get(declined.id).provider_order_id;providerOrders.get(providerId).status='Delivered';await sync(declined);assert.equal((await view(declined)).lifecycle.trackingStatus,'Delivered');
+    // Expired invoice can be replaced explicitly; stale duplicate renewal reuses the replacement.
+    const expired=await newOrder();await start(expired);pay(expired,'failed');invoices.get(expired.invoice).status='expired';await sync(expired);assert.equal((await view(expired)).lifecycle.actions.canRenew,true);
+    const old=expired.invoice,beforeInvoices=invoiceCount;
+    const renewed=await (await request('/api/invoices/moyasar',{orderId:expired.id,courierPartnerId:7,renew:true,previousInvoiceId:old},expired.h)).json();expired.invoice=renewed.id;assert.notEqual(expired.invoice,old);
+    await request('/api/invoices/moyasar',{orderId:expired.id,courierPartnerId:7,renew:true,previousInvoiceId:old},expired.h);assert.equal(invoiceCount,beforeInvoices+1);
+    // A late paid old invoice blocks another capture/fulfillment; duplicate success needs refund review.
+    const oldInvoice=invoices.get(old);oldInvoice.status='paid';oldInvoice.payments[0].status='paid';await sync(expired);assert.equal((await view(expired)).lifecycle.paymentState,'review');pay(expired);await sync(expired);assert.equal((await view(expired)).lifecycle.paymentState,'duplicate_paid');assert.equal((await view(expired)).result,null);
+    const failedInvoice=await newOrder();await start(failedInvoice);pay(failedInvoice,'failed');invoices.get(failedInvoice.invoice).status='failed';await sync(failedInvoice);assert.equal((await view(failedInvoice)).lifecycle.actions.canRenew,true);
+    const failedOld=failedInvoice.invoice;const replacement=await (await request('/api/invoices/moyasar',{orderId:failedInvoice.id,courierPartnerId:7,renew:true,previousInvoiceId:failedOld},failedInvoice.h)).json();assert.notEqual(replacement.id,failedOld);assert.equal(invoices.get(failedOld).status,'canceled');
+    // Ambiguous invoice creation is recovered through matching metadata, never a blind retry.
+    const ambiguous=await newOrder();await request('/api/couriers',{orderId:ambiguous.id},ambiguous.h);mode='invoice-timeout';assert.equal((await request('/api/invoices/moyasar',{orderId:ambiguous.id,courierPartnerId:7},ambiguous.h)).status,400);mode='';const invoicesAfterTimeout=invoiceCount;
+    assert.equal((await view(ambiguous)).state,'payment_creating');await sync(ambiguous);assert.equal((await view(ambiguous)).state,'awaiting_payment');assert.equal(invoiceCount,invoicesAfterTimeout);
+    // Ambiguous order creation keeps a draft and recovers its provider reference.
+    mode='order-timeout';const ambiguousOrder=await newOrder();mode='';assert.equal((await view(ambiguousOrder)).state,'order_creation_unknown');const countAfterTimeout=created;await sync(ambiguousOrder);assert.equal((await view(ambiguousOrder)).state,'created');assert.equal(created,countAfterTimeout);
+    // Paid shipping rejection can retry without charging; unknown outcome only reconciles.
+    const shipping=await newOrder();await start(shipping);pay(shipping);mode='ship-rejected';await sync(shipping);mode='';current=await view(shipping);assert.equal(current.state,'shipping_failed');assert.equal(current.lifecycle.paymentState,'paid');const paymentCount=invoiceCount;
+    await request('/api/ship',{orderId:shipping.id,paymentId:shipping.invoice,gateway:'moyasar',courierPartnerId:7},shipping.h);assert.equal((await view(shipping)).state,'shipped');assert.equal(invoiceCount,paymentCount);
+    const unknownShipping=await newOrder();await start(unknownShipping);pay(unknownShipping);mode='ship-timeout';await sync(unknownShipping);mode='';assert.equal((await view(unknownShipping)).state,'shipping_unknown');const shipCalls=shipCount;await sync(unknownShipping);assert.equal((await view(unknownShipping)).state,'shipped');assert.equal(shipCount,shipCalls);
+    // A cost increase requires an explicit administrator decision and never a new customer charge.
+    const changedCost=await newOrder();await start(changedCost);pay(changedCost);rate=25;await sync(changedCost);assert.equal((await view(changedCost)).state,'shipping_price_changed');assert.equal((await view(changedCost)).lifecycle.proposedCost,undefined);assert.equal((await view(changedCost)).lifecycle.events.find(e=>e.type==='shipping_price_changed').details.newCost,undefined);
+    assert.equal((await request('/api/admin/orders/'+changedCost.id+'/ship',{acceptCost:true,expectedCost:24},adminHeaders)).status,409);
+    assert.equal((await request('/api/admin/orders/'+changedCost.id+'/ship',{acceptCost:true,expectedCost:25},adminHeaders)).status,200);assert.equal((await view(changedCost)).state,'shipped');rate=20;
+    // Partial capture, wrong currency and a paid invoice without transaction IDs cannot fulfill.
+    const partial=await newOrder();await start(partial);const cap=pay(partial);cap.status='captured';cap.captured=100;const shipsBeforePartial=shipCount;assert.equal((await sync(partial)).status,409);assert.equal(shipCount,shipsBeforePartial);cap.captured=cap.amount;await sync(partial);assert.equal((await view(partial)).state,'shipped');
+    const noTransactions=await newOrder();await start(noTransactions);invoices.get(noTransactions.invoice).status='paid';await sync(noTransactions);assert.equal((await view(noTransactions)).lifecycle.paymentState,'review');assert.equal((await view(noTransactions)).result,null);
+    // An issued shipment retains its identity after a partial refund; financial reports subtract that refund.
+    await request('/api/admin/orders/'+declined.id+'/refund',{requestId:'refund-issued-fixture-001',paymentId:'transaction-'+declined.invoice,amountSar:1,reason:'fixture issued partial refund'},adminHeaders);
+    assert.equal((await view(declined)).state,'shipped');assert.equal((await view(declined)).lifecycle.paymentState,'partially_refunded');
+    const report=await (await request('/api/admin/shipments?search='+declined.id,undefined,adminHeaders)).json();assert.equal(report.shipments[0].refund_sar,1);assert.equal(report.shipments[0].net_sale_sar,21.4);assert.equal(report.shipments[0].financial.profitSar,0.15);
+    const refundFilter=await (await request('/api/admin/orders?state=pay:partially_refunded',undefined,adminHeaders)).json();assert.ok(refundFilter.orders.some(o=>o.id===declined.id));
+    // A successful refund followed by a denied verification read stays unknown, never retryable rejection.
+    const verifyRefund=await newOrder();await start(verifyRefund);pay(verifyRefund);mode='refund-accepted-read-fails';
+    const verifyRefundBody={requestId:'refund-verify-fixture-001',paymentId:'transaction-'+verifyRefund.invoice,amountSar:1,reason:'fixture verification failure'};
+    assert.equal((await request('/api/admin/orders/'+verifyRefund.id+'/refund',verifyRefundBody,adminHeaders)).status,403);mode='';
+    assert.equal((await view(verifyRefund)).lifecycle.refunds[0].status,'unknown');const acceptedRefundCount=refundCount;
+    assert.equal((await request('/api/admin/orders/'+verifyRefund.id+'/refund',{...verifyRefundBody,requestId:'refund-verify-fixture-002'},adminHeaders)).status,409);assert.equal(refundCount,acceptedRefundCount);
+    await sync(verifyRefund);assert.equal((await view(verifyRefund)).lifecycle.refunds[0].status,'completed');
+    // Cancellation blocks the invoice and never invents a successful refund.
+    const canceled=await newOrder();await start(canceled);await request('/api/orders/'+canceled.id+'/cancel',{},canceled.h);assert.equal((await view(canceled)).state,'cancelled');assert.equal(invoices.get(canceled.invoice).status,'canceled');assert.equal((await request('/api/invoices/moyasar',{orderId:canceled.id,courierPartnerId:7},canceled.h)).status,409);
+    const cancelTimeout=await newOrder();await start(cancelTimeout);mode='cancel-timeout';assert.equal((await request('/api/orders/'+cancelTimeout.id+'/cancel',{},cancelTimeout.h)).status,400);mode='';assert.equal((await view(cancelTimeout)).state,'cancellation_pending');assert.equal((await view(cancelTimeout)).lifecycle.cancelRequested,true);await sync(cancelTimeout);assert.equal((await view(cancelTimeout)).state,'cancelled');
+    pay(canceled);await sync(canceled);assert.equal((await view(canceled)).state,'refund_requested');assert.equal((await view(canceled)).result,null,'late payment after cancellation never fulfills');
+    const refunded=await newOrder();await start(refunded);pay(refunded);await request('/api/orders/'+refunded.id+'/cancel',{},refunded.h);assert.equal((await view(refunded)).state,'refund_requested');const total=invoices.get(refunded.invoice).amount/100;
+    const refundBody={requestId:'refund-fixture-key-00001',paymentId:'transaction-'+refunded.invoice,amountSar:1,reason:'fixture partial refund'};
+    assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',refundBody,refunded.h)).status,401);
+    assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',refundBody,adminHeaders)).status,200);assert.equal((await view(refunded)).lifecycle.paymentState,'partially_refunded');const rc=refundCount;
+    await request('/api/admin/orders/'+refunded.id+'/refund',refundBody,adminHeaders);assert.equal(refundCount,rc);
+    mode='refund-timeout';assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',{...refundBody,requestId:'refund-fixture-key-00002',amountSar:total-1},adminHeaders)).status,400);mode='';assert.equal((await view(refunded)).state,'refund_unknown');await sync(refunded);assert.equal((await view(refunded)).state,'refunded');assert.equal((await view(refunded)).lifecycle.refunds.every(r=>r.status==='completed'),true);
+    // Webhook state is never trusted; a fresh invoice API response is required.
+    const webhookOrder=await newOrder();await start(webhookOrder);
+    const secret=(await (await request('/api/admin/webhooks/moyasar-secret',{},adminHeaders)).json()).secret;
+    const hook={id:'event-fixture',type:'payment_paid',live:false,secret_token:secret,data:{invoice_id:webhookOrder.invoice,status:'paid'}};
+    assert.equal((await request('/api/webhooks/moyasar',{...hook,secret_token:'forged'})).status,401);
+    assert.equal((await request('/api/webhooks/moyasar',hook)).status,200);assert.equal((await view(webhookOrder)).state,'awaiting_payment');
+    pay(webhookOrder);await request('/api/webhooks/moyasar',hook);assert.equal((await view(webhookOrder)).state,'shipped');const webhookShips=shipCount;await request('/api/webhooks/moyasar',hook);assert.equal(shipCount,webhookShips);
+    assert.equal((await request('/api/webhooks/moyasar',{...hook,live:true})).status,400);
+    assert.equal((await request('/api/admin/orders/'+webhookOrder.id+'/details')).status,401);
+    const adminDetail=await (await request('/api/admin/orders/'+webhookOrder.id+'/details',undefined,adminHeaders)).json();assert.equal(adminDetail.transactions[0].id,'transaction-'+webhookOrder.invoice);assert.ok(adminDetail.events.some(e=>e.type==='shipped'));
+    assert.equal((await request('/api/orders/'+webhookOrder.id+'/sync',{},declined.h)).status,404);
+    assert.equal((await request('/api/webhooks/shipping',{order_id:providerId,status:'Delivered'},{Authorization:'wrong'})).status,401);
+    assert.equal((await request('/api/webhooks/shipping',{order_id:providerId,status:'Forged status'},{Authorization:require('../server/torod').getConfig().clientSecret})).status,200);assert.equal((await view(declined)).lifecycle.trackingStatus,'Delivered');
+    await request('/api/webhooks/moyasar',{type:'webhook_verification',secret_token:secret,data:{verification_code:'123456'}});assert.equal((await (await request('/api/admin/webhooks',undefined,adminHeaders)).json()).verification.code,'123456');
+    const workerOrder=await newOrder();await start(workerOrder);pay(workerOrder);await require('../server/lifecycle').tick();assert.equal((await view(workerOrder)).state,'shipped');
+    const beforeFinal=shipCount;const fullRefund=await newOrder();await start(fullRefund);const refundedPayment=pay(fullRefund);refundedPayment.status='refunded';refundedPayment.refunded=refundedPayment.amount;invoices.get(fullRefund.invoice).status='refunded';await sync(fullRefund);assert.equal((await view(fullRefund)).state,'refunded');assert.equal(shipCount,beforeFinal);
+  }finally{global.fetch=originalFetch;}
 });
 
 test('carrier sale rules and payment fee snapshots stay private, validated and financially consistent',async()=>{

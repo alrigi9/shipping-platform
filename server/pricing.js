@@ -34,7 +34,7 @@ function applyPricing(couriers) {
 function financials(q, invoice) {
   const payments=(invoice?.raw?.payments||[]).filter(p=>['paid','captured'].includes(String(p.status).toLowerCase()));
   const payment=payments.length===1?payments[0]:null;
-  const network=String(payment?.source?.company||'').toLowerCase();
+  const network=String(payment?.source?.company||'').toLowerCase().replace(/^master$/,'mastercard');
   const policy=q.feePolicy||fees(), rule=policy[network];
   let fee=null,source='unknown';
   if (payment && Number.isInteger(payment.fee) && payment.fee>=0) { fee=payment.fee/100;source='provider_estimate'; }

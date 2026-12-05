@@ -9,3 +9,5 @@ app.listen(PORT, HOST, () => {
   // eslint-disable-next-line no-console
   console.log(`Shipping platform running on http://${HOST}:${PORT} (mode: ${process.env.APP_MODE || 'test'})`);
 });
+
+require('./lifecycle').startWorker();

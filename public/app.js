@@ -52,7 +52,11 @@ document.getElementById('backToChatBtn').addEventListener('click', () => showVie
 document.getElementById('backToChatBtn2').addEventListener('click', () => showView('chat'));
 
 // ---------- shared order state ----------
+function requestKey(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');}
+const sessionReady=api('/api/session').catch(()=>null);
 const state = {
+  requestId: null,
+  requestHash: null,
   order: null,      // collected shipment data
   orderId: null,    // Torod order id
   couriers: [],
@@ -65,7 +69,7 @@ function saveFlow() { sessionStorage.setItem('shippingFlow', JSON.stringify(stat
 
 function resetFlow() {
   sessionStorage.removeItem('shippingFlow');
-  state.orderId = null; state.orderNumber = null; state.couriers = []; state.selected = null; state.paymentId = null;
+  state.requestId = null; state.requestHash = null; state.orderId = null; state.orderNumber = null; state.couriers = []; state.selected = null; state.paymentId = null;
   hide(document.getElementById('flowCard'));
   hide(document.getElementById('paySection'));
   hide(document.getElementById('flowError')); hide(document.getElementById('flowOk'));
@@ -94,9 +98,13 @@ function applePayAvailable() {
 async function createOrderAndShowCouriers(order, errorEl, inChat) {
   hideError(errorEl);
   try {
-    const res = await api('/api/orders', { method: 'POST', body: JSON.stringify(order) });
+    await sessionReady;
+    const fingerprint=JSON.stringify(order);
+    if(!state.requestId||state.requestHash!==fingerprint){state.requestId=requestKey();state.requestHash=fingerprint;saveFlow();}
+    const res = await api('/api/orders', { method: 'POST', headers:{'Idempotency-Key':state.requestId}, body: JSON.stringify(order) });
     state.order = order;
     state.orderId = res.orderId; state.orderNumber = res.orderNumber; saveFlow();
+    if(res.state&&res.state!=='created'){showView('shipments');throw new Error('حُفظ طلبك '+res.orderNumber+'. تابع حالته من طلباتي قبل إعادة المحاولة.');}
     const list = await api('/api/couriers', { method: 'POST', body: JSON.stringify({ orderId: res.orderId, payment: order.payment }) });
     state.couriers = list.couriers;
     if (!state.couriers.length) throw new Error('لا توجد شركات شحن متاحة لهذا الطلب حالياً — جرّب مرة ثانية.');
@@ -189,7 +197,10 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
         orderId: state.orderId, courierPartnerId: state.selected.partnerId,
         description: `Shipment ${state.orderId} via ${state.selected.name}`,
       }) });
+      if(r.alreadyShipped){if(context==='chat')chatWaybill(r.result);else{showOk('البوليصة صدرت مسبقًا.');appendWaybillLinks(document.getElementById('flowOk'),r.result);}return;}
+      if(r.alreadyPaid){state.paymentId=r.invoiceId;state.gateway='moyasar';saveFlow();return verifyAndShip(context);}
       state.paymentId = r.id; state.gateway = 'moyasar'; saveFlow();
+      if(r.canRenew){showView('shipments');throw new Error('انتهت الفاتورة؛ يمكنك إنشاء محاولة جديدة لنفس الطلب من طلباتي.');}
       if (r.requiresReview) throw new Error(r.message);
       if (safeUrl(r.url)) {
         const link = document.createElement('a'); link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة الدفع';
@@ -652,24 +663,13 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
     payment: f.get('payment'),
   };
   const submit = e.target.querySelector('[type=submit]'); submit.disabled = true;
-  resetFlow();
+  // Keep the same request key when a network retry submits unchanged details.
   try { await createOrderAndShowCouriers(order, document.getElementById('webError'), false); } finally { submit.disabled = false; }
 });
 
 // ---------- shipments list ----------
 async function loadShipments() {
-  const box = document.getElementById('shipmentsList');
-  try {
-    const r = await api('/api/shipments');
-    if (!r.shipments.length) { box.innerHTML = '<p class="small">لا توجد شحنات بعد.</p>'; return; }
-    box.replaceChildren();
-    for (const s of r.shipments) {
-      const item = document.createElement('div'); item.className = 'ship';
-      item.textContent =  `رقم الطلب: ${s.order_number || s.order_id} — ${s.courier_name || ''} — ${s.status || ''} — رقم التتبع: ${s.tracking_id || ''} — المستلم: ${s.recipient_name || ''} — ${s.recipient_phone || ''} — السعر: ${s.price_sar} ريال`;
-      appendWaybillLinks(item, { awsLabel: s.aws_label, trackingUrl: s.tracking_url });
-      box.appendChild(item);
-    }
-  } catch (e) { box.replaceChildren(); const error = document.createElement('div'); error.className = 'error'; error.textContent = e.message; box.appendChild(error); }
+  if(typeof renderCustomerOrders==='function')return renderCustomerOrders();
 }
 document.getElementById('refreshShipments').addEventListener('click', loadShipments);
 
@@ -799,26 +799,7 @@ api('/api/health').then(h => {
   banner.classList.toggle('hidden', h.ready === true);
 }).catch(() => {});
 async function loadPendingOrders() {
-  if (location.hash.startsWith('#/admin')) return;
-  try {
-    const r = await api('/api/orders');
-    const box = document.createElement('div'); box.className = 'card';
-    for (const order of r.orders) {
-      const button = document.createElement('button'); button.className = 'secondary'; button.textContent = 'متابعة الطلب ' + (order.orderNumber || order.id);
-      button.addEventListener('click', async () => {
-        try {
-          const current = await api('/api/orders/' + encodeURIComponent(order.id));
-          Object.assign(state, {order:current.order,orderId:current.id,orderNumber:current.orderNumber,selected:current.selected,paymentId:current.paymentId,gateway:'moyasar'}); saveFlow();
-          showView('chat');
-          if (current.state === 'shipped') return chatWaybill(current.result);
-          if (current.state === 'created') {
-            const rates = await api('/api/couriers', {method:'POST',body:JSON.stringify({orderId:current.id})}); state.couriers=rates.couriers; chatShowCouriers();
-          } else if(current.state === 'awaiting_payment') chatShowPayment();
-          else chatMsg('طلبك ' + (current.orderNumber || current.id) + ' قيد المراجعة. تواصل مع إدارة المنصة قبل دفع مبلغ جديد.', 'bot');
-        } catch(e) { showError(document.getElementById('chatError'),e.message); }
-      });box.appendChild(button);
-    }
-    if(r.orders.length) document.getElementById('view-chat').prepend(box);
-  } catch { /* Health and primary form remain available if recovery is unavailable. */ }
+  if(location.hash.startsWith('#/admin'))return;
+  try{await sessionReady;const r=await api('/api/orders');if(!r.orders.length)return;const button=document.createElement('button');button.className='secondary';button.textContent='متابعة طلباتي السابقة ('+r.orders.length+')';button.addEventListener('click',()=>showView('shipments'));document.getElementById('view-chat').prepend(button);const returning=new URLSearchParams(location.search).get('order');if(returning&&r.orders.some(o=>o.id===returning)){try{await api('/api/orders/'+encodeURIComponent(returning)+'/sync',{method:'POST',body:'{}'});}catch{}showView('shipments');}}catch{}
 }
 loadPendingOrders();
