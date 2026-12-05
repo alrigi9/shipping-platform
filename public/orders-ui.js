@@ -34,7 +34,7 @@ function orderCard(order,isAdmin=false){
   dataItem(grid,'رقم فاتورة ميسر',info.invoiceId);dataItem(grid,'رقم الشحنة في المنصة',info.localShipmentId);dataItem(grid,'رقم شحنة الناقل',info.shipmentId);dataItem(grid,'رقم التتبع',info.trackingId);dataItem(grid,'حالة النقل',info.trackingStatus);
   dataItem(grid,'المرسل',d.sender?`${d.sender.name} — ${d.sender.phone}`:'');dataItem(grid,'عنوان الاستلام',d.sender?`${d.sender.city}، ${d.sender.district}، ${d.sender.address}`:'');
   dataItem(grid,'المستلم',`${d.recipientName||''} — ${d.recipientPhone||''}`);dataItem(grid,'عنوان التوصيل',`${d.city||''}، ${d.district||''}، ${d.address||''}`);
-  dataItem(grid,'المحتويات',`${d.itemDescription||''} — ${d.weightKg||''} كغ — ${d.noOfBox||1} صندوق`);dataItem(grid,'قيمة المحتويات (ريال)',money(d.orderTotal));dataItem(grid,'آخر تحديث',info.lastSync);
+  dataItem(grid,'المحتويات',`${d.itemDescription||''} — ${d.weightKg||''} كغ — ${d.noOfBox||1} صندوق`);dataItem(grid,'قيمة المحتويات (ريال)',money(d.orderTotal));dataItem(grid,'آخر تحديث',shippingFormat.date(info.lastSync));
   dataItem(grid,'مرجع طلب مزود الشحن',info.providerOrderId);
   }else{
     if(order.result)appendWaybillLinks(card,order.result);
@@ -50,7 +50,7 @@ function orderCard(order,isAdmin=false){
   if(info.lastError){const err=document.createElement('p');err.className='error';err.textContent=isAdmin?info.lastError:order.result?'تعذر تحديث حالة الشحنة حاليًا. يمكنك استخدام البوليصة المحفوظة والمحاولة لاحقًا.':info.paymentState==='paid'?'تم الدفع. نراجع إصدار البوليصة؛ لا تدفع مرة أخرى.':'تعذر إكمال الطلب. حدّث الحالة أو تواصل معنا مع رقم الطلب.';card.appendChild(err);}
   if(info.cancelRequested){const note=document.createElement('p');note.className='hint';note.textContent='طلب إلغاء / استرداد مسجل. استرداد المال وإلغاء الشحنة لدى الناقل عمليتان منفصلتان.';card.appendChild(note);}
   if(isAdmin){
-  heading(card,'الفواتير ومحاولات الإنشاء');table(card,['رقم الفاتورة / المحاولة','الحالة','المبلغ','تنتهي في'],info.invoices.map(i=>[i.invoice_id||i.attempt_id,payLabels[i.status]||i.status,money(i.amount/100),i.expired_at||'—']));
+  heading(card,'الفواتير ومحاولات الإنشاء');table(card,['رقم الفاتورة / المحاولة','الحالة','المبلغ','تنتهي في'],info.invoices.map(i=>[i.invoice_id||i.attempt_id,payLabels[i.status]||i.status,money(i.amount/100),shippingFormat.date(i.expired_at)]));
   heading(card,'عمليات ميسر');
   if(!info.transactions.length){const p=document.createElement('p');p.className='small';p.textContent='لم تُسجل عملية دفع لدى ميسر حتى الآن.';card.appendChild(p);}
   else table(card,['رقم العملية','الفاتورة','الحالة','المبلغ','المسترد','الشبكة','مرجع البنك','الرسالة'],info.transactions.map(t=>[t.id,t.invoice_id,payLabels[t.status]||t.status,money(t.amount/100),money(t.refunded/100),networkNames[t.network]||t.network,t.reference_number||'—',t.message||'—']));
@@ -88,7 +88,7 @@ function orderCard(order,isAdmin=false){
   }
   if(isAdmin){
   heading(card,'سجل الحالات');const history=document.createElement('ol');history.className='order-history';
-  for(const e of info.events){const li=document.createElement('li');const detail=e.details;li.textContent=`${e.created_at} — ${eventLabels[e.type]||e.type}${detail.status?' — '+(payLabels[detail.status]||detail.status):''}${detail.paymentId?' — عملية '+detail.paymentId:''}${detail.invoiceId?' — فاتورة '+detail.invoiceId:''}${detail.message?' — '+detail.message:''}`;history.appendChild(li);}card.appendChild(history);
+  for(const e of info.events){const li=document.createElement('li');const detail=e.details;li.textContent=`${shippingFormat.date(e.created_at)} — ${eventLabels[e.type]||e.type}${detail.status?' — '+(payLabels[detail.status]||detail.status):''}${detail.paymentId?' — عملية '+detail.paymentId:''}${detail.invoiceId?' — فاتورة '+detail.invoiceId:''}${detail.message?' — '+detail.message:''}`;history.appendChild(li);}card.appendChild(history);
   }
   return card;
 }

@@ -3,7 +3,7 @@
  const el=id=>document.getElementById(id),path='/api/admin/authentica';
  let page=1,challenge=null,requestId=null,retryAt=0;
  const labels={sending:'جاري الإرسال / لم تُحسم النتيجة',accepted:'قُبل الإرسال',failed:'فشل الإرسال',unknown:'نتيجة الإرسال غير مؤكدة',pending:'لم يتم التحقق',verified:'تم التحقق',superseded:'استُبدلت المحاولة'};
- const date=value=>new Date(value).toLocaleString('ar-SA-u-nu-latn',{dateStyle:'medium',timeStyle:'short'});
+ const date=value=>shippingFormat.date(value);
  function message(text,error=false){el('authenticaMessage').textContent=text;el('authenticaMessage').className=error?'error':'ok';}
  function action(id,fn){el(id).addEventListener('click',async()=>{el(id).disabled=true;try{await fn();}catch(e){if(id==='adminRevokeOthers')showAdminError(e.message);else message(e.message,true);}finally{if(id==='authenticaPrev'||id==='authenticaNext')await events().catch(()=>{});else el(id).disabled=false;}});}
  function render(c){renderSavedCredential('authenticaToken',c.maskedToken);el('authenticaTemplate').value=c.templateId;el('authenticaLimit').value=c.dailyLimit;el('authenticaEnabled').checked=c.enabled;el('authenticaEnabled').disabled=!c.tested;el('authenticaStatus').textContent=!c.configured?'لم يُضبط الربط بعد':c.enabled?'الربط مفعّل للعملاء — SMS':c.tested?'نجح الاختبار — يمكنك تفعيل العملاء':'محفوظ — اختبر إرسال الرمز والتحقق منه قبل التفعيل';}

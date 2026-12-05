@@ -236,3 +236,11 @@ send status, verification outcome/attempts and a sanitized error category. Provi
 acceptance is not proof of SMS delivery. Statistics cover requests made by this application,
 not all historical usage of the Authentica account; individual billed costs/delivery receipts
 are not returned by the documented send endpoint. No production test SMS is sent by CI.
+
+
+Display formatting uses Latin digits and Gregorian dates in Asia/Riyadh timezone,
+including the administrator wallet, OTP history, order events and invoice timestamps.
+The shipment form uses matching full-width city/district fields for sender and recipient.
+Parcel value/weight request decimal keyboards; box count requests a numeric keyboard and
+is restricted to whole numbers 1–100 in both the browser and API. Fractional or malformed
+box counts are rejected rather than rounded or stripped of their separator.

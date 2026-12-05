@@ -163,6 +163,8 @@ test('Saudi mobiles validate both parties and payment defaults to prepaid', () =
   }
   for(const key of ['senderPhone','recipientPhone'])for(const phone of ['400000001','50000000','5000000001','966400000001','971500000001','5a0000001','5 0000001','٥٠٠٠٠٠٠٠١'])assert.throws(()=>validate({...body,[key]:phone}));
   for(const payment of ['COD','Bank','',null])assert.throws(()=>validate({...body,payment}));
+  for(const noOfBox of [1.5,'1.5','1,5','١.٥','1e2','',0,101,true,null,[]])assert.throws(()=>validate({...body,noOfBox}));
+  for(const noOfBox of [1,100,'2'])assert.equal(validate({...body,noOfBox}).noOfBox,Number(noOfBox));
   for(const email of [undefined,null,'','invalid','customer@example.test']){
     const result=validate({...body,senderEmail:email,email});
     assert.equal(result.sender.email,'info@lamha.sa');assert.equal(result.senderEmail,'info@lamha.sa');assert.equal(result.email,'info@lamha.sa');
@@ -787,4 +789,13 @@ test('OTP verification enforces expiry, five attempts, concurrent send reservati
  db.prepare('UPDATE otp_events SET created_at=created_at-61000 WHERE phone=?').run('+966555111111');await assert.rejects(a.send({...input,requestId:crypto.randomUUID()}),e=>e.status===429);
  assert.equal(JSON.stringify(a.history()).includes('fixture-only-token'),false);console.log('otp-limits-pass');db.close();})().catch(e=>{console.error(e);process.exit(1)});`;
  assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'otp-limits.db')},encoding:'utf8'}),/otp-limits-pass/);
+});
+
+test('display dates use Gregorian calendar, Latin digits and Saudi timezone',()=>{
+  const format=require('../public/format');
+  assert.equal(format.date('2026-12-05T22:05:00Z'),'06/12/2026, 01:05');
+  assert.equal(format.date('2026-12-05 22:05:00'),'06/12/2026, 01:05');
+  assert.equal(format.date(Date.parse('2026-12-05T22:05:00Z')),'06/12/2026, 01:05');
+  assert.equal(format.date(null),'—');assert.equal(format.date('invalid'),'—');
+  assert.equal(format.digits('١.٥ / ۱۲۳'),'1.5 / 123');
 });

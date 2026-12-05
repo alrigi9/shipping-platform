@@ -1,7 +1,7 @@
 'use strict';
 // All values from providers and customers are rendered as text or escaped HTML.
 const adminState = { page: 1, couriers: [], rules: {}, rates: new Map() };
-const money = n => n == null ? '—' : Number(n).toLocaleString('ar-SA', {minimumFractionDigits:2,maximumFractionDigits:2});
+const money = n => n == null ? '—' : Number(n).toLocaleString('en-US', {minimumFractionDigits:2,maximumFractionDigits:2});
 const networkNames = {mada:'مدى',visa:'فيزا',mastercard:'ماستركارد',unknown:'غير معروف'};
 function adminTab(name) {
   document.querySelectorAll('[data-admin-panel]').forEach(el=>el.classList.toggle('hidden',el.dataset.adminPanel!==name));
@@ -24,7 +24,7 @@ async function loadAdminShipments() {
   const rows=document.getElementById('adminShipmentsRows');rows.replaceChildren();
   for(const s of r.shipments){
     const tr=document.createElement('tr'),f=s.financial;
-    cell(tr,s.order_number||s.order_id,s.created_at);cell(tr,s.courier_name,s.tracking_id);cell(tr,s.sender?.name,s.sender?.phone);cell(tr,s.recipient_name,s.recipient_phone);
+    cell(tr,s.order_number||s.order_id,shippingFormat.date(s.created_at));cell(tr,s.courier_name,s.tracking_id);cell(tr,s.sender?.name,s.sender?.phone);cell(tr,s.recipient_name,s.recipient_phone);
     cell(tr,money(f?.costSar));cell(tr,money(s.price_sar));cell(tr,money(s.refund_sar));cell(tr,money(s.net_sale_sar));cell(tr,networkNames[f?.network]||f?.network||'غير معروف');
     cell(tr,f?.percent==null?'—':`${f.percent}% + ${money(f.fixed)} ر.س`);
     cell(tr,money(f?.feeSar),f?.feeSource==='provider_estimate'?'تقدير ميسر':f?.feeSource==='configured_estimate'?'حسب الإعدادات':'غير متوفر');
@@ -106,7 +106,7 @@ document.getElementById('loadCouriersBtn').addEventListener('click',adminTask(as
 document.getElementById('ratesForm').addEventListener('submit',adminTask(async()=>{
   const r=await adminApi('/api/admin/rates',{method:'POST',body:JSON.stringify({warehouse:document.getElementById('ratePickup').value,cityId:Number(document.getElementById('rateCity').value),weight:Number(document.getElementById('rateWeight').value),orderTotal:Number(document.getElementById('rateValue').value),boxes:Number(document.getElementById('rateBoxes').value)})});
   adminState.rates=new Map(r.rates.map(rate=>[String(rate.partnerId||rate.id),rate]));renderCourierPricing();
-  document.getElementById('ratesStatus').textContent=`عرض سعر للمسار المحدد: ${r.rates.length} شركة متاحة — ${new Date(r.quotedAt).toLocaleString('ar-SA')}. الشركات الأخرى بلا عرض لهذا المسار.`;
+  document.getElementById('ratesStatus').textContent=`عرض سعر للمسار المحدد: ${r.rates.length} شركة متاحة — ${shippingFormat.date(r.quotedAt)}. الشركات الأخرى بلا عرض لهذا المسار.`;
 }));
 document.addEventListener('admin-loaded',adminTask(async()=>{const results=await Promise.allSettled([loadAdminShipments(),loadFees(),loadLabelBranding()]);for(const result of results)if(result.status==='rejected')showAdminError(result.reason.message);}));
 
@@ -125,9 +125,9 @@ async function loadAdminWallet(){
     document.getElementById('walletAvailable').textContent=walletMoney(w.availableSar)+' ر.س';
     document.getElementById('walletReserved').textContent=walletMoney(w.reservedSar)+' ر.س';
     document.getElementById('walletMode').textContent=mode==='test'?'المحفظة التجريبية':'المحفظة الفعلية';
-    document.getElementById('walletChecked').textContent='آخر تحقق: '+new Date(w.checkedAt).toLocaleString('ar-SA');
+    document.getElementById('walletChecked').textContent='آخر تحقق: '+shippingFormat.date(w.checkedAt);
     card.dataset.state=w.newOrdersAllowed?'ready':'low';
-    status.textContent=w.newOrdersAllowed?'استقبال الطلبات متاح؛ تُراجع تكلفة كل شركة قبل الدفع.':'استقبال الطلبات الجديدة متوقف: المتاح أقل من ٣٠ ريال. اشحن المحفظة أو راجع الطلبات المحجوزة.';
+    status.textContent=w.newOrdersAllowed?'استقبال الطلبات متاح؛ تُراجع تكلفة كل شركة قبل الدفع.':'استقبال الطلبات الجديدة متوقف: المتاح أقل من 30 ريال. اشحن المحفظة أو راجع الطلبات المحجوزة.';
     if(w.pendingDebitSar>0)status.textContent+=' من المبلغ المحجوز '+money(w.pendingDebitSar)+' ريال بانتظار تأكيد الخصم من طرود.';
   }catch(e){card.dataset.state='error';status.textContent='تعذر تحديث المحفظة. إن ظهر رقم فهو آخر قراءة وليس رصيدًا مؤكدًا الآن. فتح الدفع الجديد متوقف حتى نجاح التحقق.';}
   finally{walletLoading=false;button.disabled=false;}

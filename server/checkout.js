@@ -31,7 +31,7 @@ function text(v, label, min = 2, max = 200) {
 }
 function mobile(v, label) {
   const value = text(v, label, 9, 13);
-  if (!/^(?:0|\+?966)?5[0-9]{8}$/.test(value)) fail(label + ' يجب أن يكون ٩ أرقام تبدأ بـ5 بعد مفتاح السعودية +966.');
+  if (!/^(?:0|\+?966)?5[0-9]{8}$/.test(value)) fail(label + ' يجب أن يكون 9 أرقام تبدأ بـ5 بعد مفتاح السعودية +966.');
   return '0' + value.replace(/^(?:0|\+?966)/, '');
 }
 function positive(v, label, max = 1e6) {
@@ -58,7 +58,9 @@ function validate(b) {
   for (const a of [sender, recipient]) {
     if (!Number.isInteger(a.cityId) || !Number.isInteger(a.districtId)) fail('اختر المدينة والحي من القائمة.');
   }
-  const noOfBox = positive(b.noOfBox || 1, 'عدد الصناديق', 100);
+  const boxValue=b.noOfBox===undefined?1:b.noOfBox;
+  if(!['number','string'].includes(typeof boxValue)||!/^\d+$/.test(String(boxValue)))fail('عدد الصناديق يجب أن يكون عددًا صحيحًا بدون فواصل أو كسور.');
+  const noOfBox = positive(boxValue, 'عدد الصناديق', 100);
   if (!Number.isInteger(noOfBox)) fail('عدد الصناديق يجب أن يكون عددًا صحيحًا.');
   return { ...b, payment: 'Prepaid', senderEmail: SHIPPING_EMAIL, sender, recipientName: recipient.name, recipientPhone: recipient.phone, email: recipient.email, city: recipient.city, district: recipient.district, address: recipient.address, cityId: recipient.cityId, districtId: recipient.districtId, itemDescription: text(b.itemDescription, 'وصف الشحنة', 3), orderTotal: positive(b.orderTotal, 'قيمة الشحنة'), weightKg: positive(b.weightKg, 'الوزن', 30), noOfBox };
 }

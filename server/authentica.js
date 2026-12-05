@@ -16,7 +16,7 @@ CREATE INDEX IF NOT EXISTS otp_phone_time ON otp_events(phone,created_at);
 CREATE INDEX IF NOT EXISTS otp_time ON otp_events(created_at);
 CREATE TABLE IF NOT EXISTS customer_accounts(id TEXT PRIMARY KEY,phone TEXT UNIQUE NOT NULL,owner_hash TEXT UNIQUE NOT NULL,created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS customer_sessions(token_hash TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES customer_accounts(id),created_at INTEGER NOT NULL,last_seen INTEGER NOT NULL,expires_at INTEGER NOT NULL);`);
-function phone(value){let p=String(value||'').trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));if(!/^(?:0|\+?966)?5[0-9]{8}$/.test(p))fail('أدخل ٩ أرقام تبدأ بـ5 بعد مفتاح السعودية.');return '+966'+p.replace(/^(?:0|\+?966)/,'');}
+function phone(value){let p=String(value||'').trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));if(!/^(?:0|\+?966)?5[0-9]{8}$/.test(p))fail('أدخل 9 أرقام تبدأ بـ5 بعد مفتاح السعودية.');return '+966'+p.replace(/^(?:0|\+?966)/,'');}
 function config(){return {token:getSetting('authentica_token')||'',templateId:Number(getSetting('authentica_template')||1),dailyLimit:Number(getSetting('authentica_daily_limit')||100),enabled:getSetting('authentica_enabled')==='true',version:getSetting('authentica_version')||'',tested:getSetting('authentica_tested')==='true'};}
 function view(){const c=config();return {configured:!!c.token,maskedToken:c.token?'••••••'+c.token.slice(-4):null,templateId:c.templateId,dailyLimit:c.dailyLimit,enabled:c.enabled,tested:c.tested,customerSessionDays:90,adminSessionDays:30};}
 async function call(endpoint,body,token=config().token){

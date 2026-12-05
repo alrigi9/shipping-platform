@@ -358,12 +358,12 @@ document.getElementById('shipBtn').addEventListener('click', () => verifyAndShip
 // Both parties provide a city, district and full street address.
 const BASE_CHAT_STEPS = [
   { key: 'senderName', q: 'نبدأ بالمرسل: وش اسمه الكامل؟', validate: v => v.trim().length >= 2 || 'اكتب اسم المرسل كامل.' },
-  { key: 'senderPhone', q: 'وش جوال المرسل؟ اكتب ٩ أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب ٩ أرقام تبدأ بـ5.' },
+  { key: 'senderPhone', q: 'وش جوال المرسل؟ اكتب 9 أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب 9 أرقام تبدأ بـ5.' },
   { key: 'senderCity', q: 'من أي مدينة تُستلم الشحنة؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المرسل.' },
   { key: 'senderDistrict', q: 'وش حي المرسل؟', validate: v => v.trim().length >= 2 || 'اكتب حي المرسل.' },
   { key: 'senderAddress', q: 'اكتب عنوان استلام الشحنة: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان استلام الشحنة.' },
   { key: 'recipientName', q: 'وش اسم المستلم؟', validate: (v) => v.trim().length >= 2 || 'الاسم قصير — اكتب الاسم كامل.' },
-  { key: 'recipientPhone', q: 'وش جوال المستلم؟ اكتب ٩ أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب ٩ أرقام تبدأ بـ5.' },
+  { key: 'recipientPhone', q: 'وش جوال المستلم؟ اكتب 9 أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب 9 أرقام تبدأ بـ5.' },
   { key: 'city', q: 'وش مدينة المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المستلم.' },
   { key: 'district', q: 'وش حي المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب حي المستلم.' },
   { key: 'address', q: 'اكتب عنوان التوصيل: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان التوصيل.' },
@@ -521,6 +521,16 @@ function wireMobile(input,active=()=>true) {
   input.addEventListener('paste',event=>{if(!active())return;event.preventDefault();input.value=nationalMobile(event.clipboardData.getData('text'));input.dispatchEvent(new Event('input',{bubbles:true}));});
 }
 ['senderPhone','recipientPhone'].forEach(id=>wireMobile(document.getElementById(id)));
+const boxCountInput=document.getElementById('noOfBox');
+boxCountInput.addEventListener('input',()=>{
+  boxCountInput.value=shippingFormat.digits(boxCountInput.value);
+  const valid=/^[0-9]+$/.test(boxCountInput.value)&&Number(boxCountInput.value)>=1&&Number(boxCountInput.value)<=100;
+  const message=valid?'':'أدخل عدد صناديق صحيحًا من 1 إلى 100، بدون فواصل أو كسور.';
+  boxCountInput.setCustomValidity(message);
+  boxCountInput.setAttribute('aria-invalid',String(!valid));
+  const error=document.getElementById('boxCountError');error.textContent=message;error.classList.toggle('hidden',valid);
+});
+
 wireMobile(document.getElementById('chatInput'),()=>chatStarted&&/Phone$/.test(chatSteps[chatStep]?.key||''));
 
 const citySearches=[];
@@ -677,7 +687,7 @@ function showAdminOk(msg) { hide(document.getElementById('adminError')); const e
 function renderSavedCredential(id,masked) {
   const input=document.getElementById(id),box=document.getElementById(id+'Saved');
   box.replaceChildren();box.dataset.saved=String(!!masked);
-  const label=document.createElement('span');label.textContent=masked?'محفوظ — آخر ٤ خانات':'غير محفوظ';box.append(label);
+  const label=document.createElement('span');label.textContent=masked?'محفوظ — آخر 4 خانات':'غير محفوظ';box.append(label);
   if(masked){const value=document.createElement('bdi');value.dir='ltr';value.textContent=masked;box.append(value);}
   input.value='';input.placeholder=masked?'أدخل مفتاحًا جديدًا فقط إذا أردت تغييره':'أدخل المفتاح للربط';
 }
