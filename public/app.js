@@ -89,13 +89,35 @@ const state = {
 try { Object.assign(state, JSON.parse(sessionStorage.getItem('shippingFlow') || '{}')); } catch {}
 function saveFlow() { sessionStorage.setItem('shippingFlow', JSON.stringify(state)); }
 
-function resetFlow() {
+// Disable courier/payment buttons left in the chat history. They stay
+// visible, but after a shipment ends (or a new one starts) they must not
+// be tappable — otherwise an old button could pay/ship with a stale
+// courier choice. Chips ("أبغى شحنة جديدة") live in #chatChips, outside
+// #chatBox, so they stay enabled.
+function disableStaleChatButtons() {
+  document.querySelectorAll('#chatBox button').forEach((b) => { b.disabled = true; });
+}
+
+// Clear every trace of the previous shipment's courier/payment choice, so
+// a new shipment can never reuse it. The idempotency key (requestId /
+// requestHash) is deliberately NOT cleared here: a network retry of the
+// same submission must reuse the same key so the server returns the same
+// order instead of creating a duplicate.
+function resetSelection() {
+  state.order = null; state.orderId = null; state.orderNumber = null;
+  state.couriers = []; state.selected = null; state.paymentId = null;
+  state.gateway = 'moyasar';
   sessionStorage.removeItem('shippingFlow');
-  state.requestId = null; state.requestHash = null; state.orderId = null; state.orderNumber = null; state.couriers = []; state.selected = null; state.paymentId = null;
+  disableStaleChatButtons();
   hide(document.getElementById('flowCard'));
   hide(document.getElementById('paySection'));
-  hide(document.getElementById('flowError')); hide(document.getElementById('flowOk'));
   document.getElementById('shipBtn').classList.add('hidden');
+}
+
+function resetFlow() {
+  resetSelection();
+  state.requestId = null; state.requestHash = null;
+  hide(document.getElementById('flowError')); hide(document.getElementById('flowOk'));
 }
 
 // ---------- Apple Pay availability ----------
@@ -118,6 +140,9 @@ function applePayAvailable() {
 // inChat=true renders couriers/payment/waybill inside the chat;
 // inChat=false uses the shared flowCard (form flow).
 async function createOrderAndShowCouriers(order, errorEl, inChat) {
+  // Fresh shipment: never carry the previous courier/payment into a new
+  // order — the customer must always pick from the fresh courier list.
+  resetSelection();
   hideError(errorEl);
   try {
     await sessionReady;
@@ -310,6 +335,7 @@ async function verifyAndShip(context) {
       const ok = document.getElementById('flowOk');
       appendWaybillLinks(ok, r);
     }
+    disableStaleChatButtons();
     sessionStorage.removeItem('shippingFlow');
     loadShipments();
   } catch (e) {
@@ -434,6 +460,8 @@ async function resolveManualCityDistrict() {
 function startChatFlow() {
   if (chatStarted) return;
   chatStarted = true;
+  // New shipment: drop any courier/payment left from a previous one.
+  resetFlow();
   chatStep = 0;
   chatMsg('تمام! بسألك كم سؤال عن الشحنة، وبعدها تختار شركة الشحن وتدفع، وتوصلك البوليصة هنا في المحادثة.', 'bot');
   chatAsk();
@@ -637,6 +665,8 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
     payment: 'Prepaid',
   };
   const submit = e.target.querySelector('[type=submit]'); submit.disabled = true;
+  // New shipment: never reuse the previous courier/payment choice.
+  resetSelection();
   // Keep the same request key when a network retry submits unchanged details.
   try { await createOrderAndShowCouriers(order, document.getElementById('webError'), false); } finally { submit.disabled = false; }
 });
