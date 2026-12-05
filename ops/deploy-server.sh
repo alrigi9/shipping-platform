@@ -19,7 +19,9 @@ if [[ $revision != "$latest" ]]; then
   echo "Skipping superseded commit $revision; main is $latest."
   exit 0
 fi
-[[ -f $SHARED_DIR/.env && -f $SHARED_DIR/data/app.db ]] || { echo 'Existing environment/database missing; refusing to initialize over production.' >&2; exit 1; }
+database_file=${DATABASE_FILE:-app.db}
+[[ $database_file =~ ^[a-zA-Z0-9_-]+\.db$ ]] || { echo "Invalid database filename" >&2; exit 1; }
+[[ -f $SHARED_DIR/.env && -f $SHARED_DIR/data/$database_file ]] || { echo 'Existing environment/database missing; refusing to initialize over production.' >&2; exit 1; }
 current="$STATE_DIR/current.env"
 [[ -f $current ]] || { echo 'Administrator must initialize current.env from the running image.' >&2; exit 1; }
 release=$(mktemp -d "$STATE_DIR/releases/$revision.XXXXXX")
@@ -34,22 +36,23 @@ git --git-dir="$mirror" fetch origin '+refs/heads/main:refs/heads/main'
 backup="$STATE_DIR/backups/$(date -u +%Y%m%dT%H%M%S)-$revision"
 mkdir -m 700 "$backup"
 # SQLite online backup includes committed WAL data while the current app runs.
-python3 - "$SHARED_DIR" "$backup" <<'PY'
+python3 - "$SHARED_DIR" "$backup" "$database_file" <<'PY'
 import os, pathlib, shutil, sqlite3, sys
-shared, backup = map(pathlib.Path, sys.argv[1:])
-with sqlite3.connect(f'file:{shared}/data/app.db?mode=ro', uri=True) as src:
-    with sqlite3.connect(backup/'app.db') as dest:
+shared, backup = map(pathlib.Path, sys.argv[1:3])
+database_file = sys.argv[3]
+with sqlite3.connect(f'file:{shared}/data/{database_file}?mode=ro', uri=True) as src:
+    with sqlite3.connect(backup/database_file) as dest:
         src.backup(dest)
         assert dest.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
 shutil.copyfile(shared/'.env', backup/'.env')
-for name in ('app.db', '.env'): os.chmod(backup/name, 0o600)
+for name in (database_file, '.env'): os.chmod(backup/name, 0o600)
 PY
 previous="$backup/previous.env"
 cp "$current" "$previous"
 # Run database initialization against a copy first; never migrate the backup.
 preflight=$(mktemp -d "$STATE_DIR/preflight.XXXXXX")
 chown 1001:1001 "$preflight"
-install -o 1001 -g 1001 -m 600 "$backup/app.db" "$preflight/app.db"
+install -o 1001 -g 1001 -m 600 "$backup/$database_file" "$preflight/app.db"
 docker run --rm --network none --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
   --env-file "$SHARED_DIR/.env" -e DB_PATH=/app/data/app.db \

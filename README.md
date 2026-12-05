@@ -252,3 +252,26 @@ box counts are rejected rather than rounded or stripped of their separator.
 ### Accounts, merchant links and staff
 
 See [merchant release and operations notes](docs/merchant-release.md) for account-owned pickup reuse, saved addresses, recipient link modes, courier allowlists, sessions, notifications, scoped staff access, CSV exports, worker monitoring, and disposable local preview instructions. Provider warehouses are never imported into customer accounts or inferred by matching a phone number.
+
+
+### ShipChat production cutover
+
+The canonical public origin is `https://shipchat.app`. Set `PUBLIC_ORIGIN` to it,
+use `APP_MODE=live` and `TOROD_BASE_URL=https://torod.co/en/api/`, then enter and
+verify production credentials in the admin. Live checkout remains closed until
+both providers are verified; changing labels does not convert test credentials.
+
+The original test database remains `data/app.db`. Production uses `data/live.db`;
+no test orders, invoices, warehouse IDs, wallet reservations or provider tokens
+are copied into active production. Admin identity, sessions, settings and the
+order-number sequence are retained. In `/etc/shipping-platform/deploy.conf`,
+set `DATABASE_FILE=live.db`, matching `DB_PATH=/app/data/live.db` in `.env`.
+Deployment and encrypted scheduled backups use that filename; restore the
+backed-up database to the same name and restore its matching encryption key.
+
+Provider dashboards must use these POST endpoints with their configured secrets:
+- `https://shipchat.app/api/webhooks/shipping`
+- `https://shipchat.app/api/webhooks/moyasar`
+
+Moyasar requires dashboard webhook verification. The old sslip.io shipping host
+is retired with HTTP 410; it does not forward payment/shipping notifications.

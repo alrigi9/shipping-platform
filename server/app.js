@@ -60,9 +60,7 @@ const { applyPricing } = pricing;
 
 // ---------- public API ----------
 app.get('/api/health', (req, res) => {
-  const t = torod.getConfig();
-  const paymentKeys = [gw.moyasarConfig().secretKey];
-  const ready = gw.APP_MODE === 'live' && !!t.clientId && !!t.clientSecret && paymentKeys.some(key => key.startsWith('sk_live_'));
+  const ready = require('./readiness').liveReady();
   res.json({ ok: true, ready, mode: gw.APP_MODE, revision: process.env.APP_REVISION || 'development' });
 });
 

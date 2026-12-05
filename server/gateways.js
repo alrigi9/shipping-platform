@@ -84,7 +84,7 @@ async function createMoyasarInvoice({ orderId, amountSar, description, attemptId
   const amount = Math.round(Number(amountSar) * 100); // halalas
   const json = await moyasarFetch('/invoices', {
     method: 'POST',
-    body: { amount, currency: 'SAR', description: description || `Shipment ${orderId}`, metadata: {order_id:String(orderId),attempt_id:attemptId||''}, expired_at:new Date(Date.now()+30*60_000).toISOString(), success_url:(process.env.PUBLIC_ORIGIN||'https://shipping.187.7.21.129.sslip.io').replace(/\/$/,'')+'/?order='+encodeURIComponent(orderId), back_url:(process.env.PUBLIC_ORIGIN||'https://shipping.187.7.21.129.sslip.io').replace(/\/$/,'')+'/?order='+encodeURIComponent(orderId) },
+    body: { amount, currency: 'SAR', description: description || `Shipment ${orderId}`, metadata: {order_id:String(orderId),attempt_id:attemptId||''}, expired_at:new Date(Date.now()+30*60_000).toISOString(), success_url:(process.env.PUBLIC_ORIGIN||'https://shipchat.app').replace(/\/$/,'')+'/?order='+encodeURIComponent(orderId), back_url:(process.env.PUBLIC_ORIGIN||'https://shipchat.app').replace(/\/$/,'')+'/?order='+encodeURIComponent(orderId) },
   });
   if (!json || typeof json.id !== 'string' || !json.id || typeof json.url !== 'string') throw new Error('لم يرجع مزود الدفع رابطًا ورقمًا صالحين؛ يحتاج الطلب مراجعة.');
   db.prepare(

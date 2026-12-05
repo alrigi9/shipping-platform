@@ -253,6 +253,8 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     }
     if (u.hostname === 'api.moyasar.com') {
       if (options.method === 'POST') {
+        assert.equal(new URL(fields.success_url).origin,'https://shipchat.app');
+        assert.equal(new URL(fields.back_url).origin,'https://shipchat.app');
         if(rejectPayment)return new Response(JSON.stringify({message:'invalid request'}),{status:422});
         if(ambiguousPayment)throw new Error('provider timeout');
         const id = 'payment-' + ++paymentSeq;
@@ -886,4 +888,24 @@ test('approved carriers intersect merchant choices and stale unapproved quotes c
  const policy=require('../server/carrier-policy');for(const name of ['SMSA','سمسا','RedBox','ريد بوكس','Aramex','أرامكس','J&T'])assert.equal(policy.isAllowedCarrier({name}),true,name);for(const name of ['J&D','SENT','Runner'])assert.equal(policy.isAllowedCarrier({name}),false,name);
  const crypto=require('crypto'),token=crypto.randomBytes(32).toString('hex'),id='stale-carrier-fixture';db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state,quotes,quote_expires) VALUES(?,?,?,'pickup','created',?,?)").run(id,crypto.createHash('sha256').update(token).digest('hex'),'{}',JSON.stringify([{partnerId:99,name:'J&D',priceSar:20,basePriceSar:15}]),Date.now()+60000);
  const r=await request('/api/invoices/moyasar',{orderId:id,courierPartnerId:99},{Cookie:'shipping='+token});assert.equal(r.status,409);assert.match((await r.json()).error,/الشركات المعتمدة/);assert.equal(db.prepare('SELECT count(*) n FROM invoice_attempts WHERE order_id=?').get(id).n,0);
+});
+
+test('live checkout requires verified production credentials before any order or provider call', async () => {
+  const g=require('../server/gateways'),t=require('../server/torod'),readiness=require('../server/readiness');
+  const original={mode:g.APP_MODE,payment:g.moyasarConfig,torod:t.getConfig};
+  let shipping={clientId:'fixture-live-id',clientSecret:'fixture-live-secret',row:{verified:1}};
+  let payment={publishableKey:'pk_live_fixture',secretKey:'sk_live_fixture',verified:true};
+  const count=db.prepare('SELECT count(*) n FROM customer_orders').get().n;
+  try {
+    g.APP_MODE='live';g.moyasarConfig=()=>payment;t.getConfig=()=>shipping;
+    assert.equal(readiness.liveReady(),true);
+    for(const change of [()=>{payment.verified=false;},()=>{payment.secretKey='sk_test_fixture';},()=>{payment.publishableKey='pk_test_fixture';},()=>{shipping.row.verified=0;},()=>{shipping.clientSecret='';}]) {
+      shipping={clientId:'fixture-live-id',clientSecret:'fixture-live-secret',row:{verified:1}};
+      payment={publishableKey:'pk_live_fixture',secretKey:'sk_live_fixture',verified:true};change();
+      assert.equal(readiness.liveReady(),false);
+      await assert.rejects(require('../server/checkout').createOrderFor({},'fixture-owner','fixture-idempotency-key'),e=>e.status===503);
+      assert.equal((await (await request('/api/health')).json()).ready,false);
+    }
+    assert.equal(db.prepare('SELECT count(*) n FROM customer_orders').get().n,count);
+  } finally {g.APP_MODE=original.mode;g.moyasarConfig=original.payment;t.getConfig=original.torod;}
 });

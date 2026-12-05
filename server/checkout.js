@@ -96,6 +96,7 @@ function customerView(row){
   return {id:row.id,orderNumber:orderNumber(row),state:row.state,order:JSON.parse(row.details),selected:publicQuote(JSON.parse(row.selected_quote||'null')),gateway:row.gateway,paymentId:row.payment_id,lifecycle:{paymentState,shippingState,lastSync,cancelRequested,invoiceId,trackingId,trackingStatus,lastError,actions:{...info.actions,canCancel:false}},result:publicResult(row,JSON.parse(row.result||'null'))};
 }
 async function createOrderFor(input,ownerHash,key,options={}) {
+  if(gw.APP_MODE==='live'&&!require('./readiness').liveReady())fail('الخدمة غير متاحة حاليًا؛ يجري استكمال ربط الشحن والدفع. حاول لاحقًا.',503);
   const details=validate(input);
     if(!/^[a-zA-Z0-9_-]{16,80}$/.test(key))fail('حدّث الصفحة ثم أعد إرسال الطلب؛ معرف المحاولة مطلوب.');
     // Ignore untrusted metadata when deciding whether this is the same request.

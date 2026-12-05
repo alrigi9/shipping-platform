@@ -37,7 +37,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: production
-      url: https://shipping.187.7.21.129.sslip.io
+      url: https://shipchat.app
     steps:
       - name: Deploy the checked main commit
         env:

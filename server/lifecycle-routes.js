@@ -55,7 +55,7 @@ function adminRoutes(app,asyncH){
   app.post('/api/admin/orders/:id/attach-invoice',asyncH(async(req,res)=>{const row=order(req.params.id);await life.attachInvoice(row.id,String(req.body?.invoiceId||''));res.json({ok:true,...view(order(row.id))});}));
   app.get('/api/admin/webhooks',(req,res)=>{
     let verification=null;try{verification=JSON.parse(getSetting('moyasar_webhook_verification')||'null');if(verification&&Date.now()-Date.parse(verification.receivedAt)>30*60_000)verification=null;}catch{}
-    const origin=(process.env.PUBLIC_ORIGIN||'https://shipping.187.7.21.129.sslip.io').replace(/\/$/,'');
+    const origin=(process.env.PUBLIC_ORIGIN||'https://shipchat.app').replace(/\/$/,'');
     res.json({ok:true,moyasarUrl:origin+'/api/webhooks/moyasar',shippingUrl:origin+'/api/webhooks/shipping',configured:!!getSetting('moyasar_webhook_secret'),verification});
   });
   app.post('/api/admin/webhooks/moyasar-secret',(req,res)=>{
