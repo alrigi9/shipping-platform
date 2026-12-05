@@ -874,6 +874,39 @@ test('merchant tenants own addresses, pickup mappings, sessions and links; recip
   const expired=(await call('/api/account/links',linkBody)).data;db.prepare('UPDATE recipient_links SET expires_at=1 WHERE id=?').run(expired.link.id);assert.equal((await call('/api/recipient-links/submit',{token:expired.token,recipient:body},guest)).status,410);
   const rotated=(await call('/api/account/links',linkBody)).data;const replacement=(await call('/api/account/links/'+rotated.link.id+'/token',{})).data;assert.equal((await call('/api/recipient-links/open',{token:rotated.token},guest)).status,404);assert.equal((await call('/api/recipient-links/open',{token:replacement.token},guest)).status,200);
   life.event(first.orderId,'shipped','fixture');assert.ok((await call('/api/account/notifications')).data.notifications.some(n=>n.order_id===first.orderId));assert.ok(!(await call('/api/account/notifications',undefined,B)).data.notifications.some(n=>n.order_id===first.orderId));
+  // Logging in keeps the browser's existing guest capability without giving
+  // the new account's other devices access to someone else's recipient link.
+  const signedGuest={cookie:guest.cookie+'; '+B.cookie};
+  assert.equal((await call('/api/recipient-links/open',{token:paidLink.token},signedGuest)).data.orderId,id);
+  assert.equal((await call('/api/recipient-links/submit',{token:paidLink.token},signedGuest)).data.orderId,id);
+  assert.equal((await call('/api/recipient-links/open',{token:paidLink.token},B)).data.orderId,null);
+  db.prepare('UPDATE recipient_links SET expires_at=1 WHERE id=?').run(paidLink.link.id);
+  assert.equal((await call('/api/recipient-links/open',{token:paidLink.token},signedGuest)).data.orderId,id);
+  assert.equal((await call('/api/recipient-links/open',{token:paidLink.token},guest2)).status,410);
+  // Acknowledging an address must survive a lost response/reload and expiry.
+  const received=(await call('/api/account/links',linkBody)).data;
+  await call('/api/recipient-links/submit',{token:received.token,recipient:body},guest);
+  db.prepare('UPDATE recipient_links SET expires_at=1 WHERE id=?').run(received.link.id);
+  const receipt=(await call('/api/recipient-links/open',{token:received.token},guest)).data;
+  assert.equal(receipt.received,true);assert.equal(receipt.canSubmit,false);
+  assert.equal((await call('/api/recipient-links/open',{token:received.token},guest2)).status,410);
+  assert.equal((await call('/api/account/links')).data.links.find(l=>l.id===received.link.id).status,'submitted');
+  assert.equal((await call('/api/account/links/'+received.link.id+'/order',{})).status,200);
+  // A wallet outage before reservation saves the address and allows exactly
+  // one order to be resumed without retransmitting personal details.
+  const interrupted=(await call('/api/account/links',{...linkBody,mode:'checkout'})).data;
+  const assertNewOrder=w.assertNewOrder,beforeResume=orders;
+  try{w.assertNewOrder=async()=>{throw new Error('fixture wallet unavailable');};assert.notEqual((await call('/api/recipient-links/submit',{token:interrupted.token,recipient:body},guest)).status,200);}finally{w.assertNewOrder=assertNewOrder;}
+  assert.equal((await call('/api/recipient-links/open',{token:interrupted.token},guest)).data.canResume,true);
+  assert.equal((await call('/api/recipient-links/open',{token:interrupted.token},guest2)).data.canResume,false);
+  db.prepare('UPDATE recipient_links SET expires_at=1 WHERE id=?').run(interrupted.link.id);
+  const resumed=await Promise.all(Array.from({length:3},()=>call('/api/recipient-links/submit',{token:interrupted.token},signedGuest)));
+  assert.ok(resumed.every(r=>r.status===200));assert.equal(new Set(resumed.map(r=>r.data.orderId)).size,1);assert.equal(orders,beforeResume+1);
+  const stopped=(await call('/api/account/links',linkBody)).data;
+  await call('/api/recipient-links/submit',{token:stopped.token,recipient:body},guest);
+  await call('/api/account/links/'+stopped.link.id,undefined,A,'DELETE');
+  assert.equal((await call('/api/recipient-links/open',{token:stopped.token},guest)).status,410);
+  assert.equal((await call('/api/recipient-links/submit',{token:stopped.token},guest)).status,410);
  }finally{Object.assign(t,Object.fromEntries(Object.entries(original).filter(([k])=>!['assertNewOrder','available'].includes(k))));w.assertNewOrder=original.assertNewOrder;w.available=original.available;}
 });
 

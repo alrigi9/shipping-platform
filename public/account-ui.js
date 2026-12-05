@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
- const el=id=>document.getElementById(id);let saved=[],selected=null,editing=null,currentLink=null,receiveOrder=null,loadedPhone=null;
+ const el=id=>document.getElementById(id);let saved=[],selected=null,editing=null,currentLink=null,receiveOrder=null,receiveResumeSaved=false,loadedPhone=null;
  const text=(target,message,error=false)=>{target.textContent=message;target.className=error?'error':'hint';};
  function item(parent,title,description){const box=document.createElement('article');box.className='account-item';const h=document.createElement('strong');h.textContent=title;const p=document.createElement('p');p.textContent=description;box.append(h,p);parent.append(box);return box;}
  function button(parent,label,fn){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.addEventListener('click',async()=>{b.disabled=true;try{await fn();}catch(e){text(el('accountMessage'),e.message,true);}finally{b.disabled=false;}});parent.append(b);return b;}
@@ -33,9 +33,45 @@
  window.loadCheckoutPage=()=>{if(state.orderId)return window.resumeShippingOrder(state.orderId).catch(e=>{text(el('flowError'),e.message,true);show(el('flowCard'));});showView('form');};
  const receiveCity=setupCitySearch('receiveCity','receiveCitySearch','receiveCityResults',cityLabels),receiveDistrict=setupCitySearch('receiveDistrict','receiveDistrictSearch','receiveDistrictResults',districtLabels);wireMobile(el('receivePhone'));
  el('receiveCity').addEventListener('change',async()=>{const city=Number(el('receiveCity').value);receiveDistrict.waiting();fillOptions(el('receiveDistrict'),[],'اختر الحي');if(!city)return;receiveDistrict.loading();try{const r=await api('/api/districts?city_id='+city);if(Number(el('receiveCity').value)!==city)return;fillOptions(el('receiveDistrict'),r.data,'اختر الحي');receiveDistrict.set(r.data);}catch(e){receiveDistrict.failed();text(el('receiveMessage'),e.message,true);}});
- window.loadReceivePage=async()=>{if(window.paymentReturnActive)return;const token=location.hash.split('/')[2]||'';currentLink=token;receiveOrder=null;hide(el('receiveForm'));hide(el('receiveResume'));try{await sessionReady;const r=await api('/api/recipient-links/open',{method:'POST',body:JSON.stringify({token})});if(currentLink!==token)return;el('receiveTitle').textContent='شحنة من '+r.merchantName;el('receiveIntro').textContent=r.mode==='address'?'أدخل عنوانك ليكمل المرسل إجراءات الشحن والدفع.':'أدخل عنوانك، ثم اختر شركة الشحن وادفع. تصل البوليصة إلى المرسل.';el('receiveSubmit').textContent=r.mode==='address'?'إرسال عنواني للمرسل':'متابعة إلى شركات الشحن';text(el('receiveMessage'),r.parcel.itemDescription+' — '+r.parcel.weightKg+' كغ — '+r.parcel.noOfBox+' صندوق');if(r.orderId){receiveOrder=r.orderId;show(el('receiveResume'));return;}if(!r.canSubmit){text(el('receiveMessage'),'تم استخدام هذا الرابط. تابع مع المرسل.');return;}const cities=await api('/api/cities');if(cities.loading||!Array.isArray(cities.data))throw new Error('قائمة المدن قيد التحميل. أعد فتح الرابط بعد قليل.');fillOptions(el('receiveCity'),cities.data,'اختر المدينة');receiveCity.set(cities.data);receiveDistrict.waiting();show(el('receiveForm'));}catch(e){text(el('receiveMessage'),e.message,true);}};
- el('receiveForm').addEventListener('submit',async e=>{e.preventDefault();el('receiveSubmit').disabled=true;try{const r=await api('/api/recipient-links/submit',{method:'POST',body:JSON.stringify({token:currentLink,recipient:{name:el('receiveName').value,phone:el('receivePhone').value,cityId:Number(el('receiveCity').value),districtId:Number(el('receiveDistrict').value),address:el('receiveAddress').value}})});if(r.mode==='address'){hide(el('receiveForm'));text(el('receiveMessage'),r.message||'وصل عنوانك إلى المرسل.');}else{receiveOrder=r.orderId;hide(el('receiveForm'));show(el('receiveResume'));await window.resumeShippingOrder(r.orderId);}}catch(err){text(el('receiveMessage'),err.message,true);}finally{el('receiveSubmit').disabled=false;}});
- el('receiveResume').addEventListener('click',()=>window.resumeShippingOrder(receiveOrder).catch(e=>text(el('receiveMessage'),e.message,true)));
+ window.loadReceivePage=async()=>{
+  if(window.paymentReturnActive)return;
+  const token=location.hash.split('/')[2]||'';currentLink=token;receiveOrder=null;receiveResumeSaved=false;
+  hide(el('receiveForm'));hide(el('receiveResume'));el('receiveSubmit').disabled=false;el('receiveResume').disabled=false;
+  try{
+   await sessionReady;
+   const r=await api('/api/recipient-links/open',{method:'POST',body:JSON.stringify({token})});
+   if(currentLink!==token)return;
+   el('receiveTitle').textContent='شحنة من '+r.merchantName;
+   el('receiveIntro').textContent=r.mode==='address'?'أدخل عنوانك ليكمل المرسل إجراءات الشحن والدفع.':'أدخل عنوانك، ثم اختر شركة الشحن وادفع. تصل البوليصة إلى المرسل.';
+   el('receiveSubmit').textContent=r.mode==='address'?'إرسال عنواني للمرسل':'متابعة إلى شركات الشحن';
+   text(el('receiveMessage'),r.parcel.itemDescription+' — '+r.parcel.weightKg+' كغ — '+r.parcel.noOfBox+' صندوق');
+   if(r.received){el('receiveIntro').textContent='تم استلام عنوانك بنجاح.';text(el('receiveMessage'),'وصل عنوانك إلى المرسل. لا تحتاج إلى تعبئته مرة أخرى؛ المرسل يكمل الشحن والدفع.');return;}
+   if(r.orderId||r.canResume){el('receiveIntro').textContent=r.canResume?'بياناتك محفوظة لهذا الطلب.':'يمكنك متابعة حالة طلبك وإكمال الخطوة المتبقية.';receiveOrder=r.orderId;receiveResumeSaved=!!r.canResume;el('receiveResume').textContent=r.canResume?'استكمال الطلب ببياناتي المحفوظة':'متابعة الطلب';if(r.canResume)text(el('receiveMessage'),'حُفظ عنوانك. يمكنك استكمال الطلب دون إدخال البيانات مرة أخرى.');show(el('receiveResume'));return;}
+   if(!r.canSubmit){el('receiveIntro').textContent='هذا الرابط مخصص لطلب واحد.';text(el('receiveMessage'),'الرابط مستخدم بالفعل. أكمل من نفس المتصفح الذي أرسلت منه بياناتك، أو تواصل مع المرسل.');return;}
+   const cities=await api('/api/cities');if(currentLink!==token)return;
+   if(cities.loading||!Array.isArray(cities.data))throw new Error('قائمة المدن قيد التحميل. أعد فتح الرابط بعد قليل.');
+   el('receiveForm').reset();
+   fillOptions(el('receiveCity'),cities.data,'اختر المدينة');receiveCity.set(cities.data);receiveDistrict.waiting();show(el('receiveForm'));
+  }catch(e){if(currentLink===token)text(el('receiveMessage'),e.message,true);}
+ };
+ el('receiveForm').addEventListener('submit',async e=>{
+  e.preventDefault();const token=currentLink;el('receiveSubmit').disabled=true;
+  try{
+   const r=await api('/api/recipient-links/submit',{method:'POST',body:JSON.stringify({token,recipient:{name:el('receiveName').value,phone:el('receivePhone').value,cityId:Number(el('receiveCity').value),districtId:Number(el('receiveDistrict').value),address:el('receiveAddress').value}})});
+   if(currentLink!==token)return;
+   if(r.mode==='address'){hide(el('receiveForm'));el('receiveIntro').textContent='تم استلام عنوانك بنجاح.';text(el('receiveMessage'),r.message||'وصل عنوانك إلى المرسل.');}
+   else{receiveOrder=r.orderId;hide(el('receiveForm'));show(el('receiveResume'));await window.resumeShippingOrder(r.orderId);}
+  }catch(err){if(currentLink===token)text(el('receiveMessage'),err.message,true);}
+  finally{if(currentLink===token)el('receiveSubmit').disabled=false;}
+ });
+ el('receiveResume').addEventListener('click',async()=>{
+  const token=currentLink;el('receiveResume').disabled=true;
+  try{
+   if(receiveResumeSaved){const r=await api('/api/recipient-links/submit',{method:'POST',body:JSON.stringify({token})});if(currentLink!==token)return;receiveOrder=r.orderId;receiveResumeSaved=false;}
+   await window.resumeShippingOrder(receiveOrder);
+  }catch(e){if(currentLink===token)text(el('receiveMessage'),e.message,true);}
+  finally{if(currentLink===token)el('receiveResume').disabled=false;}
+ });
  window.fillShippingDraft=async d=>{resetFlow();showView('form');const sender=d.sender||{name:d.senderName,phone:d.senderPhone,cityId:d.senderCityId,districtId:d.senderDistrictId,city:d.senderCity,district:d.senderDistrict,address:d.senderAddress};await applySender(sender,false);selected=null;editing=null;for(const key of ['recipientName','itemDescription','orderTotal','weightKg','noOfBox','address']){const input=document.querySelector('#webForm [name="'+key+'"]');if(input&&d[key]!=null)input.value=d[key];}el('recipientPhone').value=nationalMobile(d.recipientPhone);el('citySelect').value=String(d.cityId);el('citySearch').value=d.city;el('citySearch').setCustomValidity('');await loadFormDistricts(Number(d.cityId));el('districtSelect').value=String(d.districtId);el('districtSearch').value=d.district;el('districtSearch').setCustomValidity('');text(el('saveSenderMessage'),'راجع البيانات قبل إنشاء شحنة جديدة.');};
  let reviewResolve=null;
  const review=el('shipmentReview');
