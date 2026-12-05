@@ -91,6 +91,8 @@
 
   .order-card { border:1px solid #dce6e0; border-radius:10px; padding:14px; margin:12px 0; background:#fff; min-width:0; }
   .order-card summary { cursor:pointer; display:flex; justify-content:space-between; gap:12px; align-items:center; font-weight:700; }
+  .order-status[data-group="attention"] { background:#fff1d6; color:#764700; }
+  .order-status[data-group="cancelled"], .order-status[data-group="refund"] { background:#eef0f4; color:#465365; }
   .order-status { font-size:12px; padding:5px 9px; border-radius:6px; background:#eaf6f0; color:#205a40; }
   .order-data { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:14px 0; } .order-data div { background:#f7f9f8; padding:10px; border-radius:6px; overflow-wrap:anywhere; } .order-data span { display:block; color:#697a71; font-size:12px; margin-bottom:5px; }
   .order-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; } .order-actions button,.order-actions a { font-size:14px; }
@@ -358,6 +360,7 @@
 </button>
 <script src="/app.js"></script>
 <script src="/admin-ui.js"></script>
+<script src="/order-statuses.js"></script>
 <script src="/orders-ui.js"></script>
 </body>
 </html>

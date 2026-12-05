@@ -19,8 +19,9 @@ async function customerPay(order,renew=false){
 }
 function orderCard(order,isAdmin=false){
   const info=isAdmin?order:order.lifecycle,d=order.order||{},card=document.createElement('details');card.className='order-card';card.dataset.orderId=order.id;
-  const summary=document.createElement('summary'),title=document.createElement('span'),status=document.createElement('span');title.textContent=order.orderNumber||order.id;status.className='order-status';status.textContent=orderLabels[order.state]||order.state;summary.append(title,status);card.appendChild(summary);
+  const summary=document.createElement('summary'),title=document.createElement('span'),status=document.createElement('span');title.textContent=order.orderNumber||order.id;status.className='order-status';const group=isAdmin&&orderStatusGroups.find(g=>g.states.includes(order.state));status.textContent=group?group.label:(orderLabels[order.state]||order.state);if(group)status.dataset.group=group.id;summary.append(title,status);card.appendChild(summary);
   const grid=document.createElement('div');grid.className='order-data';
+  if(isAdmin)dataItem(grid,'الحالة التفصيلية',orderLabels[order.state]||order.state);
   dataItem(grid,'حالة الدفع',payLabels[info.paymentState]||info.paymentState);dataItem(grid,'حالة إصدار الشحنة',shippingLabels[info.shippingState]||info.shippingState);
   dataItem(grid,'شركة الشحن',order.selected?.name);dataItem(grid,'سعر البيع (ريال)',money(order.selected?.priceSar));
   dataItem(grid,'رقم فاتورة ميسر',info.invoiceId);dataItem(grid,'رقم الشحنة في المنصة',info.localShipmentId);dataItem(grid,'رقم شحنة الناقل',info.shipmentId);dataItem(grid,'رقم التتبع',info.trackingId);dataItem(grid,'حالة النقل',info.trackingStatus);
@@ -80,8 +81,7 @@ async function loadAllAdminOrders(){
   document.getElementById('allOrdersPage').textContent=`صفحة ${r.page} — ${r.total} طلب`;
   document.getElementById('allOrdersPrev').disabled=r.page<=1;document.getElementById('allOrdersNext').disabled=r.page*25>=r.total;
 }
-for(const [state,label] of Object.entries(orderLabels))document.getElementById('allOrderStatus').add(new Option(label,state));
-for(const key of ['paid','failed','pending','authorized','duplicate_paid','partially_refunded','refunded'])document.getElementById('allOrderStatus').add(new Option('الدفع: '+payLabels[key],'pay:'+key));
+for(const group of orderStatusGroups)document.getElementById('allOrderStatus').add(new Option(group.label,'group:'+group.id));
 document.getElementById('allOrdersSearch').addEventListener('submit',adminTask(async()=>{allOrdersPage=1;await loadAllAdminOrders();}));
 document.getElementById('refreshAllOrders').addEventListener('click',adminTask(loadAllAdminOrders));
 document.getElementById('allOrdersPrev').addEventListener('click',adminTask(async()=>{allOrdersPage=Math.max(1,allOrdersPage-1);await loadAllAdminOrders();}));

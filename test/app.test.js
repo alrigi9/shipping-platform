@@ -95,6 +95,29 @@ test('admin settings require authentication and persist across a new process', a
   const persisted = execFileSync(process.execPath, ['-e', 'const {db,getSetting}=require("./server/db"); console.log(getSetting("margin_value")); db.close();'], { env: process.env, encoding: 'utf8' });
   assert.equal(persisted.trim(), '12');
 });
+test('admin status groups filter all matching orders before pagination and preserve detailed states', async () => {
+  const groups=require('../public/order-statuses'),headers={'x-admin-token':adminToken};
+  const states=groups.flatMap(g=>g.states);assert.equal(new Set(states).size,states.length);
+  const insert=db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state) VALUES(?,?,?,?,?)");
+  try {
+    for(const state of states)insert.run('group-fixture-'+state,'fixture-owner',JSON.stringify({orderNumber:'fixture-'+state,recipientName:'عميل الفحص'}),'pickup',state);
+    for(let i=0;i<26;i++)insert.run('group-fixture-extra-'+i,'fixture-owner','{}','pickup','shipping_failed');
+    assert.equal((await request('/api/admin/orders?state=group:attention')).status,401);
+    for(const group of groups){
+      const first=await (await request('/api/admin/orders?search=group-fixture-&state=group:'+group.id,undefined,headers)).json();
+      const expected=group.states.length+(group.id==='attention'?26:0);assert.equal(first.total,expected);
+      const second=await (await request('/api/admin/orders?search=group-fixture-&page=2&state=group:'+group.id,undefined,headers)).json();
+      const orders=[...first.orders,...second.orders];assert.equal(new Set(orders.map(o=>o.id)).size,expected);
+      assert.ok(orders.every(o=>group.states.includes(o.state)));
+    }
+    const exact=await (await request('/api/admin/orders?search=group-fixture-&state=shipping_failed',undefined,headers)).json();assert.equal(exact.total,27);
+    const searched=await (await request('/api/admin/orders?search=group-fixture-payment_failed&state=group:attention',undefined,headers)).json();assert.equal(searched.total,1);assert.equal(searched.orders[0].state,'payment_failed');
+    assert.equal((await request('/api/admin/orders?state=group:invalid',undefined,headers)).status,400);
+  } finally {
+    db.prepare("DELETE FROM checkout_meta WHERE order_id LIKE 'group-fixture-%'").run();
+    db.prepare("DELETE FROM customer_orders WHERE id LIKE 'group-fixture-%'").run();
+  }
+});
 test('admin credential indicators reveal only masked suffixes and remain authenticated', async () => {
   const keys={TOROD_CLIENT_ID:'fixture-client-AB12',TOROD_CLIENT_SECRET:'fixture-secret-CD34',MOYASAR_PUBLISHABLE_KEY:'pk_test_fixture_EF56',MOYASAR_SECRET_KEY:'sk_test_fixture_GH78'};
   const previous=Object.fromEntries(Object.keys(keys).map(key=>[key,process.env[key]]));Object.assign(process.env,keys);
