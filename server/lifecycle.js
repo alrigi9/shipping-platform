@@ -4,7 +4,7 @@ const lockContext=new (require('node:async_hooks').AsyncLocalStorage)();
 const {db,getSetting,setSetting}=require('./db');
 const gw=require('./gateways'),torod=require('./torod'),pricing=require('./pricing'),wallet=require('./wallet');
 const fail=(message,status=409)=>{const e=new Error(message);e.status=status;throw e;};
-const clean=value=>String(value||'').replace(/https?:\/\/\S+|torod|طرود/ig,'مزود الخدمة').slice(0,500);
+const clean=value=>require('./security').redact(value).replace(/https?:\/\/\S+|torod|طرود/ig,'مزود الخدمة').slice(0,500);
 const number=row=>JSON.parse(row.details).orderNumber||row.id;
 const rowFor=id=>db.prepare('SELECT * FROM customer_orders WHERE id=?').get(id);
 function meta(row){

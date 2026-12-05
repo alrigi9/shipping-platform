@@ -77,12 +77,16 @@ function orderNumber(row) { return JSON.parse(row.details).orderNumber || row.id
 function paymentResponse(payment, orderId) {
   return { ...payment, requiresReview: needsReview(payment.status), message: needsReview(payment.status) ? `الدفع يحتاج مراجعة. احتفظ برقم الطلب ${orderId} وتواصل مع إدارة المنصة قبل دفع مبلغ جديد.` : undefined };
 }
-function publicResult(row, result) {
-  return result ? { invoiceId: result.invoiceId || row.payment_id, paymentTransactionId: result.paymentTransactionId || null, shipmentId: result.shipmentId || null, localShipmentId: result.localShipmentId || null, orderNumber: orderNumber(row), trackingId: result.trackingId, status: result.status, priceSar: result.priceSar, awsLabel: result.awsLabel ? `/api/orders/${encodeURIComponent(row.id)}/label` : '', trackingUrl: '' } : null;
+function publicResult(row,result){
+  if(!result)return null;
+  const printable=getSetting('label_branding_confirmed')==='true';
+  return {orderNumber:orderNumber(row),trackingId:result.trackingId,status:result.status,priceSar:result.priceSar,awsLabel:printable&&result.awsLabel?`/api/orders/${encodeURIComponent(row.id)}/label`:'',trackingUrl:'',labelPending:!!result.awsLabel&&!printable};
 }
 function publicQuote(q) { return q ? { partnerId:q.partnerId,id:q.id,name:String(q.name || 'شركة الشحن').replace(/torod|طرود/ig,'شركة الشحن'),priceSar:q.priceSar,days:q.days,deliveryTime:q.deliveryTime,available:q.available!==false } : null; }
-function customerView(row) {
-  return { id: row.id, orderNumber: orderNumber(row), state: row.state, order: JSON.parse(row.details), selected: publicQuote(JSON.parse(row.selected_quote || 'null')), gateway: row.gateway, paymentId: row.payment_id, payment: row.payment_id ? {id:row.payment_id} : null, lifecycle:life.details(row), result: publicResult(row, JSON.parse(row.result || 'null')) };
+function customerView(row){
+  const info=life.details(row),{paymentState,shippingState,lastSync,cancelRequested,invoiceId,trackingId,trackingStatus}=info;
+  const lastError=info.lastError?(paymentState==='paid'?'تم الدفع. نراجع إصدار أو تحديث الشحنة؛ لا تدفع مرة أخرى.':'تعذر إكمال الطلب. حدّث الحالة أو تواصل مع الدعم.'):null;
+  return {id:row.id,orderNumber:orderNumber(row),state:row.state,order:JSON.parse(row.details),selected:publicQuote(JSON.parse(row.selected_quote||'null')),gateway:row.gateway,paymentId:row.payment_id,lifecycle:{paymentState,shippingState,lastSync,cancelRequested,invoiceId,trackingId,trackingStatus,lastError,actions:{...info.actions,canCancel:false}},result:publicResult(row,JSON.parse(row.result||'null'))};
 }
 function mount(app, asyncH, applyPricing) {
   app.get('/api/session',(req,res)=>{owner(req,res,true);res.json({ok:true});});
@@ -135,9 +139,7 @@ function mount(app, asyncH, applyPricing) {
   app.post('/api/orders/:id/sync',asyncH(async(req,res)=>{
     const row=owned(req,res,req.params.id);await life.sync(row.id,'customer',{fulfill:true});res.json({ok:true,...customerView(life.rowFor(row.id))});
   }));
-  app.post('/api/orders/:id/cancel',asyncH(async(req,res)=>{
-    const row=owned(req,res,req.params.id);const result=await life.cancel(row.id);res.json({ok:true,...result,...customerView(life.rowFor(row.id))});
-  }));
+  app.post('/api/orders/:id/cancel',(req,res)=>{owned(req,res,req.params.id);res.status(403).json({ok:false,error:'إلغاء الشحنة والاسترداد يتمان عن طريق إدارة المنصة.'});});
   app.post('/api/couriers', asyncH(async (req, res) => {
     const row = owned(req, res, req.body?.orderId);
     if (row.state !== 'created' && !row.selected_quote) fail('الطلب غير جاهز لعرض شركات الشحن؛ حدّث حالته.',409);

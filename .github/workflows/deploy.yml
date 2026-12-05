@@ -20,6 +20,8 @@ jobs:
           persist-credentials: false
       - name: Validate deployment scripts
         run: bash -n ops/check-image.sh ops/deploy-server.sh ops/ssh-dispatch.sh
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
       - name: Build locked dependencies and run isolated checks
         run: |
           docker build -t shipping-check .

@@ -20,6 +20,8 @@ const statusGroups = require('../public/order-statuses');
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+app.use(require('./security').headers);
+app.use('/api',require('./security').origin);
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   res.set('X-Content-Type-Options', 'nosniff');
@@ -29,6 +31,7 @@ app.use('/api', (req, res, next) => {
 const limit = require('./limits');
 app.use(['/api/admin/login', '/api/admin/setup'], limit(10, 15 * 60_000, 60));
 app.use(['/api/orders', '/api/couriers', '/api/invoices', '/api/charges', '/api/ship', '/api/address'], limit(60, 60_000, 600));
+app.use(['/api/cities','/api/districts'],limit(120,60_000,2000));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -93,7 +96,7 @@ app.use('/api/webhooks',limit(120,60_000,600));
 require('./lifecycle-routes').publicRoutes(app,asyncH);
 
 // ---------- Admin API ----------
-app.get('/api/admin/status', (req, res) => res.json({ ok: true, hasPassword: admin.hasPassword(), mode: gw.APP_MODE }));
+app.get('/api/admin/status', (req, res) => res.json({ ok: true, hasPassword: admin.hasPassword(), authenticated:admin.authenticated(req),mfaEnabled:require('./admin-factor').enabled(), mode: gw.APP_MODE }));
 
 // First-time admin setup works directly from #/admin while no password
 // exists yet — no setup link/token is required. The setup is one-time-only:
@@ -104,22 +107,38 @@ app.post('/api/admin/setup', asyncH(async (req, res) => {
   if (admin.hasPassword()) {
     return res.status(409).json({ ok: false, error: 'تم إعداد حساب الأدمن مسبقاً — سجل دخولك لتغيير كلمة المرور من داخل الأدمن.' });
   }
-  const token = await admin.setupPassword(req.body?.password);
-  res.json({ ok: true, token });
+  await admin.setupPassword(req.body?.password,res,req.body?.setupToken);
+  res.json({ ok: true });
 }));
 
 app.post('/api/admin/login', asyncH(async (req, res) => {
-  const token = await admin.login(req.body?.password);
-  res.json({ ok: true, token });
+  const result = await admin.login(req.body?.password,res,req.body?.otp);
+  res.json({ ok: true,...result });
 }));
 
 app.post('/api/admin/logout', (req, res) => {
-  admin.logout(req.headers['x-admin-token']);
+  admin.logout(req,res);
   res.json({ ok: true });
 });
 
 app.use('/api/admin', admin.requireSession);
+app.use('/api/admin',(req,res,next)=>{
+  const target=req.path.split('?')[0].slice(0,200);
+  if(!['GET','HEAD'].includes(req.method))res.on('finish',()=>{try{db.prepare('INSERT INTO admin_audit(actor,action,target,status) VALUES(?,?,?,?)').run(req.adminActor||'admin',req.method,target,res.statusCode);}catch{console.error('[audit] Could not record admin action');}});
+  next();
+});
+app.get('/api/admin/audit',(req,res)=>res.json({ok:true,events:db.prepare('SELECT * FROM admin_audit ORDER BY id DESC LIMIT 100').all()}));
 require('./lifecycle-routes').adminRoutes(app,asyncH);
+app.get('/api/admin/security',(req,res)=>res.json({ok:true,mfaEnabled:require('./admin-factor').enabled(),mustChangePassword:!!db.prepare('SELECT must_change_password FROM admin_auth WHERE id=1').get()?.must_change_password}));
+app.post('/api/admin/security/enroll',limit(5,15*60_000,20),asyncH(async(req,res)=>{
+  if(!await admin.verifyPassword(req.body?.password))return res.status(401).json({ok:false,error:'كلمة المرور غير صحيحة.'});
+  if(require('./admin-factor').enabled())return res.status(409).json({ok:false,error:'التحقق الإضافي مفعّل بالفعل.'});
+  res.json({ok:true,...require('./admin-factor').begin()});
+}));
+app.post('/api/admin/security/activate',limit(5,15*60_000,20),(req,res,next)=>{
+  try{const recoveryCodes=require('./admin-factor').activate(req.body?.otp);admin.createSession(res);res.json({ok:true,recoveryCodes});}catch(e){next(e);}
+});
+
 
 app.post('/api/admin/change-password', asyncH(async (req, res) => {
   await admin.changePassword(req.body?.currentPassword, req.body?.newPassword);
@@ -213,8 +232,8 @@ app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'in
 // ---------- error handler ----------
 app.use((err, req, res, next) => {
   // eslint-disable-next-line no-console
-  console.error('[error]', err.message);
-  const message = !req.path.startsWith('/api/admin') && /torod|طرود|https?:\/\//i.test(errMsg(err)) ? 'تعذر إكمال الطلب لدى مزود الشحن. حاول لاحقًا أو تواصل مع إدارة المنصة.' : errMsg(err);
+  console.error('[error]',require('./security').redact(err.message));
+  const message = !req.path.startsWith('/api/admin') && /torod|طرود|https?:\/\//i.test(errMsg(err)) ? 'تعذر إكمال الطلب لدى مزود الشحن. حاول لاحقًا أو تواصل مع إدارة المنصة.' : require('./security').redact(errMsg(err));
   res.status(err.status && err.status >= 400 && err.status < 600 ? err.status : 400).json({ ok: false, error: message });
 });
 

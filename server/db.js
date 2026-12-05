@@ -163,6 +163,18 @@ CREATE TABLE IF NOT EXISTS wallet_holds (
 CREATE TABLE IF NOT EXISTS wallet_lock (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, expires INTEGER NOT NULL);
 `);
 
+if(!db.prepare('PRAGMA table_info(admin_sessions)').all().some(c=>c.name==='token_hash_version'))db.exec('ALTER TABLE admin_sessions ADD COLUMN token_hash_version INTEGER NOT NULL DEFAULT 0');
+db.transaction(()=>{for(const row of db.prepare('SELECT token FROM admin_sessions WHERE token_hash_version=0').all()){const hash=require('node:crypto').createHash('sha256').update(row.token).digest('hex');db.prepare('UPDATE admin_sessions SET token=?,token_hash_version=1 WHERE token=?').run(hash,row.token);}}).immediate();
+if(!db.prepare('PRAGMA table_info(admin_auth)').all().some(c=>c.name==='password_version'))db.exec('ALTER TABLE admin_auth ADD COLUMN password_version INTEGER NOT NULL DEFAULT 1');
+if(!db.prepare('PRAGMA table_info(admin_auth)').all().some(c=>c.name==='must_change_password'))db.exec('ALTER TABLE admin_auth ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+db.exec(`CREATE TABLE IF NOT EXISTS admin_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,status INTEGER NOT NULL,created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS rate_limits(bucket TEXT PRIMARY KEY,used INTEGER NOT NULL,expires INTEGER NOT NULL);`);
+
+// Secrets are protected with a key mounted separately from the database.
+require('./secrets').migrate(db);
+for (const file of [dbPath,dbPath+'-wal',dbPath+'-shm']) { try { fs.chmodSync(file,0o600); } catch(e) { if(e.code!=='ENOENT')throw e; } }
+const protectedSettings=new Set(['moyasar_webhook_secret','moyasar_webhook_verification','admin_totp_secret','admin_totp_pending','admin_recovery_codes']);
+
 // ---- settings helpers (defaults match the tested prototype) ----
 const DEFAULT_SETTINGS = {
   margin_type: 'percent',
@@ -177,18 +189,18 @@ for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
 
 function getSetting(key) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-  return row ? row.value : null;
+  return row ? (protectedSettings.has(key)?require('./secrets').open(row.value,'settings.'+key):row.value) : null;
 }
 function setSetting(key, value) {
   db.prepare(
     `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
-  ).run(key, String(value));
+  ).run(key, protectedSettings.has(key)?require('./secrets').seal(String(value),'settings.'+key):String(value));
 }
 function getAllSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const out = {};
-  for (const r of rows) out[r.key] = r.value;
+  for (const r of rows) if(!protectedSettings.has(r.key))out[r.key] = r.value;
   return out;
 }
 

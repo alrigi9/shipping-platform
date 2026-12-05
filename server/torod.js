@@ -11,6 +11,7 @@
  */
 const { db, reserveOrderNumber } = require('./db');
 const crypto = require('crypto');
+const secrets=require('./secrets');
 const {SHIPPING_EMAIL} = require('./contact');
 
 const BASE = (process.env.TOROD_BASE_URL || 'https://demo.stage.torod.co/en/api/').replace(/\/$/, '') + '/';
@@ -20,6 +21,7 @@ if (BASE !== expectedBase) throw new Error('بيئة طرود لا تطابق و
 
 function getConfig() {
   const row = db.prepare('SELECT * FROM torod_config WHERE id = 1').get();
+  if(row)for(const field of ['client_id','client_secret','token'])row[field]=secrets.open(row[field],'torod_config.'+field);
   const clientId = row?.client_id || process.env.TOROD_CLIENT_ID || '';
   const clientSecret = row?.client_secret || process.env.TOROD_CLIENT_SECRET || '';
   return { row, clientId, clientSecret };
@@ -79,14 +81,14 @@ async function getToken(force = false) {
   const json = await torodRaw('POST', 'token', { fields: { client_id: clientId, client_secret: clientSecret } });
   const token = json?.data?.bearer_token || json?.data?.access_token || json?.data?.token || json?.bearer_token;
   if (!token) {
-    throw new Error(`رد طرود على طلب التوكن ما فيه توكن صالح: ${JSON.stringify(json).slice(0, 400)}`);
+    throw new Error('لم يرجع مزود الشحن رمز اتصال صالحًا.');
   }
   const expires = new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString();
   db.prepare(
     `INSERT INTO torod_config (id, client_id, client_secret, token, token_expires_at, updated_at)
      VALUES (1, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(id) DO UPDATE SET token = excluded.token, token_expires_at = excluded.token_expires_at, updated_at = datetime('now')`
-  ).run(clientId, clientSecret, token, expires);
+  ).run(secrets.seal(clientId,'torod_config.client_id'),secrets.seal(clientSecret,'torod_config.client_secret'),secrets.seal(token,'torod_config.token'),expires);
   return token;
 }
 
@@ -315,7 +317,9 @@ async function getOverview() {
   return { orders: orders?.data ?? orders, shipments: shipments?.data ?? shipments };
 }
 
+async function verifyCredentials(clientId,clientSecret){const json=await torodRaw('POST','token',{fields:{client_id:clientId,client_secret:clientSecret}});if(!(json?.data?.bearer_token||json?.data?.access_token||json?.data?.token||json?.bearer_token))throw new Error('لم يؤكد مزود الشحن بيانات الربط.');}
 module.exports = {
+  verifyCredentials,
   BASE,
   getConfig,
   mask,

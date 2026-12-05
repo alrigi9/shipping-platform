@@ -7,7 +7,11 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shipping-test-'));
 process.env.DB_PATH = path.join(dir, 'app.db');
+process.env.SECRETS_KEY_FILE=path.join(dir,'fixture-key');
+fs.writeFileSync(process.env.SECRETS_KEY_FILE,require('node:crypto').randomBytes(32),{mode:0o600});
 process.env.APP_MODE = 'test';
+process.env.ADMIN_SETUP_TOKEN='fixture-setup-not-real';
+process.env.SECRETS_ENCRYPTION='enabled';
 process.env.APP_REVISION = 'test-revision';
 const app = require('../server/app');
 const { db } = require('../server/db');
@@ -81,18 +85,21 @@ test('Torod catalogs use get-all routes and load every page before caching', () 
 });
 test('short admin passwords are rejected without creating an account or session', async () => {
   for (const password of ['', '12345']) {
-    const response = await request('/api/admin/setup', { password });
+    const response = await request('/api/admin/setup', { password,setupToken:process.env.ADMIN_SETUP_TOKEN });
     assert.notEqual(response.status, 200);
-    assert.match((await response.json()).error, /6 أحرف على الأقل/);
+    assert.match((await response.json()).error, /15 إلى 1024/);
     assert.equal(db.prepare('SELECT count(*) AS n FROM admin_auth').get().n, 0);
     assert.equal(db.prepare('SELECT count(*) AS n FROM admin_sessions').get().n, 0);
   }
 });
-test('first admin is created directly from #/admin without a setup token, and only once', async () => {
-  const body = { password: 'test-password-not-a-real-secret' };
+test('first admin requires a setup token and returns only an HttpOnly cookie', async () => {
+  const body = { password: 'test-password-not-a-real-secret',setupToken:process.env.ADMIN_SETUP_TOKEN };
+  assert.equal((await request('/api/admin/setup',{password:body.password})).status,403);
   const setup = await request('/api/admin/setup', body);
   assert.equal(setup.status, 200);
-  adminToken = (await setup.json()).token;
+  assert.equal((await setup.json()).token,undefined);
+  assert.match(setup.headers.get('set-cookie'),/HttpOnly/);
+  adminToken = setup.headers.get('set-cookie').split(';')[0].split('=')[1];
   assert.ok(adminToken);
   assert.equal((await request('/api/admin/setup', body)).status, 409);
   assert.equal((await request('/api/admin/login', body)).status, 200);
@@ -459,14 +466,14 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     assert.equal((await request('/api/orders/'+first.orderId)).status,404);
     // Decline keeps the same invoice; no fulfillment and no second invoice.
     const declined=await newOrder();await start(declined);pay(declined,'failed');const beforeShip=shipCount;
-    await sync(declined);let current=await view(declined);assert.equal(current.state,'payment_failed');assert.equal(current.lifecycle.transactions[0].id,'transaction-'+declined.invoice);assert.equal(shipCount,beforeShip);
+    await sync(declined);let current=await view(declined);assert.equal(current.state,'payment_failed');assert.equal(current.lifecycle.transactions,undefined);assert.equal(shipCount,beforeShip);
     const reused=await (await request('/api/invoices/moyasar',{orderId:declined.id,courierPartnerId:7},declined.h)).json();assert.equal(reused.id,declined.invoice);assert.equal(reused.canRetry,true);
     // Authorization/3DS is not a successful payment.
     pay(declined,'authorized');await sync(declined);assert.equal((await view(declined)).lifecycle.paymentState,'authorized');assert.equal(shipCount,beforeShip);
     assert.equal((await request('/api/invoices/moyasar',{orderId:declined.id,courierPartnerId:7,renew:true,previousInvoiceId:declined.invoice},declined.h)).status,409);
     // Once captured, simultaneous verification issues only one shipment.
     pay(declined);const paidResults=await Promise.all([sync(declined),sync(declined)]);assert.deepEqual(paidResults.map(r=>r.status).sort(),[200,409]);assert.equal(shipCount,beforeShip+1);
-    current=await view(declined);assert.equal(current.state,'shipped');assert.ok(current.result.shipmentId);assert.ok(current.result.localShipmentId);assert.equal(current.result.paymentTransactionId,'transaction-'+declined.invoice);assert.equal(current.lifecycle.transactions[0].reference_number,'123456789012');assert.equal(current.lifecycle.transactions[0].fee,undefined);
+    current=await view(declined);assert.equal(current.state,'shipped');assert.ok(current.result.trackingId);assert.equal(current.result.paymentTransactionId,undefined);assert.equal(current.lifecycle.transactions,undefined);
     await sync(declined);assert.equal(shipCount,beforeShip+1);
     const afterPaid=await (await request('/api/invoices/moyasar',{orderId:declined.id,courierPartnerId:7},declined.h)).json();assert.equal(afterPaid.alreadyShipped,true);
     // Late carrier updates preserve identity and fulfillment count.
@@ -487,19 +494,19 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     mode='order-timeout';const ambiguousOrder=await newOrder();mode='';assert.equal((await view(ambiguousOrder)).state,'order_creation_unknown');const countAfterTimeout=created;await sync(ambiguousOrder);assert.equal((await view(ambiguousOrder)).state,'created');assert.equal(created,countAfterTimeout);
     // Paid shipping rejection can retry without charging; unknown outcome only reconciles.
     const shipping=await newOrder();await start(shipping);pay(shipping);mode='ship-rejected';await sync(shipping);mode='';current=await view(shipping);assert.equal(current.state,'shipping_failed');assert.equal(current.lifecycle.paymentState,'paid');const paymentCount=invoiceCount;
-    await sync(shipping);assert.match((await view(shipping)).lifecycle.lastError,/fixture validation failure/);
+    await sync(shipping);assert.match((await view(shipping)).lifecycle.lastError,/تم الدفع/);assert.match((await (await request('/api/admin/orders/'+shipping.id+'/details',undefined,adminHeaders)).json()).lastError,/fixture validation failure/);
     await request('/api/ship',{orderId:shipping.id,paymentId:shipping.invoice,gateway:'moyasar',courierPartnerId:7},shipping.h);assert.equal((await view(shipping)).state,'shipped');assert.equal(invoiceCount,paymentCount);
     const unknownShipping=await newOrder();await start(unknownShipping);pay(unknownShipping);mode='ship-timeout';await sync(unknownShipping);mode='';assert.equal((await view(unknownShipping)).state,'shipping_unknown');const shipCalls=shipCount;await sync(unknownShipping);assert.equal((await view(unknownShipping)).state,'shipped');assert.equal(shipCount,shipCalls);
     // A 406 is not permission to blindly issue or charge again; payment reads retain its reason.
     const pendingShipping=await newOrder();await start(pendingShipping);pay(pendingShipping);mode='ship-406';await sync(pendingShipping);mode='';
     const after406=shipCount,invoicesAfter406=invoiceCount;
     assert.equal((await view(pendingShipping)).state,'shipping_unknown');
-    await sync(pendingShipping);assert.match((await view(pendingShipping)).lifecycle.lastError,/HTTP 406/);
+    await sync(pendingShipping);assert.match((await view(pendingShipping)).lifecycle.lastError,/تم الدفع/);assert.match((await (await request('/api/admin/orders/'+pendingShipping.id+'/details',undefined,adminHeaders)).json()).lastError,/HTTP 406/);
     assert.equal((await view(pendingShipping)).lifecycle.actions.canShip,false);
     assert.equal(db.prepare('SELECT state FROM wallet_holds WHERE order_id=?').get(pendingShipping.id).state,'issuing');
     // Recover diagnostics hidden by older versions without changing provider or payment state.
     db.prepare('UPDATE checkout_meta SET last_error=NULL WHERE order_id=?').run(pendingShipping.id);
-    assert.match((await view(pendingShipping)).lifecycle.lastError,/HTTP 406/);
+    assert.match((await view(pendingShipping)).lifecycle.lastError,/تم الدفع/);assert.match((await (await request('/api/admin/orders/'+pendingShipping.id+'/details',undefined,adminHeaders)).json()).lastError,/HTTP 406/);
     const review=await (await request('/api/admin/orders/review',undefined,adminHeaders)).json();
     const reviewed=review.orders.find(o=>o.id===pendingShipping.id);assert.equal(reviewed.payment_status,'paid');assert.equal(reviewed.stage,'إصدار الشحنة');assert.match(reviewed.last_error,/HTTP 406/);
     assert.equal((await request('/api/admin/orders/'+pendingShipping.id+'/ship',{},adminHeaders)).status,409);
@@ -511,7 +518,7 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     Object.assign(providerOrders.get(db.prepare('SELECT provider_order_id FROM checkout_meta WHERE order_id=?').get(pendingShipping.id).provider_order_id),{tracking_id:'resolved-406',shipment_id:'resolved-shipment',status:'Ready For Pickup'});
     await sync(pendingShipping);assert.equal((await view(pendingShipping)).state,'shipped');assert.equal((await view(pendingShipping)).lifecycle.lastError,null);assert.equal(shipCount,after406);
     // A cost increase requires an explicit administrator decision and never a new customer charge.
-    const changedCost=await newOrder();await start(changedCost);pay(changedCost);rate=25;await sync(changedCost);assert.equal((await view(changedCost)).state,'shipping_price_changed');assert.equal((await view(changedCost)).lifecycle.proposedCost,undefined);assert.equal((await view(changedCost)).lifecycle.events.find(e=>e.type==='shipping_price_changed').details.newCost,undefined);
+    const changedCost=await newOrder();await start(changedCost);pay(changedCost);rate=25;await sync(changedCost);assert.equal((await view(changedCost)).state,'shipping_price_changed');assert.equal((await view(changedCost)).lifecycle.proposedCost,undefined);assert.equal((await view(changedCost)).lifecycle.events,undefined);
     assert.equal((await request('/api/admin/orders/'+changedCost.id+'/ship',{acceptCost:true,expectedCost:24},adminHeaders)).status,409);
     assert.equal((await request('/api/admin/orders/'+changedCost.id+'/ship',{acceptCost:true,expectedCost:25},adminHeaders)).status,200);assert.equal((await view(changedCost)).state,'shipped');rate=20;
     // Partial capture, wrong currency and a paid invoice without transaction IDs cannot fulfill.
@@ -526,19 +533,19 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     const verifyRefund=await newOrder();await start(verifyRefund);pay(verifyRefund);mode='refund-accepted-read-fails';
     const verifyRefundBody={requestId:'refund-verify-fixture-001',paymentId:'transaction-'+verifyRefund.invoice,amountSar:1,reason:'fixture verification failure'};
     assert.equal((await request('/api/admin/orders/'+verifyRefund.id+'/refund',verifyRefundBody,adminHeaders)).status,403);mode='';
-    assert.equal((await view(verifyRefund)).lifecycle.refunds[0].status,'unknown');const acceptedRefundCount=refundCount;
+    assert.equal((await (await request('/api/admin/orders/'+verifyRefund.id+'/details',undefined,adminHeaders)).json()).refunds[0].status,'unknown');const acceptedRefundCount=refundCount;
     assert.equal((await request('/api/admin/orders/'+verifyRefund.id+'/refund',{...verifyRefundBody,requestId:'refund-verify-fixture-002'},adminHeaders)).status,409);assert.equal(refundCount,acceptedRefundCount);
-    await sync(verifyRefund);assert.equal((await view(verifyRefund)).lifecycle.refunds[0].status,'completed');
+    await sync(verifyRefund);assert.equal((await (await request('/api/admin/orders/'+verifyRefund.id+'/details',undefined,adminHeaders)).json()).refunds[0].status,'completed');
     // Cancellation blocks the invoice and never invents a successful refund.
-    const canceled=await newOrder();await start(canceled);await request('/api/orders/'+canceled.id+'/cancel',{},canceled.h);assert.equal((await view(canceled)).state,'cancelled');assert.equal(invoices.get(canceled.invoice).status,'canceled');assert.equal((await request('/api/invoices/moyasar',{orderId:canceled.id,courierPartnerId:7},canceled.h)).status,409);
-    const cancelTimeout=await newOrder();await start(cancelTimeout);mode='cancel-timeout';assert.equal((await request('/api/orders/'+cancelTimeout.id+'/cancel',{},cancelTimeout.h)).status,400);mode='';assert.equal((await view(cancelTimeout)).state,'cancellation_pending');assert.equal((await view(cancelTimeout)).lifecycle.cancelRequested,true);await sync(cancelTimeout);assert.equal((await view(cancelTimeout)).state,'cancelled');
+    const canceled=await newOrder();await start(canceled);await request('/api/admin/orders/'+canceled.id+'/cancel',{},adminHeaders);assert.equal((await view(canceled)).state,'cancelled');assert.equal(invoices.get(canceled.invoice).status,'canceled');assert.equal((await request('/api/invoices/moyasar',{orderId:canceled.id,courierPartnerId:7},canceled.h)).status,409);
+    const cancelTimeout=await newOrder();await start(cancelTimeout);mode='cancel-timeout';assert.equal((await request('/api/admin/orders/'+cancelTimeout.id+'/cancel',{},adminHeaders)).status,400);mode='';assert.equal((await view(cancelTimeout)).state,'cancellation_pending');assert.equal((await view(cancelTimeout)).lifecycle.cancelRequested,true);await sync(cancelTimeout);assert.equal((await view(cancelTimeout)).state,'cancelled');
     pay(canceled);await sync(canceled);assert.equal((await view(canceled)).state,'refund_requested');assert.equal((await view(canceled)).result,null,'late payment after cancellation never fulfills');
-    const refunded=await newOrder();await start(refunded);pay(refunded);await request('/api/orders/'+refunded.id+'/cancel',{},refunded.h);assert.equal((await view(refunded)).state,'refund_requested');const total=invoices.get(refunded.invoice).amount/100;
+    const refunded=await newOrder();await start(refunded);pay(refunded);await request('/api/admin/orders/'+refunded.id+'/cancel',{},adminHeaders);assert.equal((await view(refunded)).state,'refund_requested');const total=invoices.get(refunded.invoice).amount/100;
     const refundBody={requestId:'refund-fixture-key-00001',paymentId:'transaction-'+refunded.invoice,amountSar:1,reason:'fixture partial refund'};
     assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',refundBody,refunded.h)).status,401);
     assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',refundBody,adminHeaders)).status,200);assert.equal((await view(refunded)).lifecycle.paymentState,'partially_refunded');const rc=refundCount;
     await request('/api/admin/orders/'+refunded.id+'/refund',refundBody,adminHeaders);assert.equal(refundCount,rc);
-    mode='refund-timeout';assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',{...refundBody,requestId:'refund-fixture-key-00002',amountSar:total-1},adminHeaders)).status,400);mode='';assert.equal((await view(refunded)).state,'refund_unknown');await sync(refunded);assert.equal((await view(refunded)).state,'refunded');assert.equal((await view(refunded)).lifecycle.refunds.every(r=>r.status==='completed'),true);
+    mode='refund-timeout';assert.equal((await request('/api/admin/orders/'+refunded.id+'/refund',{...refundBody,requestId:'refund-fixture-key-00002',amountSar:total-1},adminHeaders)).status,400);mode='';assert.equal((await view(refunded)).state,'refund_unknown');await sync(refunded);assert.equal((await view(refunded)).state,'refunded');assert.equal((await (await request('/api/admin/orders/'+refunded.id+'/details',undefined,adminHeaders)).json()).refunds.every(r=>r.status==='completed'),true);
     // Paid capacity loss pauses issuance; background-style sync resumes after funding.
     const funding=await newOrder();await start(funding);pay(funding);const invoicesBeforeFunding=invoiceCount,shipsBeforeFunding=shipCount;
     walletBalance=0;assert.equal((await sync(funding)).status,409);assert.equal((await view(funding)).lifecycle.shippingState,'funding_wait');assert.equal(shipCount,shipsBeforeFunding);
@@ -634,4 +641,68 @@ test('password change revokes old sessions and login attempts are bounded', asyn
     if ((await request('/api/admin/login', { password: 'wrong' })).status === 429) { limited = true; break; }
   }
   assert.ok(limited);
+});
+
+test('security headers and origin checks protect browser actions',async()=>{
+  const home=await request('/');assert.match(home.headers.get('content-security-policy'),/frame-ancestors 'none'/);assert.match(home.headers.get('content-security-policy'),/script-src 'self'/);assert.equal(home.headers.get('x-frame-options'),'DENY');
+  const blocked=await request('/api/admin/login',{password:'test-password-not-a-real-secret'},{Origin:'https://attacker.example'});assert.equal(blocked.status,403);
+  assert.equal((await request('/api/admin/setup',{password:'long-enough-password'},{'Sec-Fetch-Site':'cross-site'})).status,403);
+});
+test('encrypted credentials are authenticated, field-bound and recover after restart',()=>{
+  const secrets=require('../server/secrets'),plain='fixture-secret-never-real';
+  const encrypted=secrets.seal(plain,'test.secret');assert.notEqual(encrypted,plain);assert.equal(secrets.open(encrypted,'test.secret'),plain);assert.throws(()=>secrets.open(encrypted,'other.secret'));
+  const buffer=Buffer.from(encrypted.slice('enc:v1:'.length),'base64');buffer[buffer.length-1]^=1;assert.throws(()=>secrets.open('enc:v1:'+buffer.toString('base64'),'test.secret'));
+  const script=`const s=require('./server/secrets');console.log(s.open(process.env.FIXTURE_CIPHER,'test.secret')==='fixture-secret-never-real'?'restored':'wrong')`;
+  assert.equal(execFileSync(process.execPath,['-e',script],{encoding:'utf8',env:{...process.env,FIXTURE_CIPHER:encrypted}}).trim(),'restored');
+  assert.throws(()=>execFileSync(process.execPath,['-e',script],{stdio:'pipe',env:{...process.env,FIXTURE_CIPHER:encrypted,SECRETS_KEY_FILE:'/missing-key'}}));
+});
+test('new admin sessions use cookies and store only hashes; logout revokes them',async()=>{
+  db.prepare('DELETE FROM rate_limits').run();
+  const login=await request('/api/admin/login',{password:'new-password-not-real'});assert.equal(login.status,200);assert.equal((await login.json()).token,undefined);
+  const cookie=login.headers.get('set-cookie').split(';')[0],token=cookie.split('=')[1];assert.match(login.headers.get('set-cookie'),/HttpOnly/);assert.match(login.headers.get('set-cookie'),/SameSite=Strict/);
+  assert.equal(db.prepare('SELECT 1 FROM admin_sessions WHERE token=?').get(token),undefined);
+  const hashed=require('node:crypto').createHash('sha256').update(token).digest('hex');assert.ok(db.prepare('SELECT 1 FROM admin_sessions WHERE token=?').get(hashed));assert.equal((await request('/api/admin/settings',undefined,{'x-admin-token':hashed})).status,401);assert.equal((await request('/api/admin/settings',undefined,{Cookie:'shipping-admin='+hashed})).status,401);
+  assert.equal((await request('/api/admin/settings',undefined,{Cookie:cookie})).status,200);
+  const saved=await request('/api/admin/settings',{marginValue:0},{Cookie:cookie});assert.equal(saved.status,200);
+  const audit=await (await request('/api/admin/audit',undefined,{Cookie:cookie})).json();assert.ok(audit.events.some(e=>e.action==='POST'&&e.target==='/settings'&&e.status===200));assert.ok(!JSON.stringify(audit).includes(token));
+  assert.equal((await request('/api/admin/logout',{}, {Cookie:cookie})).status,200);assert.equal((await request('/api/admin/settings',undefined,{Cookie:cookie})).status,401);
+});
+test('customer projection excludes provider transactions and cancellation stays admin-only',async()=>{
+  const token='b'.repeat(64),owner=require('node:crypto').createHash('sha256').update(token).digest('hex'),id='private-fixture';
+  db.prepare('INSERT INTO customer_orders(id,owner_hash,details,warehouse,state) VALUES(?,?,?,?,?)').run(id,owner,'{}','','created');
+  try{const headers={Cookie:'shipping='+token};const view=await (await request('/api/orders/'+id,undefined,headers)).json();assert.equal(view.lifecycle.events,undefined);assert.equal(view.lifecycle.invoices,undefined);assert.equal(view.lifecycle.transactions,undefined);assert.equal(view.lifecycle.actions.canCancel,false);assert.equal((await request('/api/orders/'+id+'/cancel',{},headers)).status,403);assert.equal(db.prepare('SELECT state FROM customer_orders WHERE id=?').get(id).state,'created');}finally{db.prepare('DELETE FROM checkout_meta WHERE order_id=?').run(id);db.prepare('DELETE FROM customer_orders WHERE id=?').run(id);}
+});
+test('admin second factor enrollment requires password, proves possession and consumes recovery codes once',async()=>{
+  db.prepare('DELETE FROM rate_limits').run();const factor=require('../server/admin-factor');
+  assert.equal(factor.code('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',1),'287082');
+  const login=await request('/api/admin/login',{password:'new-password-not-real'}),headers={Cookie:login.headers.get('set-cookie').split(';')[0]};
+  assert.equal((await request('/api/admin/security/enroll',{password:'wrong'},headers)).status,401);
+  const enrollment=await (await request('/api/admin/security/enroll',{password:'new-password-not-real'},headers)).json();assert.match(enrollment.secret,/^[A-Z2-7]{32}$/);
+  const code=factor.code(enrollment.secret,Math.floor(Date.now()/30000));
+  const activated=await request('/api/admin/security/activate',{otp:code},headers);assert.equal(activated.status,200);const result=await activated.json();assert.equal(result.recoveryCodes.length,8);
+  assert.match(db.prepare("SELECT value FROM settings WHERE key='admin_totp_secret'").get().value,/^enc:v1:/);
+  assert.equal((await request('/api/admin/settings',undefined,headers)).status,401);
+  assert.equal((await request('/api/admin/login',{password:'new-password-not-real'})).status,401);
+  assert.equal((await request('/api/admin/login',{password:'new-password-not-real',otp:code})).status,401);
+  const recovery=result.recoveryCodes[0];assert.equal((await request('/api/admin/login',{password:'new-password-not-real',otp:recovery})).status,200);assert.equal((await request('/api/admin/login',{password:'new-password-not-real',otp:recovery})).status,401);
+});
+test('abuse counters persist across process restarts',()=>{
+  const env={...process.env,DB_PATH:path.join(dir,'rate-limits.db')};
+  const script=`const limit=require('./server/limits')(1,60000,10);const result={set(){return this;},status(s){this.code=s;return this;},json(){console.log(this.code)}};limit({ip:'fixture'},result,()=>console.log('allowed'));require('./server/db').db.close();`;
+  assert.equal(execFileSync(process.execPath,['-e',script],{env,encoding:'utf8'}).trim(),'allowed');
+  assert.equal(execFileSync(process.execPath,['-e',script],{env,encoding:'utf8'}).trim(),'429');
+});
+test('rejected new provider credentials never replace working credentials',async()=>{
+  const admin=require('../server/admin'),torod=require('../server/torod'),gw=require('../server/gateways');
+  const t=torod.verifyCredentials,m=gw.verifySecret,oldT=db.prepare('SELECT * FROM torod_config WHERE id=1').get(),oldM=db.prepare('SELECT * FROM moyasar_config WHERE id=1').get();
+  try{torod.verifyCredentials=async()=>{assert.deepEqual(db.prepare('SELECT * FROM torod_config WHERE id=1').get(),oldT);throw new Error('fixture rejected');};gw.verifySecret=async()=>{assert.deepEqual(db.prepare('SELECT * FROM moyasar_config WHERE id=1').get(),oldM);throw new Error('fixture rejected');};
+  await assert.rejects(admin.saveTorodKeys('new-client','new-secret'),/fixture rejected/);await assert.rejects(admin.saveMoyasarKeys('pk_test_new','sk_test_new'),/fixture rejected/);assert.deepEqual(db.prepare('SELECT * FROM torod_config WHERE id=1').get(),oldT);assert.deepEqual(db.prepare('SELECT * FROM moyasar_config WHERE id=1').get(),oldM);
+  }finally{torod.verifyCredentials=t;gw.verifySecret=m;}
+});
+test('legacy admin sessions migrate once and stored hashes cannot authenticate',()=>{
+  const legacyPath=path.join(dir,'legacy-session.db'),token='c'.repeat(64);
+  const fixture=`const DB=require('better-sqlite3'),db=new DB(process.env.DB_PATH);db.exec("CREATE TABLE admin_sessions(token TEXT PRIMARY KEY,expires_at TEXT,created_at TEXT DEFAULT (datetime('now')))");db.prepare('INSERT INTO admin_sessions(token,expires_at) VALUES(?,?)').run('c'.repeat(64),new Date(Date.now()+60000).toISOString());db.close();`;
+  const env={...process.env,DB_PATH:legacyPath};execFileSync(process.execPath,['-e',fixture],{env});
+  const check=`const assert=require('assert/strict'),a=require('./server/admin'),{db}=require('./server/db');const stored=db.prepare('SELECT token,token_hash_version FROM admin_sessions').get();assert.equal(stored.token_hash_version,1);assert.equal(a.authenticated({headers:{'x-admin-token':'c'.repeat(64)}}),true);assert.equal(a.authenticated({headers:{'x-admin-token':stored.token}}),false);console.log('migrated');db.close();`;
+  for(let i=0;i<2;i++)assert.equal(execFileSync(process.execPath,['-e',check],{env,encoding:'utf8'}).trim(),'migrated');
 });

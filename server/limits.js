@@ -1,18 +1,15 @@
 'use strict';
-// Bounded in-process abuse protection; production edge limits can be stricter.
-module.exports = function limit(max, windowMs, totalMax = max * 10) {
-  const clients = new Map();
-  let ends = 0, total = 0;
-  return (req, res, next) => {
-    const now = Date.now();
-    if (now >= ends) { clients.clear(); total = 0; ends = now + windowMs; }
-    const key = req.ip;
-    const used = clients.get(key) || 0;
-    if (used >= max || total >= totalMax || (!clients.has(key) && clients.size >= 1000)) {
-      res.set('Retry-After', String(Math.ceil((ends - now) / 1000)));
-      return res.status(429).json({ ok: false, error: 'محاولات كثيرة؛ انتظر قليلًا ثم حاول مرة أخرى.' });
-    }
-    clients.set(key, used + 1); total += 1;
-    next();
-  };
+// Shared, bounded windows survive restarts and are consistent across app workers.
+const {db}=require('./db'),crypto=require('node:crypto');
+let sequence=0;
+module.exports=function limit(max,windowMs,totalMax=max*10){
+  const namespace=String(++sequence),consume=db.transaction((ip,now)=>{
+    db.prepare('DELETE FROM rate_limits WHERE expires<=?').run(now);
+    const keys=[namespace+':'+crypto.createHash('sha256').update(ip).digest('hex'),namespace+':total'];
+    const values=keys.map(key=>db.prepare('SELECT used,expires FROM rate_limits WHERE bucket=?').get(key));
+    if(values[0]?.used>=max||values[1]?.used>=totalMax)return Math.max(...values.filter(Boolean).map(v=>v.expires));
+    for(const [i,key]of keys.entries())db.prepare('INSERT INTO rate_limits(bucket,used,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET used=used+1').run(key,values[i]?.expires||now+windowMs);
+    return 0;
+  });
+  return(req,res,next)=>{const now=Date.now(),blockedUntil=consume.immediate(req.ip||'unknown',now);if(blockedUntil){res.set('Retry-After',String(Math.max(1,Math.ceil((blockedUntil-now)/1000))));return res.status(429).json({ok:false,error:'محاولات كثيرة؛ انتظر قليلًا ثم حاول مرة أخرى.'});}next();};
 };

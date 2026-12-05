@@ -297,12 +297,14 @@
         <p class="small">هذه الصفحة مخفية ولا تظهر في الموقع العام. أدخل كلمة مرور الأدمن.</p>
         <div id="adminSetupBox" class="hidden">
           <label>إنشاء كلمة مرور الأدمن (أول مرة فقط)</label>
-          <input id="adminNewPass" type="password" placeholder="6 أحرف على الأقل">
+          <input id="adminNewPass" type="password" placeholder="15 حرفًا على الأقل">
+          <label for="adminSetupToken">رمز تهيئة الإدارة</label><input id="adminSetupToken" type="password" autocomplete="off">
           <button class="primary" id="adminSetupBtn">إنشاء كلمة المرور</button>
         </div>
         <div id="adminLoginBox">
           <label>كلمة مرور الأدمن</label>
           <input id="adminPass" type="password" placeholder="كلمة المرور">
+          <label for="adminOtp">رمز تطبيق التحقق أو رمز الاستعادة (إذا كان مفعّلًا)</label><input id="adminOtp" type="text" autocomplete="one-time-code" dir="ltr">
           <button class="primary" id="adminLoginBtn">دخول</button>
         </div>
       </div>
@@ -320,6 +322,7 @@
           <button class="nav-item" data-admin-tab="torod">ربط طرود</button>
           <button class="nav-item" data-admin-tab="moyasar">ربط ميسر</button>
           <div class="nav-bottom">
+            <button class="nav-item" data-admin-tab="security">حماية الإدارة</button>
             <button class="nav-item" id="adminChangePassBtn">تغيير كلمة المرور</button>
             <button class="nav-item" id="adminLogoutBtn">تسجيل الخروج</button>
           </div>
@@ -330,6 +333,14 @@
             <label>كلمة المرور الجديدة</label><input id="adminNextPass" type="password" autocomplete="new-password">
             <button class="primary" id="adminChangeSubmit">حفظ كلمة المرور الجديدة</button>
           </div>
+          <section data-admin-panel="security" class="hidden">
+            <h2>حماية الإدارة</h2><p id="adminFactorStatus" role="status"></p>
+            <div id="adminFactorSetup"><p class="hint">اربط تطبيق تحقق لحماية دخول الإدارة. لن يُفعّل حتى تؤكد رمز التطبيق وتحفظ رموز الاستعادة.</p>
+            <label for="factorPassword">كلمة المرور الحالية</label><input id="factorPassword" type="password" autocomplete="current-password">
+            <button class="secondary" id="factorBegin">بدء ربط تطبيق التحقق</button>
+            <div id="factorPending" class="hidden"><p>أضف حسابًا في تطبيق التحقق، ثم اختر إدخال مفتاح يدويًا بنظام الوقت (TOTP):</p><input id="factorSecret" readonly dir="ltr" aria-label="مفتاح الربط الخاص"><p class="hint">المفتاح خاص بك؛ لا ترسله لأي شخص.</p><label for="factorOtp">رمز التطبيق</label><input id="factorOtp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"><button class="primary" id="factorActivate">تأكيد وتفعيل الحماية</button></div></div>
+            <div id="factorRecovery" class="hidden"><h3>احفظ رموز الاستعادة الآن</h3><p>تُعرض مرة واحدة، وكل رمز يُستخدم مرة واحدة. احفظها في مدير كلمات المرور خارج هذا الجهاز.</p><textarea id="factorCodes" readonly rows="8" dir="ltr" aria-label="رموز الاستعادة"></textarea><button class="secondary" id="factorSaved">حفظت رموز الاستعادة</button></div>
+          </section>
           <section data-admin-panel="shipments">
             <div class="section-heading"><div><h2>الشحنات</h2><p class="small">متابعة الشحنات وتكلفتها وعائدها في مكان واحد.</p></div><button class="secondary" id="adminRefreshShipments">تحديث</button></div>
             <div id="financeTotals" class="finance-totals"></div>

@@ -9,6 +9,7 @@ services:
       APP_REVISION: ${SHIPPING_REVISION:?revision required}
     volumes:
       - ${SHIPPING_SHARED_DIR}/data:/app/data
+      - /etc/shipping-platform/secrets:/run/secrets:ro
     ports:
       - "127.0.0.1:18089:3000"
     networks:

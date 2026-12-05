@@ -1,0 +1,9 @@
+[Unit]
+Description=Encrypted shipping database backup and recovery verification
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/shipping-backup
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true

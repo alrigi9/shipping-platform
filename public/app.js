@@ -318,6 +318,7 @@ async function verifyAndShip(context) {
 }
 
 function appendWaybillLinks(container, r) {
+  if(r.labelPending){const note=document.createElement('p');note.className='hint';note.textContent='البوليصة قيد التجهيز للإتاحة. احتفظ برقم طلبك وتواصل مع الدعم للحصول عليها.';container.appendChild(note);}
   if (safeUrl(r.awsLabel)) {
     const a = document.createElement('a');
     a.href = safeUrl(r.awsLabel); a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'طباعة البوليصة'; a.className = 'waybill-print';
@@ -639,7 +640,8 @@ document.getElementById('refreshShipments').addEventListener('click', loadShipme
 let adminToken = sessionStorage.getItem('adminToken') || '';
 function adminHeaders() { return { 'x-admin-token': adminToken }; }
 async function adminApi(path, opts = {}) {
-  return api(path, { ...opts, headers: { ...(opts.headers || {}), ...adminHeaders() } });
+  const result=await api(path, { ...opts, headers: { ...(opts.headers || {}), ...adminHeaders() } });
+  adminToken='';sessionStorage.removeItem('adminToken');return result;
 }
 function route() {
   const [hashRoute] = window.location.hash.split('?');
@@ -665,7 +667,7 @@ async function initAdmin() {
     const st = await api('/api/admin/status');
     document.getElementById('adminSetupBox').classList.toggle('hidden', st.hasPassword);
     document.getElementById('adminLoginBox').classList.toggle('hidden', !st.hasPassword);
-    if (adminToken) { await loadAdmin(); }
+    if (st.authenticated || adminToken) { await loadAdmin(); }
   } catch (e) { showAdminError(e.message); }
 }
 function showAdminError(msg) { hide(document.getElementById('adminOk')); const el = document.getElementById('adminError'); el.textContent = msg; show(el); }
@@ -706,23 +708,26 @@ async function loadAdmin() {
 document.getElementById('adminSetupBtn').addEventListener('click', async () => {
   try {
     const password = document.getElementById('adminNewPass').value;
-    if (password.length < 6) throw new Error('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+    if (password.length < 15) throw new Error('كلمة المرور يجب أن تكون 15 حرفًا على الأقل.');
     const r = await api('/api/admin/setup', {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ password,setupToken:document.getElementById('adminSetupToken').value }),
     });
-    adminToken = r.token; sessionStorage.setItem('adminToken', adminToken);
+    adminToken = ''; sessionStorage.removeItem('adminToken');
     await loadAdmin(); showAdminOk('تم إنشاء كلمة مرور الأدمن.');
   } catch (e) { showAdminError(e.message); }
 });
 document.getElementById('adminLoginBtn').addEventListener('click', async () => {
   try {
-    const r = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: document.getElementById('adminPass').value }) });
-    adminToken = r.token; sessionStorage.setItem('adminToken', adminToken);
-    await loadAdmin();
+    const r = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: document.getElementById('adminPass').value,otp:document.getElementById('adminOtp').value.trim() }) });
+    adminToken = ''; sessionStorage.removeItem('adminToken');
+    document.getElementById('adminPass').value='';document.getElementById('adminOtp').value='';await loadAdmin();if(r.mustChangePassword){show(document.getElementById('adminChangeBox'));showAdminError('حدّث كلمة المرور إلى عبارة طويلة من 15 حرفًا على الأقل قبل تعديل الإعدادات.');}
   } catch (e) { showAdminError(e.message); }
 });
+function clearAdminSecrets(){for(const id of ['adminNewPass','adminSetupToken','adminPass','adminOtp','adminCurrentPass','adminNextPass','factorPassword','factorSecret','factorOtp','factorCodes','torodClientId','torodClientSecret','moyasarPk','moyasarSk','webhookSecretValue']){const el=document.getElementById(id);if(el)el.value='';}}
+window.addEventListener('pagehide',clearAdminSecrets);
 document.getElementById('adminLogoutBtn').addEventListener('click', async () => {
+  clearAdminSecrets();
   try { await adminApi('/api/admin/logout', { method: 'POST' }); } catch { /* ignore */ }
   adminToken = ''; sessionStorage.removeItem('adminToken');
   hide(document.getElementById('adminPanel')); show(document.getElementById('adminGate'));

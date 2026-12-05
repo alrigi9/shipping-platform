@@ -53,6 +53,7 @@ install -o 1001 -g 1001 -m 600 "$backup/app.db" "$preflight/app.db"
 docker run --rm --network none --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
   --env-file "$SHARED_DIR/.env" -e DB_PATH=/app/data/app.db \
+  -v /etc/shipping-platform/secrets:/run/secrets:ro \
   -v "$preflight:/app/data" "$image" node -e \
   'require("./server/app"); const {db}=require("./server/db"); if(db.pragma("integrity_check",{simple:true})!=="ok") process.exit(1); db.close();'
 rm -rf -- "$preflight"

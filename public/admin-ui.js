@@ -134,4 +134,10 @@ async function loadAdminWallet(){
 }
 document.getElementById('walletBtn').addEventListener('click',loadAdminWallet);
 document.addEventListener('admin-loaded',loadAdminWallet);
-setInterval(()=>{if(adminToken&&document.body.classList.contains('admin-mode')&&!document.hidden)loadAdminWallet();},60000);
+setInterval(()=>{if(!document.getElementById('adminPanel').classList.contains('hidden')&&document.body.classList.contains('admin-mode')&&!document.hidden)loadAdminWallet();},60000);
+
+async function loadFactor(){const r=await adminApi('/api/admin/security');document.getElementById('adminFactorStatus').textContent=r.mfaEnabled?'التحقق الإضافي مفعّل.':'التحقق الإضافي غير مفعّل — اربط تطبيقك قبل الإطلاق.';document.getElementById('adminFactorSetup').classList.toggle('hidden',r.mfaEnabled);}
+document.addEventListener('admin-loaded',adminTask(loadFactor));
+document.getElementById('factorBegin').addEventListener('click',adminTask(async()=>{const password=document.getElementById('factorPassword');const r=await adminApi('/api/admin/security/enroll',{method:'POST',body:JSON.stringify({password:password.value})});password.value='';document.getElementById('factorSecret').value=r.secret;show(document.getElementById('factorPending'));}));
+document.getElementById('factorActivate').addEventListener('click',adminTask(async()=>{const r=await adminApi('/api/admin/security/activate',{method:'POST',body:JSON.stringify({otp:document.getElementById('factorOtp').value.trim()})});document.getElementById('factorSecret').value='';document.getElementById('factorOtp').value='';hide(document.getElementById('factorPending'));document.getElementById('factorCodes').value=r.recoveryCodes.join('\n');show(document.getElementById('factorRecovery'));await loadFactor();}));
+document.getElementById('factorSaved').addEventListener('click',()=>{document.getElementById('factorCodes').value='';hide(document.getElementById('factorRecovery'));});

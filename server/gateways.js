@@ -9,6 +9,7 @@
  * Live keys are REJECTED while APP_MODE=test (default).
  */
 const { db } = require('./db');
+const secrets=require('./secrets');
 
 const APP_MODE = (process.env.APP_MODE || 'test').toLowerCase();
 if (!['test', 'live'].includes(APP_MODE)) throw new Error('APP_MODE must be test or live');
@@ -33,8 +34,8 @@ function assertConfigured(gateway) {
 function moyasarConfig() {
   const row = db.prepare('SELECT * FROM moyasar_config WHERE id = 1').get();
   return {
-    publishableKey: row?.publishable_key || process.env.MOYASAR_PUBLISHABLE_KEY || '',
-    secretKey: row?.secret_key || process.env.MOYASAR_SECRET_KEY || '',
+    publishableKey: secrets.open(row?.publishable_key,'moyasar_config.publishable_key') || process.env.MOYASAR_PUBLISHABLE_KEY || '',
+    secretKey: secrets.open(row?.secret_key,'moyasar_config.secret_key') || process.env.MOYASAR_SECRET_KEY || '',
     verified: !!row?.verified,
   };
 }
@@ -51,8 +52,8 @@ function moyasarHeaders(secretKey) {
   };
 }
 
-async function moyasarFetch(path, { method = 'GET', body } = {}) {
-  const { secretKey } = moyasarConfig();
+async function moyasarFetch(path, { method = 'GET', body,secretKeyOverride } = {}) {
+  const secretKey = secretKeyOverride || moyasarConfig().secretKey;
   if (!secretKey) throw new Error('مفاتيح ميسر غير مضبوطة — أدخلها من الأدمن (#/admin).');
   assertTestKey('Moyasar', secretKey);
   const res = await fetch(`https://api.moyasar.com/v1${path}`, {
@@ -114,7 +115,9 @@ async function findInvoice(orderId,attemptId) {
   }
   throw new Error('تعذر إكمال البحث عن الفاتورة.');
 }
+async function verifySecret(secretKey){try{await moyasarFetch('/invoices/00000000-0000-0000-0000-000000000000',{secretKeyOverride:secretKey});}catch(e){if(e.status!==404)throw e;}}
 module.exports = {
+  verifySecret,
   APP_MODE,
   IS_TEST,
   BROWSER_UA,

@@ -58,9 +58,9 @@
 
 تعرض صفحة الربط حالة الحفظ وآخر ٤ خانات فقط لكل من Client ID وClient Secret في طرود ومفتاحي ميسر. لا تُرسل القيم الكاملة من واجهات القراءة، وتبقى حقول التغيير فارغة حتى لا تُحفظ الأحرف المخفية بدل المفتاح. هذا إخفاء في العرض، ولا يعني تشفيرًا جديدًا لتخزين المفاتيح.
 
-الإعداد الأول من `/#/admin` مباشرة ما دام لا توجد كلمة مرور بعد — بلا رابط إعداد خاص؛ وبعد إنشائها يرفض الإعداد ويطلب تسجيل الدخول لتغييرها من داخل الأدمن. كلمة مرور قصيرة (أقل من 6 أحرف) تُرفض برسالة عربية واضحة. المفاتيح تُدخل من الأدمن وتظهر مقنّعة. مفاتيح المزودين تُحفظ في SQLite أو متغيرات البيئة، وليست GitHub Secrets. ملف SQLite ليس مشفرًا؛ تعتمد الحماية الحالية على صلاحيات الملف والمجلد والنسخ الاحتياطية. لا تُرفع `.env` أو البيانات أو المفاتيح إلى Git.
+الإعداد الأول من `/#/admin` يتطلب رمز تهيئة خاصًا بالخادم، ثم يُغلق بعد إنشاء الحساب. كلمات المرور الجديدة لا تقل عن 15 حرفًا. المفاتيح تظهر مقنّعة؛ تشفّر حقولها في SQLite عند تفعيل ترحيل التخزين الآمن، بمفتاح منفصل مركب للقراءة فقط. قاعدة SQLite ككل ليست مشفرة. متغيرات البيئة تبقى في ملف محمي، ولا تُرفع `.env` أو البيانات أو المفاتيح إلى Git.
 
-تغيير كلمة مرور الأدمن يلغي الجلسات السابقة. محاولات الدخول محدودة، وتجزئة كلمات المرور غير متزامنة. الحد الأدنى الحالي ستة أحرف؛ استخدم كلمة مرور طويلة وفريدة.
+تغيير كلمة مرور الأدمن يلغي الجلسات السابقة. محاولات الدخول محدودة، وتجزئة كلمات المرور غير متزامنة. الحد الأدنى الجديد 15 حرفًا، والجلسات في Cookie محمية مع دعم تطبيق تحقق إضافي.
 
 ## أقسام الإدارة والتسعير
 
@@ -157,3 +157,40 @@ ignoring email values sent by older clients. Existing order history is not rewri
 Torod documents email as required for both [Create Address](https://docs.torod.co/docs/torod-references/20aa485a9a164-create-address)
 and [Create Order](https://docs.torod.co/docs/torod-references/ba49bc7f23561-create-order).
 This is the platform contact email, not a customer's personal address.
+
+
+## Security deployment and recovery
+
+Provider credentials and the webhook secret use authenticated AES-256-GCM encryption.
+The 32-byte key is mounted read-only from `/etc/shipping-platform/secrets/shipping_master_key`
+to `/run/secrets/shipping_master_key`; it must never be committed or printed.
+Tests create a temporary key and use `SECRETS_ENCRYPTION=enabled`.
+For production upgrades, deploy the compatible reader first, verify health, then create
+`/etc/shipping-platform/secrets/encryption-enabled` and run the database migration with
+that release. Keep this release as the minimum rollback version after activation.
+The original environment file and provider credential values remain unchanged.
+
+New administrator passwords require 15 characters. Existing passwords still verify;
+a short password must be changed before privileged writes. New sessions use an HttpOnly,
+SameSite=Strict cookie and store only token hashes in SQLite. Existing header sessions
+can migrate to a cookie during their remaining lifetime. New installations require
+an `ADMIN_SETUP_TOKEN` supplied privately by the operator. Never reopen anonymous setup.
+
+In **حماية الإدارة**, enroll a TOTP authenticator and confirm its code before enabling it.
+Activation revokes previous sessions and displays one-use recovery codes once.
+Keep those codes offline or in a password manager. SMS account login is not installed yet.
+
+Install `ops/backup-server.sh`, `ops/backup-crypto.cjs` and the backup systemd units for
+15-minute encrypted local backups. `/etc/shipping-platform/backup.key` is a separate
+32-byte recovery key. Archives include SQLite, `.env`, and the provider encryption key;
+keep an independent protected copy of the backup key. Each backup is authenticated,
+restored in a temporary directory, and checked with SQLite integrity_check.
+Local encrypted copies are retained for 48 hours. Off-server replication remains pending
+until the owner supplies a destination; local backups do not protect against server loss.
+Earlier deployment backups remain root-only and are not retroactively encrypted.
+
+Customer API responses omit transaction history, provider errors and duplicate provider
+identifiers. Customer cancellation endpoints reject requests; cancellation/refunds remain
+administrator operations. The waybill button is hidden while branding approval is pending.
+Production dependency audits block high/critical advisories in CI, with weekly dependency
+update proposals. Browser headers restrict scripts to this origin and prevent framing.

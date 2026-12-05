@@ -3,78 +3,59 @@
  * Admin auth + config management.
  * Admin is NOT linked from any public page; it lives only on the hidden
  * route #/admin. First visit creates the owner password (PBKDF2, salted,
- * server-side only). Sessions last 12h. All /api/admin/* routes except
- * status/setup/login require a valid session token (header x-admin-token).
+ * server-side only). Sessions use HttpOnly cookies and last 12h. All /api/admin/* routes except
+ * status/setup/login require a valid session. Legacy header tokens migrate to cookies.
  */
 const crypto = require('crypto');
+const secrets=require('./secrets');
 const pbkdf2 = require('util').promisify(crypto.pbkdf2);
 const { db, getSetting, setSetting, getAllSettings } = require('./db');
 const torod = require('./torod');
 const gw = require('./gateways');
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-
-async function hashPassword(password, salt) {
-  if (typeof password !== 'string' || password.length > 1024) throw new Error('كلمة المرور غير صالحة.');
-  return (await pbkdf2(password, salt, 100_000, 64, 'sha512')).toString('hex');
+const COOKIE=process.env.NODE_ENV==='production'?'__Host-shipping-admin':'shipping-admin';
+const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
+const fault=(message,status=400)=>Object.assign(new Error(message),{status});
+const policy=password=>{if(typeof password!=='string'||password.length<15||password.length>1024)throw fault('كلمة المرور يجب أن تكون من 15 إلى 1024 حرفًا. استخدم عبارة طويلة وفريدة.');};
+async function hashPassword(password,salt,version=2){
+  if(typeof password!=='string'||password.length>1024)throw fault('كلمة المرور غير صالحة.');
+  return (await pbkdf2(password,salt,version===1?100000:220000,64,'sha512')).toString('hex');
 }
-
-function hasPassword() {
-  return !!db.prepare('SELECT 1 FROM admin_auth WHERE id = 1').get();
+function hasPassword(){return !!db.prepare('SELECT 1 FROM admin_auth WHERE id=1').get();}
+function cookie(res,token){res.cookie(COOKIE,token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:SESSION_TTL_MS});}
+function tokenFor(req){const value=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);return value||req.headers['x-admin-token'];}
+function session(req){const token=tokenFor(req);if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return null;const hashed=digest(token),row=db.prepare('SELECT * FROM admin_sessions WHERE token=? AND token_hash_version=1').get(hashed);if(!row||new Date(row.expires_at)<=new Date())return null;return {token,hashed,row};}
+function authenticated(req){return !!session(req);}
+function createSession(res){const token=crypto.randomBytes(32).toString('hex');db.prepare('INSERT INTO admin_sessions(token,expires_at,token_hash_version) VALUES(?,?,1)').run(digest(token),new Date(Date.now()+SESSION_TTL_MS).toISOString());cookie(res,token);}
+async function setupPassword(password,res,setupToken){
+  if(hasPassword())throw fault('تم إعداد حساب الأدمن مسبقًا.',409);
+  const expected=process.env.ADMIN_SETUP_TOKEN;
+  if(!expected||typeof setupToken!=='string'||!crypto.timingSafeEqual(Buffer.from(digest(setupToken)),Buffer.from(digest(expected))))throw fault('إعداد الأدمن يتطلب رمز التهيئة الخاص بالخادم.',403);
+  policy(password);const salt=crypto.randomBytes(16).toString('hex');
+  db.prepare('INSERT INTO admin_auth(id,password_hash,salt,password_version) VALUES(1,?,?,2)').run(await hashPassword(password,salt),salt);createSession(res);
 }
-
-async function setupPassword(password) {
-  if (hasPassword()) throw new Error('كلمة مرور الأدمن موجودة أصلاً — سجل دخولك لتغييرها.');
-  if (!password || password.length < 6) throw new Error('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
-  const salt = crypto.randomBytes(16).toString('hex');
-  db.prepare('INSERT INTO admin_auth (id, password_hash, salt) VALUES (1, ?, ?)').run(await hashPassword(password, salt), salt);
-  return createSession();
+async function verifyPassword(password){const row=db.prepare('SELECT * FROM admin_auth WHERE id=1').get();if(!row)return false;const hash=await hashPassword(password,row.salt,row.password_version);return crypto.timingSafeEqual(Buffer.from(hash),Buffer.from(row.password_hash));}
+async function login(password,res,otp){
+  if(!hasPassword()||!await verifyPassword(password))throw fault('كلمة المرور غير صحيحة.',401);
+  if(require('./admin-factor').enabled()&&!require('./admin-factor').verify(otp))throw fault('رمز التحقق الإضافي غير صحيح أو استُخدم سابقًا.',401);
+  const row=db.prepare('SELECT * FROM admin_auth WHERE id=1').get();
+  if(row.password_version!==2){const salt=crypto.randomBytes(16).toString('hex');db.prepare('UPDATE admin_auth SET password_hash=?,salt=?,password_version=2 WHERE id=1').run(await hashPassword(password,salt),salt);}
+  db.prepare('UPDATE admin_auth SET must_change_password=? WHERE id=1').run(password.length<15?1:0);
+  createSession(res);return {mustChangePassword:password.length<15};
 }
-
-function createSession() {
-  const token = crypto.randomBytes(32).toString('hex');
-  const expires = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-  db.prepare('INSERT INTO admin_sessions (token, expires_at) VALUES (?, ?)').run(token, expires);
-  return token;
-}
-
-async function verifyPassword(password) {
-  const row = db.prepare('SELECT * FROM admin_auth WHERE id = 1').get();
-  if (!row) return false;
-  const hash = await hashPassword(password, row.salt);
-  return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(row.password_hash));
-}
-
-async function login(password) {
-  if (!hasPassword()) throw new Error('لم يتم إنشاء كلمة مرور الأدمن بعد — أنشئها أولاً.');
-  if (!(await verifyPassword(password))) throw new Error('كلمة المرور غير صحيحة.');
-  return createSession();
-}
-
-function logout(token) {
-  if (token) db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
-}
-
-function requireSession(req, res, next) {
-  const token = req.headers['x-admin-token'];
-  if (!token) return res.status(401).json({ ok: false, error: 'انتهت الجلسة أو غير صالحة — سجل دخول الأدمن.' });
-  const row = db.prepare('SELECT * FROM admin_sessions WHERE token = ?').get(token);
-  if (!row || new Date(row.expires_at) <= new Date()) {
-    if (row) db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
-    return res.status(401).json({ ok: false, error: 'انتهت الجلسة أو غير صالحة — سجل دخول الأدمن.' });
-  }
-  req.adminToken = token;
+function logout(req,res){const token=tokenFor(req);if(typeof token==='string')db.prepare('DELETE FROM admin_sessions WHERE token=?').run(digest(token));res.clearCookie(COOKIE,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/'});}
+function requireSession(req,res,next){
+  const current=session(req);if(!current)return res.status(401).json({ok:false,error:'انتهت الجلسة أو غير صالحة — سجل دخول الأدمن.'});
+  if(req.headers['x-admin-token'])cookie(res,current.token); // Upgrade an existing browser session once.
+  req.adminActor=current.hashed.slice(0,16);
+  const sensitive=/^\/api\/admin\/(?:torod|moyasar|settings|fees|couriers|webhooks|security|label-branding|orders\/[^/]+\/(?:refund|cancel|ship|attach-invoice))/.test(req.originalUrl);
+  if(sensitive&&!['GET','HEAD'].includes(req.method)&&Date.now()-Date.parse(current.row.created_at.replace(' ','T')+'Z')>15*60_000)return res.status(403).json({ok:false,error:'سجّل دخول الإدارة مجددًا لتأكيد هويتك قبل هذه العملية الحساسة.'});
+  const mustChange=db.prepare('SELECT must_change_password FROM admin_auth WHERE id=1').get()?.must_change_password;
+  if(mustChange&&!['GET','HEAD'].includes(req.method)&&!req.originalUrl.split('?')[0].endsWith('/change-password'))return res.status(403).json({ok:false,error:'حدّث كلمة مرور الأدمن إلى عبارة من 15 حرفًا على الأقل قبل تعديل النظام.'});
   next();
 }
-
-async function changePassword(current, nextPw) {
-  if (!(await verifyPassword(current))) throw new Error('كلمة المرور الحالية غير صحيحة.');
-  if (!nextPw || nextPw.length < 6) throw new Error('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.');
-  const salt = crypto.randomBytes(16).toString('hex');
-  db.prepare("UPDATE admin_auth SET password_hash = ?, salt = ?, updated_at = datetime('now') WHERE id = 1")
-    .run(await hashPassword(nextPw, salt), salt);
-  db.prepare('DELETE FROM admin_sessions').run();
-}
+async function changePassword(current,nextPw){if(!await verifyPassword(current))throw fault('كلمة المرور الحالية غير صحيحة.');policy(nextPw);const salt=crypto.randomBytes(16).toString('hex');db.prepare("UPDATE admin_auth SET password_hash=?,salt=?,password_version=2,must_change_password=0,updated_at=datetime('now') WHERE id=1").run(await hashPassword(nextPw,salt),salt);db.prepare('DELETE FROM admin_sessions').run();}
 
 // ---------- masked config views (never return a complete credential) ----------
 const maskLastFour=value=>value?'••••••'+(String(value).length>4?String(value).slice(-4):''):null;
@@ -100,36 +81,11 @@ function moyasarView() {
   };
 }
 // ---------- Torod keys: save (verified or unverified) ----------
-async function saveTorodKeys(clientId, clientSecret, { verify = true } = {}) {
-  if (!clientId || !clientSecret) throw new Error('أدخل Client ID و Client Secret.');
-  if (verify) {
-    // Verify by fetching a token with the NEW keys (temporarily, without saving first).
-    const prev = db.prepare('SELECT * FROM torod_config WHERE id = 1').get();
-    db.prepare(
-      `INSERT INTO torod_config (id, client_id, client_secret, token, token_expires_at)
-       VALUES (1, ?, ?, NULL, NULL) ON CONFLICT(id) DO UPDATE SET client_id = excluded.client_id, client_secret = excluded.client_secret, token = NULL, token_expires_at = NULL`
-    ).run(clientId, clientSecret);
-    try {
-      await torod.getToken(true);
-      db.prepare('UPDATE torod_config SET verified = 1, updated_at = datetime(\'now\') WHERE id = 1').run();
-      return { ok: true, verified: true };
-    } catch (e) {
-      // Restore previous keys so a typo does not lock the admin out.
-      if (prev?.client_id) {
-        db.prepare('UPDATE torod_config SET client_id = ?, client_secret = ?, token = ?, token_expires_at = ? WHERE id = 1')
-          .run(prev.client_id, prev.client_secret, prev.token, prev.token_expires_at);
-      } else {
-        db.prepare('DELETE FROM torod_config WHERE id = 1').run();
-      }
-      throw e;
-    }
-  }
-  db.prepare(
-    `INSERT INTO torod_config (id, client_id, client_secret, verified, updated_at)
-     VALUES (1, ?, ?, 0, datetime('now'))
-     ON CONFLICT(id) DO UPDATE SET client_id = excluded.client_id, client_secret = excluded.client_secret, verified = 0, updated_at = datetime('now')`
-  ).run(clientId, clientSecret);
-  return { ok: true, verified: false };
+async function saveTorodKeys(clientId,clientSecret,{verify=true}={}){
+  if(typeof clientId!=='string'||typeof clientSecret!=='string'||!clientId||!clientSecret||clientId.length>2000||clientSecret.length>2000)throw new Error('أدخل بيانات ربط صحيحة.');
+  if(verify)await torod.verifyCredentials(clientId,clientSecret);
+  db.prepare(`INSERT INTO torod_config(id,client_id,client_secret,token,token_expires_at,verified) VALUES(1,?,?,NULL,NULL,?) ON CONFLICT(id) DO UPDATE SET client_id=excluded.client_id,client_secret=excluded.client_secret,token=NULL,token_expires_at=NULL,verified=excluded.verified,updated_at=datetime('now')`).run(secrets.seal(clientId,'torod_config.client_id'),secrets.seal(clientSecret,'torod_config.client_secret'),verify?1:0);
+  return {ok:true,verified:verify};
 }
 
 function clearTorodKeys() {
@@ -137,39 +93,12 @@ function clearTorodKeys() {
 }
 
 // ---------- Moyasar keys ----------
-async function saveMoyasarKeys(publishableKey, secretKey, { verify = true } = {}) {
-  if (!publishableKey || !secretKey) throw new Error('أدخل مفتاحي ميسر (pk_ و sk_).');
-  gw.assertTestKey('Moyasar', publishableKey);
-  gw.assertTestKey('Moyasar', secretKey);
-  if (verify) {
-    const prev = db.prepare('SELECT * FROM moyasar_config WHERE id = 1').get();
-    db.prepare(
-      `INSERT INTO moyasar_config (id, publishable_key, secret_key) VALUES (1, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET publishable_key = excluded.publishable_key, secret_key = excluded.secret_key`
-    ).run(publishableKey, secretKey);
-    try {
-      await gw.getMoyasarInvoice('00000000-0000-0000-0000-000000000000').catch((e) => {
-        // A 404 for a non-existent invoice proves the key authenticates; any
-        // other error (401/403) is a real failure. Re-throw unless 404.
-        if (e.status !== 404) throw e;
-      });
-      db.prepare('UPDATE moyasar_config SET verified = 1, updated_at = datetime(\'now\') WHERE id = 1').run();
-      return { ok: true, verified: true };
-    } catch (e) {
-      if (prev?.publishable_key) {
-        db.prepare('UPDATE moyasar_config SET publishable_key = ?, secret_key = ? WHERE id = 1').run(prev.publishable_key, prev.secret_key);
-      } else {
-        db.prepare('DELETE FROM moyasar_config WHERE id = 1').run();
-      }
-      throw e;
-    }
-  }
-  db.prepare(
-    `INSERT INTO moyasar_config (id, publishable_key, secret_key, verified, updated_at)
-     VALUES (1, ?, ?, 0, datetime('now'))
-     ON CONFLICT(id) DO UPDATE SET publishable_key = excluded.publishable_key, secret_key = excluded.secret_key, verified = 0, updated_at = datetime('now')`
-  ).run(publishableKey, secretKey);
-  return { ok: true, verified: false };
+async function saveMoyasarKeys(publishableKey,secretKey,{verify=true}={}){
+  if(typeof publishableKey!=='string'||typeof secretKey!=='string'||!/^pk_(test|live)_/.test(publishableKey)||!/^sk_(test|live)_/.test(secretKey)||publishableKey.length>2000||secretKey.length>2000)throw new Error('أدخل مفتاحي ميسر الصحيحين.');
+  gw.assertTestKey('Moyasar',publishableKey);gw.assertTestKey('Moyasar',secretKey);
+  if(verify)await gw.verifySecret(secretKey);
+  db.prepare(`INSERT INTO moyasar_config(id,publishable_key,secret_key,verified) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET publishable_key=excluded.publishable_key,secret_key=excluded.secret_key,verified=excluded.verified,updated_at=datetime('now')`).run(secrets.seal(publishableKey,'moyasar_config.publishable_key'),secrets.seal(secretKey,'moyasar_config.secret_key'),verify?1:0);
+  return {ok:true,verified:verify};
 }
 
 function clearMoyasarKeys() {
@@ -201,6 +130,9 @@ function saveSettingsView(body) {
 
 module.exports = {
   hasPassword,
+  authenticated,
+  verifyPassword,
+  createSession,
   setupPassword,
   login,
   logout,
