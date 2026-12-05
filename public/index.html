@@ -3,17 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>منصة الشحن — بوليصات شحن للباعة والأسر المنتجة</title>
+<title>منصة الشحن — بوليصات شحن للأفراد</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f6f8; color: #1a1a1a; }
-  header { background: #0b6e4f; color: #fff; padding: 14px 16px; text-align: center; }
+  header { background: #0b6e4f; color: #fff; padding: 14px 16px; text-align: center; position: relative; }
   header h1 { margin: 0; font-size: 20px; }
   header p { margin: 4px 0 0; font-size: 13px; opacity: .9; }
+  header .hdr-btn { position: absolute; top: 12px; inset-inline-start: 12px; background: rgba(255,255,255,.18); color: #fff; border: 1px solid rgba(255,255,255,.5); border-radius: 8px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
   .banner { background: #fff3cd; color: #7a5b00; text-align: center; padding: 8px 12px; font-size: 13px; border-bottom: 1px solid #ffe08a; }
-  nav { display: flex; background: #fff; border-bottom: 1px solid #ddd; position: sticky; top: 0; z-index: 10; }
-  nav button { flex: 1; padding: 12px 4px; border: none; background: #fff; font-size: 15px; cursor: pointer; border-bottom: 3px solid transparent; }
-  nav button.active { border-bottom-color: #0b6e4f; color: #0b6e4f; font-weight: bold; }
   main { max-width: 640px; margin: 0 auto; padding: 16px 12px 60px; }
   .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
   label { display: block; font-size: 14px; font-weight: bold; margin: 12px 0 4px; }
@@ -27,13 +25,32 @@
   .courier { display: flex; justify-content: space-between; align-items: center; border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-top: 8px; cursor: pointer; }
   .courier.selected { border-color: #0b6e4f; background: #eaf6f0; }
   .courier .price { font-weight: bold; font-size: 17px; color: #0b6e4f; }
-  .chat { background: #e5ddd5; border-radius: 12px; padding: 12px; min-height: 260px; }
-  .msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; margin: 8px 0; font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
+
+  /* ===== chat-first layout ===== */
+  .chat { background: #e5ddd5; border-radius: 12px; padding: 12px; min-height: 55vh; }
+  .msg { max-width: 88%; padding: 10px 12px; border-radius: 12px; margin: 8px 0; font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
   .msg.bot { background: #fff; margin-inline-end: auto; }
   .msg.user { background: #d9fdd3; margin-inline-start: auto; }
+  .msg.bot a { color: #0b6e4f; }
   .chat-input { display: flex; gap: 8px; margin-top: 10px; }
   .chat-input input { flex: 1; }
   .chat-input button { padding: 11px 18px; background: #0b6e4f; color: #fff; border: none; border-radius: 8px; cursor: pointer; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { background: #fff; border: 1px solid #0b6e4f; color: #0b6e4f; border-radius: 20px; padding: 8px 14px; cursor: pointer; font-size: 14px; }
+  .chip.primary-chip { background: #0b6e4f; color: #fff; font-weight: bold; }
+  .view-link { background: none; border: none; color: #0b6e4f; text-decoration: underline; cursor: pointer; font-size: 13px; padding: 6px 0; }
+  /* courier buttons inside the chat */
+  .courier-btn { display: block; width: 100%; text-align: right; background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-top: 8px; cursor: pointer; font-size: 15px; line-height: 1.5; }
+  .courier-btn .price { font-weight: bold; color: #0b6e4f; float: left; }
+  .courier-btn.selected { border-color: #0b6e4f; background: #eaf6f0; }
+  /* Apple Pay button (black, prominent) */
+  .apay-btn { background: #000; color: #fff; border: none; border-radius: 10px; padding: 14px; width: 100%; font-size: 18px; font-weight: bold; cursor: pointer; margin-top: 8px; }
+  .apay-btn:disabled { opacity: .35; cursor: default; }
+  .pay-card-btn { background: #0b6e4f; color: #fff; border: none; border-radius: 10px; padding: 13px; width: 100%; font-size: 16px; cursor: pointer; margin-top: 8px; }
+  .pay-tap-btn { background: #fff; color: #1a1a1a; border: 1px solid #ccc; border-radius: 10px; padding: 12px; width: 100%; font-size: 15px; cursor: pointer; margin-top: 8px; }
+  .pay-note { font-size: 12px; color: #666; margin-top: 6px; }
+  .waybill-card { background: #e6f4ea; border: 1px solid #a8dab5; border-radius: 10px; padding: 12px; margin-top: 8px; font-size: 15px; line-height: 1.7; }
+  .waybill-card a { color: #0b6e4f; font-weight: bold; }
   .ship { border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-top: 8px; font-size: 14px; }
   .ship a { color: #0b6e4f; }
   .hidden { display: none !important; }
@@ -45,34 +62,32 @@
 </head>
 <body>
 <header>
+  <button class="hdr-btn" id="shipmentsBtn">شحناتي</button>
   <h1>منصة الشحن</h1>
-  <p>بوليصات شحن للباعة في السوشال ميديا والأسر المنتجة</p>
+  <p>بوليصات شحن للأفراد — الدفع مسبق فقط</p>
 </header>
 <div class="banner">وضع تجريبي — لا دفعات ولا شحنات حقيقية. الشحنات تجريبية من طرود Sandbox.</div>
 
-<nav id="mainNav">
-  <button data-tab="chat" class="active">محادثة واتساب</button>
-  <button data-tab="web">نموذج الويب</button>
-  <button data-tab="shipments">شحناتي</button>
-</nav>
-
 <main>
-  <!-- ============ WhatsApp-style chat ============ -->
-  <section id="tab-chat">
+  <!-- ============ Chat-first landing: full-screen WhatsApp-like chat ============ -->
+  <section id="view-chat">
     <div class="card">
       <div class="chat" id="chatBox"></div>
+      <div class="chips" id="chatChips"></div>
       <div class="chat-input">
-        <input id="chatInput" type="text" placeholder="اكتب ردك هنا..." autocomplete="off">
+        <input id="chatInput" type="text" placeholder="اكتب هنا... مثال: أبغى شحنة" autocomplete="off">
         <button id="chatSend">إرسال</button>
       </div>
+      <button class="view-link" id="goFormBtn">أو عبّي النموذج</button>
       <div id="chatError" class="error hidden"></div>
     </div>
     <div class="card hidden" id="chatSummaryCard"></div>
   </section>
 
-  <!-- ============ Web form ============ -->
-  <section id="tab-web" class="hidden">
+  <!-- ============ Web form (secondary option) ============ -->
+  <section id="view-form" class="hidden">
     <div class="card">
+      <button class="view-link" id="backToChatBtn">← رجوع للمحادثة</button>
       <h2 style="margin-top:0">إنشاء شحنة جديدة</h2>
       <form id="webForm">
         <label>اسم المستلم</label>
@@ -118,8 +133,7 @@
         </div>
         <label>طريقة الدفع</label>
         <select name="payment">
-          <option value="COD">الدفع عند الاستلام (COD)</option>
-          <option value="Prepaid">مدفوع مسبقاً (Prepaid)</option>
+          <option value="Prepaid" selected>الدفع المسبق (Prepaid)</option>
         </select>
         <button class="primary" type="submit">إنشاء الطلب وعرض شركات الشحن</button>
       </form>
@@ -129,28 +143,27 @@
   </section>
 
   <!-- ============ Shipments ============ -->
-  <section id="tab-shipments" class="hidden">
+  <section id="view-shipments" class="hidden">
     <div class="card">
+      <button class="view-link" id="backToChatBtn2">← رجوع للمحادثة</button>
       <h2 style="margin-top:0">شحناتي</h2>
       <button class="secondary" id="refreshShipments">تحديث القائمة</button>
       <div id="shipmentsList"></div>
     </div>
   </section>
 
-  <!-- ============ Courier / payment / waybill (shared by both flows) ============ -->
+  <!-- ============ Courier / payment / waybill (used by the form flow) ============ -->
   <section id="flowCard" class="card hidden">
     <h2 style="margin-top:0">اختر شركة الشحن</h2>
-    <p class="small">مرتبة من الأرخص للأغلى — السعر النهائي يشمل هامش المنصة ورسوم التحصيل إن وجدت.</p>
+    <p class="small">مرتبة من الأرخص للأغلى — السعر النهائي يشمل هامش المنصة.</p>
     <div id="courierList"></div>
     <div id="paySection" class="hidden">
-      <label>بوابة الدفع (للطلبات المدفوعة مسبقاً)</label>
-      <select id="gatewaySelect">
-        <option value="moyasar">ميسر (Moyasar)</option>
-        <option value="tap">Tap (بديل)</option>
-      </select>
-      <button class="primary" id="payBtn">ادفع الآن</button>
-      <div class="hint">للدفع عند الاستلام (COD) لا يوجد دفع — اضغط "تأكيد الشحن" مباشرة.</div>
-      <button class="primary hidden" id="shipBtn">تأكيد الشحن وإصدار البوليصة</button>
+      <button class="apay-btn" id="flowApayBtn"> Pay — ادفع عبر Apple Pay</button>
+      <div id="flowApayNote" class="pay-note hidden">Apple Pay غير متوفر على هذا الجهاز/المتصفح — استخدم البطاقة بالأسفل.</div>
+      <button class="pay-card-btn" id="flowCardBtn">ادفع بالبطاقة — مدى / فيزا / ماستركارد</button>
+      <button class="pay-tap-btn" id="flowTapBtn">أو ادفع عبر Tap (بديل)</button>
+      <p class="pay-note">الدفع عبر ميسر — صفحة دفع آمنة. Apple Pay يظهر في صفحة ميسر إذا كان مفعّلاً في حساب التاجر.</p>
+      <button class="primary hidden" id="shipBtn">تحقق من الدفع والشحن وإصدار البوليصة</button>
     </div>
     <div id="flowError" class="error hidden"></div>
     <div id="flowOk" class="ok hidden"></div>
@@ -212,7 +225,6 @@
 
         <h3>إعدادات المنصة</h3>
         <label>الهامش (%)</label><input id="setMargin" type="number" min="0" step="0.5" value="0">
-        <label>رسوم التحصيل COD (ريال)</label><input id="setCodFee" type="number" min="0" step="0.5" value="0">
         <label>الترتيب الافتراضي</label>
         <select id="setSort"><option value="cheapest">الأرخص أولاً</option><option value="fastest">الأسرع أولاً</option></select>
         <label>شركات معطلة (افصل بينها بفاصلة)</label><input id="setDisabled" placeholder="مثال: SMSA, Aramex">
