@@ -270,10 +270,10 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     const pickup = calls.find(c => c.path.endsWith('/create/address')).fields;
     assert.equal(pickup.contact_name, body.senderName);
     assert.equal(pickup.phone_number, body.senderPhone);
-    assert.equal(pickup.type, 'normal');
-    assert.ok(pickup.locate_address.includes(body.senderAddress));
+    assert.equal(pickup.type, 'address_city');
+    assert.ok(pickup.address.includes(body.senderAddress));
     assert.match(pickup.warehouse, /^[A-Za-z0-9]{1,20}$/); // Torod: warehouse must be short and alphanumeric only.
-    assert.equal(pickup.district_id, String(body.senderDistrictId));
+    assert.equal(pickup.city_id, String(body.senderCityId));
     assert.equal((await request('/api/couriers', { orderId: id })).status, 404);
     const quotes = await (await request('/api/couriers', { orderId: id, warehouse: 'ATTACKER' }, headers)).json();
     assert.equal(calls.find(c => c.path.endsWith('/courier/partners')).fields.warehouse, pickup.warehouse);

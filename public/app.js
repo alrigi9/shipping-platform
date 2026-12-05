@@ -146,7 +146,10 @@ function renderCouriers() {
     const div = document.createElement('div');
     div.className = 'courier';
     div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span></div><div class="price">${c.priceSar} ريال</div>`;
+    div.setAttribute('aria-disabled',String(c.available===false));
+    if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا؛ اختر شركة أخرى.';div.append(note);}
     div.addEventListener('click', () => {
+      if(c.available===false)return;
       state.selected = c;
       document.querySelectorAll('.courier').forEach((x) => x.classList.remove('selected'));
       div.classList.add('selected');
@@ -166,8 +169,9 @@ function chatShowCouriers() {
   const wrap = document.createElement('div');
   state.couriers.forEach((c) => {
     const b = document.createElement('button');
-    b.className = 'courier-btn';
+    b.className = 'courier-btn';b.disabled=c.available===false;
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${c.deliveryTime || ''} ${c.days ? '• ' + c.days + ' يوم' : ''}</span>`;
+    if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
       state.selected = c;
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
@@ -664,6 +668,13 @@ async function initAdmin() {
 function showAdminError(msg) { hide(document.getElementById('adminOk')); const el = document.getElementById('adminError'); el.textContent = msg; show(el); }
 function showAdminOk(msg) { hide(document.getElementById('adminError')); const el = document.getElementById('adminOk'); el.textContent = msg; show(el); }
 
+function renderSavedCredential(id,masked) {
+  const input=document.getElementById(id),box=document.getElementById(id+'Saved');
+  box.replaceChildren();box.dataset.saved=String(!!masked);
+  const label=document.createElement('span');label.textContent=masked?'محفوظ — آخر ٤ خانات':'غير محفوظ';box.append(label);
+  if(masked){const value=document.createElement('bdi');value.dir='ltr';value.textContent=masked;box.append(value);}
+  input.value='';input.placeholder=masked?'أدخل مفتاحًا جديدًا فقط إذا أردت تغييره':'أدخل المفتاح للربط';
+}
 async function loadAdmin() {
   try {
     const [t, m, s] = await Promise.all([
@@ -672,12 +683,16 @@ async function loadAdmin() {
     ]);
     hide(document.getElementById('adminError'));
     show(document.getElementById('adminPanel')); hide(document.getElementById('adminGate'));
-    document.getElementById('torodStatus').textContent = t.configured ? `مضبوط: ${t.maskedClientId || ''} — ${t.verified ? 'تم التحقق' : 'لم يتم التحقق'} — ${t.baseUrl}` : 'غير مضبوط';
-    document.getElementById('moyasarStatus').textContent = m.configured ? `مضبوط: ${m.maskedPublishableKey || ''} — ${m.verified ? 'تم التحقق' : 'لم يتم التحقق'}` : 'غير مضبوط';
+    const connectionStatus=c=>`${c.configured?'المفاتيح محفوظة':'الربط غير مكتمل'} — ${c.verified?'تم التحقق':'لم يتم التحقق'} — ${c.mode==='live'?'بيئة فعلية':'بيئة تجريبية'}`;
+    document.getElementById('torodStatus').textContent=connectionStatus(t);
+    document.getElementById('moyasarStatus').textContent=connectionStatus(m);
+    renderSavedCredential('torodClientId',t.maskedClientId);
+    renderSavedCredential('torodClientSecret',t.maskedClientSecret);
+    renderSavedCredential('moyasarPk',m.maskedPublishableKey);
+    renderSavedCredential('moyasarSk',m.maskedSecretKey);
     document.getElementById('setMargin').value = s.marginValue;
     document.getElementById('setSort').value = s.defaultSort;
     document.getElementById('setDisabled').value = (s.disabledCouriers || []).join(', ');
-    for (const id of ['torodClientId','torodClientSecret','moyasarPk','moyasarSk']) document.getElementById(id).value = '';
     document.dispatchEvent(new Event('admin-loaded'));
   } catch (e) {
     adminToken = ''; sessionStorage.removeItem('adminToken');
@@ -738,12 +753,6 @@ bindSave('saveSettingsBtn', () => adminApi('/api/admin/settings', { method: 'POS
   defaultSort: document.getElementById('setSort').value,
   disabledCouriers: document.getElementById('setDisabled').value.split(',').map((s) => s.trim()).filter(Boolean),
 }) }));
-document.getElementById('walletBtn').addEventListener('click', async () => {
-  try {
-    const r = await adminApi('/api/admin/wallet');
-    document.getElementById('walletBox').textContent = JSON.stringify(r.balance);
-  } catch (e) { showAdminError(e.message); }
-});
 
 route();
 api('/api/health').then(h => {
