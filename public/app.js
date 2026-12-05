@@ -1,5 +1,5 @@
 'use strict';
-/* Home -> shipment form -> courier -> payment. Guided chat is optional. */
+/* Shipment form -> courier -> payment. Guided chat is optional. */
 function safeHtml(strings, ...values) {
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   return strings.reduce((out, part, i) => out + part + (i < values.length ? escape(values[i]) : ''), '');
@@ -35,7 +35,7 @@ async function api(path, opts = {}) {
 }
 
 // ---------- customer navigation ----------
-const customerRoutes={home:'#/',form:'#/new',shipments:'#/orders'};
+const customerRoutes={form:'#/new',shipments:'#/orders'};
 const chatPanel=document.getElementById('view-chat'),chatLauncher=document.getElementById('chatLauncher');
 function fitChatPanel(){
   const viewport=window.visualViewport;
@@ -62,18 +62,16 @@ window.visualViewport?.addEventListener('scroll',fitChatPanel);
 function showView(name,{navigate=true}={}) {
   if(name==='chat')return openChat();
   closeChat(false);
-  if(!customerRoutes[name])name='home';
+  if(!customerRoutes[name])name='form';
   for(const v of Object.keys(customerRoutes))document.getElementById('view-'+v).classList.toggle('hidden',v!==name);
-  document.body.classList.toggle('home-mode',name==='home');
   if(navigate&&location.hash!==customerRoutes[name])history.pushState(null,'',location.pathname+location.search+customerRoutes[name]);
   if (name !== 'form') hide(document.getElementById('flowCard'));
   if (name === 'shipments') loadShipments();
   if (name === 'form' && document.getElementById('citySelect').options.length <= 1) loadFormCities();
   window.scrollTo(0,0);
 }
-document.getElementById('homeCreateBtn').addEventListener('click',()=>showView('form'));
 document.getElementById('chatLauncher').addEventListener('click',()=>showView('chat'));
-document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click',()=>showView('home')));
+document.querySelectorAll('[data-form]').forEach(b=>b.addEventListener('click',()=>showView('form')));
 
 // ---------- shared order state ----------
 function requestKey(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');}
@@ -601,11 +599,10 @@ function route() {
   if (isAdmin) {
     closeChat(false);
     Object.keys(customerRoutes).forEach((v) => document.getElementById('view-' + v).classList.add('hidden'));
-    document.body.classList.remove('home-mode');
     hide(document.getElementById('flowCard'));
     initAdmin();
   } else {
-    showView(Object.keys(customerRoutes).find(v=>customerRoutes[v]===hashRoute)||'home',{navigate:false});
+    showView(Object.keys(customerRoutes).find(v=>customerRoutes[v]===hashRoute)||'form',{navigate:false});
     if(hashRoute==='#/chat')openChat();
   }
 }

@@ -98,22 +98,6 @@
   .order-card p { overflow-wrap:anywhere; } .order-card input { margin:5px 0; }
   @media(max-width:760px){ #allOrdersSearch { flex-wrap:wrap; } #allOrdersSearch select { width:100%; } .order-card { padding:10px; } .order-data { grid-template-columns:1fr; } }
 
-  body.home-mode main { max-width:1000px; padding-top:28px; }
-  .home-intro { background:#fff; border:1px solid #dce6e0; border-radius:18px; padding:40px; display:grid; grid-template-columns:1.25fr 1fr; gap:48px; align-items:center; }
-  .home-intro h2 { color:#173e32; font-size:38px; line-height:1.35; margin:0 0 16px; letter-spacing:-.6px; }
-  .home-lead { color:#52655b; font-size:17px; line-height:1.8; margin:0 0 22px; max-width:32em; }
-  .home-actions { display:grid; gap:10px; }
-  .home-actions button { min-height:50px; margin:0; font-size:16px; border-radius:9px; }
-  .home-actions .secondary { background:#fff; border-color:#a5bdb1; color:#174f3c; }
-  .home-note { font-size:13px; color:#52655b; line-height:1.7; margin:12px 0 0; }
-  .home-steps { border-inline-start:1px solid #dce6e0; padding-inline-start:32px; }
-  .home-steps h3 { font-size:17px; margin:0 0 24px; color:#173e32; }
-  .home-steps ol { list-style:none; padding:0; margin:0; counter-reset:step; }
-  .home-steps li { position:relative; padding:0 44px 25px 0; counter-increment:step; }
-  .home-steps li:last-child { padding-bottom:0; }
-  .home-steps li::before { content:counter(step); position:absolute; right:0; top:0; border:1px solid #bdd2c7; color:#0b6e4f; border-radius:50%; width:29px; height:29px; display:grid; place-items:center; font-weight:700; }
-  .home-steps strong { font-size:16px; display:block; margin-bottom:5px; }
-  .home-steps p { font-size:14px; line-height:1.7; margin:0; color:#52655b; }
   .chat-launcher { position:fixed; left:max(18px,env(safe-area-inset-left)); bottom:calc(18px + env(safe-area-inset-bottom)); width:56px; height:56px; display:grid; place-items:center; border:2px solid #fff; border-radius:50%; background:#0b6e4f; color:#fff; box-shadow:0 4px 16px rgba(0,0,0,.18); cursor:pointer; z-index:20; }
   .chat-launcher:hover { background:#08563e; }
   .chat-launcher svg { width:27px; height:27px; }
@@ -133,8 +117,8 @@
   .chat-panel .chip.primary-chip, .chat-panel .chat-input button { background:#215575; color:#fff; }
   .chat-panel .error { max-height:64px; overflow-y:auto; flex-shrink:0; margin-top:0; }
   main { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
-  .back-home { min-height:44px; margin-bottom:8px; font-size:14px; }
-  @media(max-width:700px) { header { padding:16px; } header h1 { font-size:19px; } header p { font-size:12px; } body.home-mode main { padding-top:18px; } .home-intro { padding:25px 21px; grid-template-columns:1fr; gap:28px; } .home-intro h2 { font-size:30px; } .home-lead { font-size:16px; margin-bottom:20px; } .home-steps { border-inline-start:0; border-top:1px solid #dce6e0; padding:22px 0 0; } .home-steps h3 { margin-bottom:20px; } .home-steps li { padding-bottom:20px; } }
+  .back-form { min-height:44px; margin-bottom:8px; font-size:14px; }
+  @media(max-width:700px) { header { padding:16px; } header h1 { font-size:19px; } header p { font-size:12px; } }
   .shipment-section { min-width:0; margin:20px 0 28px; padding:16px; border:1px solid; border-inline-start-width:4px; border-radius:12px; }
   .shipment-section legend { max-width:100%; padding:6px 12px; border:1px solid; border-radius:7px; font-size:18px; font-weight:700; }
   .sender-section { background:#f0f8f3; border-color:#badac8; border-inline-start-color:#0b6e4f; }
@@ -156,31 +140,9 @@
 <div class="banner" id="serviceStatus">المنصة قيد التجهيز للإطلاق.</div>
 
 <main>
-  <section id="view-home" aria-labelledby="homeTitle">
-    <div class="home-intro">
-      <div>
-        <h2 id="homeTitle">شحنتك تبدأ من هنا.</h2>
-        <p class="home-lead">أدخل عنوان المرسل والمستلم، قارن أسعار شركات الشحن، واختر الأنسب لشحنتك.</p>
-        <div class="home-actions">
-          <button class="primary" id="homeCreateBtn">إنشاء شحنة</button>
-        </div>
-        <p class="home-note">السعر يظهر قبل الدفع. إصدار البوليصة بعد تأكيد الدفع.</p>
-      </div>
-      <div class="home-steps">
-        <h3>كيف تشحن؟</h3>
-        <ol>
-          <li><strong>أدخل بيانات الشحنة</strong><p>عنوان الاستلام والتوصيل، والوزن والمحتويات.</p></li>
-          <li><strong>اختر الشركة وادفع</strong><p>راجع السعر النهائي قبل إكمال الدفع.</p></li>
-          <li><strong>استلم البوليصة</strong><p>تظهر نتيجة الدفع والبوليصة بعد إتمام الطلب.</p></li>
-        </ol>
-      </div>
-    </div>
-  </section>
-
   <!-- ============ Shipment form (primary flow) ============ -->
-  <section id="view-form" class="hidden">
+  <section id="view-form">
     <div class="card">
-      <button class="view-link back-home" data-home>الرجوع للرئيسية</button>
       <h2 style="margin-top:0">إنشاء شحنة جديدة</h2>
       <form id="webForm">
         <fieldset class="shipment-section sender-section">
@@ -260,7 +222,7 @@
   <!-- ============ Shipments ============ -->
   <section id="view-shipments" class="hidden">
     <div class="card">
-      <button class="view-link back-home" data-home>الرجوع للرئيسية</button>
+      <button class="view-link back-form" data-form>الرجوع لنموذج الشحنة</button>
       <h2 style="margin-top:0">حالة الطلب والدفع</h2>
       <button class="secondary" id="refreshShipments">تحديث القائمة</button>
       <div id="shipmentsList"></div>
