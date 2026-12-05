@@ -44,6 +44,10 @@ function adminRoutes(app,asyncH){
     res.json({ok:true,page,total,orders:rows.map(view)});
   });
   app.get('/api/admin/orders/:id/details',(req,res)=>res.json({ok:true,...view(order(req.params.id))}));
+  app.post('/api/admin/orders/:id/retry-creation',asyncH(async(req,res)=>{
+    await life.locked(String(req.params.id),async()=>{const row=order(req.params.id);if(row.state!=='order_creation_failed'||row.payment_id||row.result||life.meta(row).cancel_requested){const e=new Error('هذا الطلب لا يسمح بإعادة التجهيز.');e.status=409;throw e;}await life.prepareOrder(row.id,'admin');});
+    res.json({ok:true,...view(order(req.params.id))});
+  }));
   app.post('/api/admin/orders/:id/sync',asyncH(async(req,res)=>{const row=order(req.params.id);await life.sync(row.id,'admin',{fulfill:true});res.json({ok:true,...view(order(row.id))});}));
   app.post('/api/admin/orders/:id/ship',asyncH(async(req,res)=>{const row=order(req.params.id);await life.ship(row.id,'admin',{acceptCost:req.body?.acceptCost===true,expectedCost:req.body?.expectedCost});res.json({ok:true,...view(order(row.id))});}));
   app.post('/api/admin/orders/:id/cancel',asyncH(async(req,res)=>{const row=order(req.params.id);const result=await life.cancel(row.id,'admin');res.json({ok:true,...result,...view(order(row.id))});}));

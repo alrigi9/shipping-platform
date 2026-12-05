@@ -36,7 +36,14 @@ async function loadAdminShipments() {
   document.getElementById('shipmentsPage').textContent=`صفحة ${r.page} — ${r.total} شحنة`;
   document.getElementById('shipmentsPrev').disabled=r.page<=1;document.getElementById('shipmentsNext').disabled=r.page*50>=r.total;
   const pending=await adminApi('/api/admin/orders/review'),box=document.getElementById('reviewOrders');box.replaceChildren();
-  for(const order of pending.orders){const item=document.createElement('div');item.className='ship';item.textContent=`${order.order_number||order.id} — ${order.state} — ${order.payment_status||'لا يوجد تأكيد دفع'} — ${order.payment_id||'لم يرجع رقم دفع'}`;box.appendChild(item);}
+  for(const order of pending.orders){
+    const item=document.createElement('div');item.className='ship';
+    const heading=document.createElement('strong');heading.textContent=`${order.order_number||order.id} — ${order.status_label||'يحتاج متابعة'}`;item.append(heading);
+    const stage=document.createElement('p');stage.textContent='المرحلة: '+(order.stage||'متابعة الطلب');item.append(stage);
+    const payment=document.createElement('p');payment.textContent=!order.payment_id?'لم تبدأ مرحلة الدفع لهذا الطلب.':'حالة الدفع: '+({paid:'تم الدفع — لا تدفع مرة أخرى',refunded:'تم الاسترداد',partially_refunded:'استرداد جزئي',failed:'فشلت محاولة الدفع',expired:'انتهت الفاتورة',pending:'بانتظار تأكيد الدفع',unpaid:'لم يتأكد الدفع',authorized:'المبلغ محجوز',duplicate_paid:'دفعات متعددة تحتاج مراجعة',review:'يحتاج مراجعة',mismatch:'المبلغ أو العملة غير مطابق'}[order.payment_status]||'تحتاج تحقق');item.append(payment);
+    if(order.last_error){const reason=document.createElement('p');reason.className='error';reason.textContent=order.last_error;item.append(reason);}
+    box.appendChild(item);
+  }
   if(!pending.orders.length)box.textContent='لا توجد طلبات تحتاج مراجعة حاليًا.';
 }
 const adminTask=fn=>async event=>{event?.preventDefault();try{await fn();}catch(e){showAdminError(e.message);}};

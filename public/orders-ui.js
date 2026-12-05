@@ -44,6 +44,7 @@ function orderCard(order,isAdmin=false){
     if(isAdmin)await adminApi(prefix+encodeURIComponent(order.id)+'/ship',{method:'POST',body:'{}'});
     else await api('/api/ship',{method:'POST',body:JSON.stringify({orderId:order.id,paymentId:info.invoiceId,gateway:'moyasar',courierPartnerId:order.selected.partnerId})});await refresh();
   });
+  if(isAdmin&&info.actions.canRetryCreation)action(actions,'إعادة تجهيز نفس الطلب',async()=>{await adminApi(prefix+encodeURIComponent(order.id)+'/retry-creation',{method:'POST',body:'{}'});await refresh();});
   if(!isAdmin){
     if(info.actions.canPay)action(actions,info.paymentState==='failed'?'إعادة الدفع على الفاتورة نفسها':'إكمال الدفع',()=>customerPay(order));
     if(info.actions.canRenew)action(actions,'محاولة دفع جديدة لنفس الطلب',()=>customerPay(order,true));

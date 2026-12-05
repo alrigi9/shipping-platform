@@ -11,6 +11,15 @@ function meta(row){
   db.prepare('INSERT OR IGNORE INTO checkout_meta(order_id,owner_hash,provider_order_id,payment_state,shipping_state) VALUES(?,?,?,?,?)').run(row.id,row.owner_hash,row.id,row.state==='shipped'?'paid':'unpaid',row.state==='shipped'?'issued':'not_created');
   return db.prepare('SELECT * FROM checkout_meta WHERE order_id=?').get(row.id);
 }
+// A successful payment read does not resolve a shipping/refund failure.
+const issueStates=new Set(['shipping_failed','shipping_unknown','shipping_price_changed','refund_unknown','refund_processing','cancellation_pending']);
+function lastIssue(row,m=db.prepare('SELECT last_error FROM checkout_meta WHERE order_id=?').get(row.id)||{}){
+  if(m.last_error)return m.last_error;
+  if(!issueStates.has(row.state))return null;
+  const types=row.state.startsWith('shipping')?['shipping_error','shipping_quote_error']:row.state.startsWith('refund')?['refund_error']:['cancellation_error'];
+  const event=db.prepare(`SELECT details FROM order_events WHERE order_id=? AND type IN (${types.map(()=>'?').join(',')}) ORDER BY id DESC LIMIT 1`).get(row.id,...types);
+  return event?clean(JSON.parse(event.details).message)||null:null;
+}
 function event(id,type,actor,details={}){db.prepare('INSERT INTO order_events(order_id,type,actor,details) VALUES(?,?,?,?)').run(id,type,actor,JSON.stringify(details));}
 function state(id,next,actor,details={}){
   const row=rowFor(id);if(row.state!==next){db.prepare('UPDATE customer_orders SET state=? WHERE id=?').run(next,id);event(id,next,actor,details);}
@@ -100,7 +109,7 @@ async function refreshPayments(row,actor){
   if(!current)fail('الفاتورة الحالية غير موجودة.');
   const summary=paymentSummary(row,current),m=meta(row);
   if(m.payment_state!==summary.state)event(row.id,'payment_summary',actor,{status:summary.state});
-  db.prepare('UPDATE checkout_meta SET payment_state=?,last_sync=?,last_error=NULL WHERE order_id=?').run(summary.state,new Date().toISOString(),row.id);
+  db.prepare('UPDATE checkout_meta SET payment_state=?,last_sync=?,last_error=? WHERE order_id=?').run(summary.state,new Date().toISOString(),issueStates.has(row.state)?lastIssue(row,m):null,row.id);
   // Once a shipment exists, later payment changes do not erase fulfillment.
   if(row.result){
     if(['refunded','partially_refunded','duplicate_paid','review','mismatch'].includes(summary.state))eventIfChanged(row.id,'post_shipment_payment',summary.state,actor);
@@ -120,6 +129,7 @@ function eventIfChanged(id,type,value,actor){const previous=db.prepare('SELECT d
 async function prepareOrder(id,actor){
   let row=rowFor(id),m=meta(row);const details=JSON.parse(row.details);
   if(!['order_creating','order_creation_failed'].includes(row.state))return row;
+  if(m.cancel_requested)fail('طلب الإلغاء يمنع إعادة التجهيز.');
   state(id,'order_creating',actor);
   try{
     await wallet.assertNewOrder();
@@ -314,7 +324,7 @@ function details(row,{admin=false}={}){
   const result=row.result?JSON.parse(row.result):null;
   const paymentsBlocked=['paid','authorized','duplicate_paid','review','mismatch','refunded','partially_refunded'].includes(m.payment_state)||m.cancel_requested||!!result;
   const active=transactions.some(p=>['initiated','authorized','verified'].includes(p.status));
-  return {proposedCost:admin?m.review_cost:undefined,paymentState:m.payment_state,shippingState:m.shipping_state,lastError:!admin&&row.state==='shipping_price_changed'?'تم الدفع وتغير عرض الشحن؛ الإدارة تراجع الإصدار دون طلب دفع جديد.':m.last_error,lastSync:m.last_sync,cancelRequested:!!m.cancel_requested,invoiceId:row.payment_id,transactions:transactions.map(({fee,...p})=>admin?{...p,fee}:p),invoices:invoices.map(i=>({...i,url:!paymentsBlocked&&!active&&i.invoice_id===row.payment_id&&i.status==='initiated'?i.url:''})),events:history.map(e=>admin?e:{...e,details:Object.fromEntries(Object.entries(e.details).filter(([k])=>['status','invoiceId','paymentId','amountSar','refundedSar','trackingId','localShipmentId','shipmentId','message'].includes(k)))}),refunds,providerOrderId:admin?m.provider_order_id:undefined,shipmentId:result?.shipmentId||null,localShipmentId:result?.localShipmentId||null,trackingId:result?.trackingId||null,trackingStatus:result?.status||null,actions:{canPay:!paymentsBlocked&&!active&&current?.status==='initiated',canRenew:!paymentsBlocked&&!active&&['expired','canceled','voided','failed'].includes(current?.status),canShip:!m.cancel_requested&&!result&&m.payment_state==='paid'&&['paid','shipping_failed'].includes(row.state),canRetryCreation:row.state==='order_creation_failed'&&!m.cancel_requested,canCancel:!['cancelled','refunded'].includes(row.state)},financial:admin?db.prepare('SELECT details FROM shipment_financials WHERE order_id=?').get(row.id)?.details:undefined};
+  return {proposedCost:admin?m.review_cost:undefined,paymentState:m.payment_state,shippingState:m.shipping_state,lastError:!admin&&row.state==='shipping_price_changed'?'تم الدفع وتغير عرض الشحن؛ الإدارة تراجع الإصدار دون طلب دفع جديد.':lastIssue(row,m),lastSync:m.last_sync,cancelRequested:!!m.cancel_requested,invoiceId:row.payment_id,transactions:transactions.map(({fee,...p})=>admin?{...p,fee}:p),invoices:invoices.map(i=>({...i,url:!paymentsBlocked&&!active&&i.invoice_id===row.payment_id&&i.status==='initiated'?i.url:''})),events:history.map(e=>admin?e:{...e,details:Object.fromEntries(Object.entries(e.details).filter(([k])=>['status','invoiceId','paymentId','amountSar','refundedSar','trackingId','localShipmentId','shipmentId','message'].includes(k)))}),refunds,providerOrderId:admin?m.provider_order_id:undefined,shipmentId:result?.shipmentId||null,localShipmentId:result?.localShipmentId||null,trackingId:result?.trackingId||null,trackingStatus:result?.status||null,actions:{canPay:!paymentsBlocked&&!active&&current?.status==='initiated',canRenew:!paymentsBlocked&&!active&&['expired','canceled','voided','failed'].includes(current?.status),canShip:!m.cancel_requested&&!result&&m.payment_state==='paid'&&['paid','shipping_failed'].includes(row.state),canRetryCreation:row.state==='order_creation_failed'&&!m.cancel_requested,canCancel:!['cancelled','refunded'].includes(row.state)},financial:admin?db.prepare('SELECT details FROM shipment_financials WHERE order_id=?').get(row.id)?.details:undefined};
 }
 async function attachInvoice(id,invoiceId,actor='admin'){
   return locked(id,async()=>{const row=rowFor(id);if(row.state!=='payment_creating'||row.payment_id)fail('لا توجد محاولة غامضة قابلة للربط.');const attempt=db.prepare("SELECT * FROM invoice_attempts WHERE order_id=? AND status IN ('creating','unknown') ORDER BY created_at DESC LIMIT 1").get(id);const p=await gw.getMoyasarInvoice(invoiceId);if(!attempt||p.raw?.metadata?.order_id!==id||p.raw?.metadata?.attempt_id!==attempt.attempt_id)fail('الفاتورة لا تحمل مرجع هذه المحاولة.');saveInvoice(row,p.raw,attempt.attempt_id,actor);state(id,'awaiting_payment',actor);await refreshPayments(rowFor(id),actor);return rowFor(id);});
@@ -326,4 +336,4 @@ async function tick(){
 }
 let running=false;
 function startWorker(){const timer=setInterval(async()=>{if(running)return;running=true;try{await tick();}finally{running=false;}},60_000);timer.unref();return timer;}
-module.exports={meta,event,state,error,locked,prepareOrder,recoverOrder,startPayment,sync,ship,cancel,refund,details,attachInvoice,refreshPayments,rowFor,number,paymentMessage,startWorker,tick,clean};
+module.exports={meta,lastIssue,event,state,error,locked,prepareOrder,recoverOrder,startPayment,sync,ship,cancel,refund,details,attachInvoice,refreshPayments,rowFor,number,paymentMessage,startWorker,tick,clean};

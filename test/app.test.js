@@ -388,7 +388,13 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     const search=await (await request('/api/admin/shipments?search=sh0000000001',undefined,{'x-admin-token':adminToken})).json();
     assert.equal(search.total,1);
     assert.equal(privateList.shipments[0].order_number,'sh0000000001');
-    rejectOrder=true;assert.equal((await (await request('/api/orders',body,headers)).json()).state,'order_creation_failed');rejectOrder=false;
+    rejectOrder=true;const failedDraft=await (await request('/api/orders',body,headers)).json();assert.equal(failedDraft.state,'order_creation_failed');rejectOrder=false;
+    assert.equal((await request('/api/admin/orders/'+failedDraft.orderId+'/retry-creation',{},headers)).status,401);
+    db.prepare('UPDATE checkout_meta SET cancel_requested=1 WHERE order_id=?').run(failedDraft.orderId);
+    assert.equal((await request('/api/admin/orders/'+failedDraft.orderId+'/retry-creation',{}, {'x-admin-token':adminToken})).status,409);
+    db.prepare('UPDATE checkout_meta SET cancel_requested=0 WHERE order_id=?').run(failedDraft.orderId);
+    const retried=await (await request('/api/admin/orders/'+failedDraft.orderId+'/retry-creation',{}, {'x-admin-token':adminToken})).json();assert.equal(retried.state,'created');assert.equal(retried.orderNumber,failedDraft.orderNumber);
+    assert.equal((await request('/api/admin/orders/'+failedDraft.orderId+'/retry-creation',{}, {'x-admin-token':adminToken})).status,409);
     const afterFailure=await (await request('/api/orders',body,headers)).json();
     assert.equal(afterFailure.orderNumber,'sh0000000005','failed attempts are reserved and never recycled');
     assert.equal((await request('/api/admin/shipments')).status,401);
@@ -416,6 +422,7 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
       if(u.pathname.endsWith('/order/list')){const values=[...providerOrders.values()];const start=(Number(u.searchParams.get('page')||1)-1)*10;return json({data:values.slice(start,start+10)});}
       if(u.pathname.endsWith('/order/ship/process')){
         shipCount++;if(mode==='ship-rejected')return json({message:'fixture validation failure'},422);
+        if(mode==='ship-406')return json({message:'Unable to create shipment now. Please review shipment information or contact support.'},406);
         const order=providerOrders.get(b.order_id);assert.ok(order,'fulfillment must use provider identifier, not local order ID');Object.assign(order,{shipment_id:'shipment-'+created,tracking_id:'track-'+b.order_id,aws_label:'https://labels.example/fixture.pdf',status:'Ready For Pickup'});
         if(mode==='ship-timeout')throw new Error('fixture ship timeout after acceptance');await new Promise(r=>setTimeout(r,10));return json({data:order});
       }
@@ -480,8 +487,29 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     mode='order-timeout';const ambiguousOrder=await newOrder();mode='';assert.equal((await view(ambiguousOrder)).state,'order_creation_unknown');const countAfterTimeout=created;await sync(ambiguousOrder);assert.equal((await view(ambiguousOrder)).state,'created');assert.equal(created,countAfterTimeout);
     // Paid shipping rejection can retry without charging; unknown outcome only reconciles.
     const shipping=await newOrder();await start(shipping);pay(shipping);mode='ship-rejected';await sync(shipping);mode='';current=await view(shipping);assert.equal(current.state,'shipping_failed');assert.equal(current.lifecycle.paymentState,'paid');const paymentCount=invoiceCount;
+    await sync(shipping);assert.match((await view(shipping)).lifecycle.lastError,/fixture validation failure/);
     await request('/api/ship',{orderId:shipping.id,paymentId:shipping.invoice,gateway:'moyasar',courierPartnerId:7},shipping.h);assert.equal((await view(shipping)).state,'shipped');assert.equal(invoiceCount,paymentCount);
     const unknownShipping=await newOrder();await start(unknownShipping);pay(unknownShipping);mode='ship-timeout';await sync(unknownShipping);mode='';assert.equal((await view(unknownShipping)).state,'shipping_unknown');const shipCalls=shipCount;await sync(unknownShipping);assert.equal((await view(unknownShipping)).state,'shipped');assert.equal(shipCount,shipCalls);
+    // A 406 is not permission to blindly issue or charge again; payment reads retain its reason.
+    const pendingShipping=await newOrder();await start(pendingShipping);pay(pendingShipping);mode='ship-406';await sync(pendingShipping);mode='';
+    const after406=shipCount,invoicesAfter406=invoiceCount;
+    assert.equal((await view(pendingShipping)).state,'shipping_unknown');
+    await sync(pendingShipping);assert.match((await view(pendingShipping)).lifecycle.lastError,/HTTP 406/);
+    assert.equal((await view(pendingShipping)).lifecycle.actions.canShip,false);
+    assert.equal(db.prepare('SELECT state FROM wallet_holds WHERE order_id=?').get(pendingShipping.id).state,'issuing');
+    // Recover diagnostics hidden by older versions without changing provider or payment state.
+    db.prepare('UPDATE checkout_meta SET last_error=NULL WHERE order_id=?').run(pendingShipping.id);
+    assert.match((await view(pendingShipping)).lifecycle.lastError,/HTTP 406/);
+    const review=await (await request('/api/admin/orders/review',undefined,adminHeaders)).json();
+    const reviewed=review.orders.find(o=>o.id===pendingShipping.id);assert.equal(reviewed.payment_status,'paid');assert.equal(reviewed.stage,'إصدار الشحنة');assert.match(reviewed.last_error,/HTTP 406/);
+    assert.equal((await request('/api/admin/orders/'+pendingShipping.id+'/ship',{},adminHeaders)).status,409);
+    assert.equal((await request('/api/admin/orders/'+pendingShipping.id+'/retry-creation',{},adminHeaders)).status,409);
+    await request('/api/invoices/moyasar',{orderId:pendingShipping.id,courierPartnerId:7},pendingShipping.h);
+    assert.equal(shipCount,after406);assert.equal(invoiceCount,invoicesAfter406);
+    await sync(pendingShipping);assert.match(db.prepare('SELECT last_error FROM checkout_meta WHERE order_id=?').get(pendingShipping.id).last_error,/HTTP 406/);
+    // Provider reconciliation can still complete the same shipment without a new write.
+    Object.assign(providerOrders.get(db.prepare('SELECT provider_order_id FROM checkout_meta WHERE order_id=?').get(pendingShipping.id).provider_order_id),{tracking_id:'resolved-406',shipment_id:'resolved-shipment',status:'Ready For Pickup'});
+    await sync(pendingShipping);assert.equal((await view(pendingShipping)).state,'shipped');assert.equal((await view(pendingShipping)).lifecycle.lastError,null);assert.equal(shipCount,after406);
     // A cost increase requires an explicit administrator decision and never a new customer charge.
     const changedCost=await newOrder();await start(changedCost);pay(changedCost);rate=25;await sync(changedCost);assert.equal((await view(changedCost)).state,'shipping_price_changed');assert.equal((await view(changedCost)).lifecycle.proposedCost,undefined);assert.equal((await view(changedCost)).lifecycle.events.find(e=>e.type==='shipping_price_changed').details.newCost,undefined);
     assert.equal((await request('/api/admin/orders/'+changedCost.id+'/ship',{acceptCost:true,expectedCost:24},adminHeaders)).status,409);

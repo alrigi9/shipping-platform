@@ -14,6 +14,8 @@ const { db, getAllSettings, getSetting, setSetting } = require('./db');
 const torod = require('./torod');
 const gw = require('./gateways');
 const admin = require('./admin');
+const life = require('./lifecycle');
+const statusGroups = require('../public/order-statuses');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -189,8 +191,8 @@ app.get('/api/admin/shipments',(req,res)=>{
   })});
 });
 app.get('/api/admin/orders/review',(req,res)=>{
-  const rows=db.prepare(`SELECT o.id,json_extract(o.details,'$.orderNumber') order_number,o.state,o.gateway,o.payment_id,o.created_at,p.status payment_status FROM customer_orders o LEFT JOIN payments p ON p.id=o.payment_id WHERE o.state IN ('payment_creating','shipping','order_creation_failed','order_creation_unknown','order_review','payment_review','shipping_failed','shipping_unknown','shipping_price_changed','refund_requested','refund_processing','refund_unknown','cancellation_pending') OR (o.state='awaiting_payment' AND p.status IN ('failed','declined','expired','canceled','cancelled','refunded','voided','abandoned','timedout')) ORDER BY o.created_at DESC LIMIT 100`).all();
-  res.json({ok:true,orders:rows});
+  const rows=db.prepare(`SELECT o.id,json_extract(o.details,'$.orderNumber') order_number,o.state,o.gateway,o.payment_id,o.created_at,COALESCE(m.payment_state,p.status,'unpaid') payment_status FROM customer_orders o LEFT JOIN payments p ON p.id=o.payment_id LEFT JOIN checkout_meta m ON m.order_id=o.id WHERE o.state IN ('payment_creating','shipping','order_creation_failed','order_creation_unknown','order_review','payment_review','shipping_failed','shipping_unknown','shipping_price_changed','refund_requested','refund_processing','refund_unknown','cancellation_pending') OR (o.state='awaiting_payment' AND p.status IN ('failed','declined','expired','canceled','cancelled','refunded','voided','abandoned','timedout')) ORDER BY o.created_at DESC LIMIT 100`).all();
+  res.json({ok:true,orders:rows.map(row=>({...row,status_label:statusGroups.find(g=>g.states.includes(row.state))?.label||'يحتاج متابعة',stage:row.state.startsWith('order_')?'تجهيز الطلب قبل الدفع':row.state.startsWith('shipping')||row.state==='shipping'?'إصدار الشحنة':'متابعة الدفع والاسترداد',last_error:life.lastIssue(row)}))});
 });
 
 app.get('/api/admin/wallet', asyncH(async (req, res) => {
