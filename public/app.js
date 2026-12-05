@@ -1,12 +1,5 @@
 'use strict';
-/* Frontend: CHAT-FIRST website.
-   Landing = full-screen WhatsApp-like chat: tap "أبغى شحنة", answer
-   step-by-step (validated), pick a courier inside the chat, pay inside
-   the chat (Apple Pay first via Moyasar, then card), and
-   get the waybill inside the chat. Classic form is a secondary option
-   behind "أو عبّي النموذج". Prepaid only — no COD. Price = courier
-   rate + platform margin only. Admin is hidden (#/admin), not linked
-   from any public page. */
+/* Home -> shipment form -> courier -> payment. Guided chat is optional. */
 function safeHtml(strings, ...values) {
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   return strings.reduce((out, part, i) => out + part + (i < values.length ? escape(values[i]) : ''), '');
@@ -36,20 +29,24 @@ async function api(path, opts = {}) {
   return json;
 }
 
-// ---------- views (chat is the default) ----------
-function showView(name) {
-  ['chat', 'form', 'shipments'].forEach((v) => {
-    document.getElementById('view-' + v).classList.toggle('hidden', v !== name);
-  });
+// ---------- customer navigation ----------
+const customerRoutes={home:'#/',form:'#/new',shipments:'#/orders',chat:'#/chat'};
+function showView(name,{navigate=true}={}) {
+  if(!customerRoutes[name])name='home';
+  for(const v of Object.keys(customerRoutes))document.getElementById('view-'+v).classList.toggle('hidden',v!==name);
+  document.body.classList.toggle('home-mode',name==='home');
+  if(navigate&&location.hash!==customerRoutes[name])history.pushState(null,'',location.pathname+location.search+customerRoutes[name]);
   if (name !== 'form') hide(document.getElementById('flowCard'));
   if (name === 'shipments') loadShipments();
   if (name === 'form' && document.getElementById('citySelect').options.length <= 1) loadFormCities();
-  if (name === 'chat') document.getElementById('chatInput').focus();
+  window.scrollTo(0,0);
 }
-document.getElementById('shipmentsBtn').addEventListener('click', () => showView('shipments'));
-document.getElementById('goFormBtn').addEventListener('click', () => showView('form'));
-document.getElementById('backToChatBtn').addEventListener('click', () => showView('chat'));
-document.getElementById('backToChatBtn2').addEventListener('click', () => showView('chat'));
+document.getElementById('shipmentsBtn').addEventListener('click',()=>showView('shipments'));
+document.getElementById('homeOrdersBtn').addEventListener('click',()=>showView('shipments'));
+document.getElementById('homeCreateBtn').addEventListener('click',()=>showView('form'));
+document.getElementById('homeChatBtn').addEventListener('click',()=>showView('chat'));
+document.getElementById('goFormBtn').addEventListener('click',()=>showView('form'));
+document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click',()=>showView('home')));
 
 // ---------- shared order state ----------
 function requestKey(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');}
@@ -690,11 +687,12 @@ function route() {
   document.body.classList.toggle('admin-mode', isAdmin);
   document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
   if (isAdmin) {
-    ['chat', 'form', 'shipments'].forEach((v) => document.getElementById('view-' + v).classList.add('hidden'));
+    Object.keys(customerRoutes).forEach((v) => document.getElementById('view-' + v).classList.add('hidden'));
+    document.body.classList.remove('home-mode');
     hide(document.getElementById('flowCard'));
     initAdmin();
   } else {
-    showView('chat');
+    showView(Object.keys(customerRoutes).find(v=>customerRoutes[v]===hashRoute)||'home',{navigate:false});
   }
 }
 window.addEventListener('hashchange', route);
@@ -800,6 +798,17 @@ api('/api/health').then(h => {
 }).catch(() => {});
 async function loadPendingOrders() {
   if(location.hash.startsWith('#/admin'))return;
-  try{await sessionReady;const r=await api('/api/orders');if(!r.orders.length)return;const button=document.createElement('button');button.className='secondary';button.textContent='متابعة طلباتي السابقة ('+r.orders.length+')';button.addEventListener('click',()=>showView('shipments'));document.getElementById('view-chat').prepend(button);const returning=new URLSearchParams(location.search).get('order');if(returning&&r.orders.some(o=>o.id===returning)){try{await api('/api/orders/'+encodeURIComponent(returning)+'/sync',{method:'POST',body:'{}'});}catch{}showView('shipments');}}catch{}
+  try{
+    await sessionReady;
+    const r=await api('/api/orders');
+    if(location.hash.startsWith('#/admin'))return;
+    if(r.total)document.getElementById('homeOrdersNote').textContent='لديك '+r.total+' طلب في هذا المتصفح. يمكنك متابعة الدفع والشحن من طلباتي.';
+    const returning=new URLSearchParams(location.search).get('order');
+    if(returning){
+      // Fetch the owned order directly, including orders outside the first history page.
+      try{await api('/api/orders/'+encodeURIComponent(returning));await api('/api/orders/'+encodeURIComponent(returning)+'/sync',{method:'POST',body:'{}'});}catch{}
+      if(!location.hash.startsWith('#/admin'))showView('shipments');
+    }else if(location.hash===customerRoutes.shipments)loadShipments();
+  }catch{}
 }
 loadPendingOrders();

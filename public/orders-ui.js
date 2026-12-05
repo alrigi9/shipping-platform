@@ -46,7 +46,7 @@ function orderCard(order,isAdmin=false){
   if(!isAdmin){
     if(info.actions.canPay)action(actions,info.paymentState==='failed'?'إعادة الدفع على الفاتورة نفسها':'إكمال الدفع',()=>customerPay(order));
     if(info.actions.canRenew)action(actions,'محاولة دفع جديدة لنفس الطلب',()=>customerPay(order,true));
-    if(order.state==='created')action(actions,'اختيار الشركة والدفع',async()=>{adoptOrder(order);const rates=await api('/api/couriers',{method:'POST',body:JSON.stringify({orderId:order.id})});state.couriers=rates.couriers;showView('chat');chatShowCouriers();});
+    if(order.state==='created')action(actions,'اختيار الشركة والدفع',async()=>{adoptOrder(order);const rates=await api('/api/couriers',{method:'POST',body:JSON.stringify({orderId:order.id})});state.couriers=rates.couriers;showView('form');renderCouriers();show(document.getElementById('flowCard'));document.getElementById('flowCard').scrollIntoView({behavior:'smooth'});});
     if(info.actions.canRetryCreation)action(actions,'إعادة تجهيز نفس الطلب',async()=>{await api(prefix+encodeURIComponent(order.id)+'/retry-creation',{method:'POST',body:'{}'});await refresh();});
     action(actions,'شحنة جديدة مستقلة بنفس البيانات',async()=>{if(!confirm('سيُنشأ طلب جديد برقم مستقل ويحتاج دفعًا جديدًا. للطلب الحالي استخدم متابعة أو إعادة المحاولة.'))return;resetFlow();showView('form');await createOrderAndShowCouriers(d,document.getElementById('webError'),false);});
     if(order.result)appendWaybillLinks(card,order.result);
