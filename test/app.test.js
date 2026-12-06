@@ -384,7 +384,15 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal((await request('/api/ship',{orderId:id2,courierPartnerId:7,gateway:'moyasar',paymentId:secondPay.id},h2)).status,409);
     assert.equal((await request('/api/orders/'+id,undefined,h2)).status,404);
     assert.equal((await request('/api/orders/'+id+'/label',undefined,h2)).status,404);
-    assert.equal((await request('/api/orders/'+id+'/label',undefined,headers)).status,409,'unverified label branding blocks customer download');
+    const label = require('../server/label'), originalDownload = label.download;
+    const fixturePdf = Buffer.from('%PDF-1.4\nfixture waybill');
+    label.download = async () => fixturePdf;
+    try {
+      const printed = await request('/api/orders/'+id+'/label',undefined,headers);
+      assert.equal(printed.status,200,'the owner can download the issued label without a branding hold');
+      assert.match(printed.headers.get('content-type'),/application\/pdf/);
+      assert.deepEqual(Buffer.from(await printed.arrayBuffer()),fixturePdf);
+    } finally { label.download = originalDownload; }
     assert.match(privateList.shipments[0].aws_label,/^\/api\/orders\/.+\/label$/);
     assert.equal(privateList.shipments[0].tracking_url,'');
     assert.equal(q.basePriceSar,undefined);assert.equal(q.feePolicy,undefined);

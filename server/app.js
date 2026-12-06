@@ -228,6 +228,8 @@ app.get('/api/admin/overview', asyncH(async (req, res) => {
 }));
 
 // ---------- static frontend (public site — NO admin link anywhere here) ----------
+// Friendly entry point; the existing admin route still enforces authentication.
+app.get('/admin', (req, res) => res.redirect(302, '/#/admin'));
 app.use(express.static(path.join(__dirname, '..', 'public'),{setHeaders:(res,file)=>{if(/\.(html|js|css)$/.test(file))res.set('Cache-Control','no-cache, max-age=0, must-revalidate');}}));
 app.use('/api', (req,res)=>res.status(404).json({ok:false,error:'المسار غير موجود.'}));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
