@@ -72,6 +72,7 @@ test('Torod catalogs use get-all routes and load every page before caching', () 
     const json=data=>new Response(JSON.stringify({status:true,data}),{headers:{'Content-Type':'application/json'}});
     global.fetch=async(url)=>{const u=new URL(url);calls.push(u.pathname+u.search);const page=Number(u.searchParams.get('page'));
       if(u.pathname==='/en/api/token')return json({bearer_token:'catalog-fixture'});
+      if(u.pathname==='/en/api/get-all/countries')return json([{id:1,country_name:'Saudi Arabia',country_code:'SA'}]);
       if(u.pathname==='/en/api/get-all/regions'){assert.equal(u.searchParams.get('country_id'),'1');return json([{region_id:1,region_name_ar:'الأولى'},{region_id:2,region_name_ar:'الثانية'}]);}
       if(u.pathname==='/en/api/get-all/cities'){
         if(u.searchParams.get('region_id')==='2')return json([{id:3,city_name_ar:'الرياض'}]);
@@ -138,14 +139,22 @@ test('city list is Saudi-only: regions come from the Saudi country, foreign regi
       assert.equal(cities.find(c=>c.id===4).cities_id,44);
       assert.deepEqual(await t.getCities(99),[]);
       assert.ok(!calls.some(p=>p.includes('region_id=99')));
+      await assert.rejects(t.getDistricts(999),/داخل السعودية/);
+      assert.ok(!calls.some(p=>p.includes('/get-all/districts')));
+      const cache=require('./server/address-catalog'),db=require('./server/db').db;
+      await cache.read(t.BASE,'get-all/cities?region_id=99',async()=>[{id:999,name:'Foreign city'}]);
+      db.prepare('DELETE FROM address_catalogs WHERE namespace=? AND catalog_key=?').run(t.BASE,'get-all/regions?country_id=5');
+      const originalFetch=global.fetch;global.fetch=async()=>{throw new Error('regions unavailable');};
+      await assert.rejects(t.getCities(99),/regions unavailable/);
+      assert.deepEqual((await t.getCities()).map(c=>c.name),['الرياض','جدة','مكة']);
+      global.fetch=originalFetch;
       const count=calls.length;await t.getCities();assert.equal(calls.length,count);
       console.log('saudi-cities-pass');require('./server/db').db.close();
     })().catch(e=>{console.error(e);process.exit(1)});
   `;
   const result = execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: path.join(dir, 'saudi-test.db'), TOROD_CLIENT_ID: 'saudi-fixture', TOROD_CLIENT_SECRET: 'saudi-fixture' } });
   assert.match(result, /saudi-cities-pass/);
-  // If the countries list is unavailable, regions fall back to the historical
-  // country id 1 instead of breaking the city list.
+  // A missing country list must never cause an assumed country or foreign region lookup.
   const fallback = `
     const assert=require('node:assert/strict');let calls=[];
     const json=data=>new Response(JSON.stringify({status:true,data}),{headers:{'Content-Type':'application/json'}});
@@ -157,8 +166,10 @@ test('city list is Saudi-only: regions come from the Saudi country, foreign regi
       throw new Error('Unexpected provider route: '+u.pathname);
     };
     (async()=>{const t=require('./server/torod');
-      assert.equal(await t.getSaudiCountryId(),1);
-      assert.deepEqual((await t.getCities()).map(c=>c.name),['الرياض']);
+      await assert.rejects(t.getSaudiCountryId(),/countries unavailable/);
+      await assert.rejects(t.getCities(),/countries unavailable/);
+      await assert.rejects(t.getCities(99),/countries unavailable/);
+      assert.ok(!calls.some(p=>p.includes('/get-all/regions')||p.includes('/get-all/cities')));
       console.log('saudi-fallback-pass');require('./server/db').db.close();
     })().catch(e=>{console.error(e);process.exit(1)});
   `;
@@ -397,6 +408,7 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     calls.push({ path: u.pathname, fields });
     if (u.hostname === 'demo.stage.torod.co') {
       if(u.pathname.endsWith('/get-wallet-balance')){if(walletUnavailable)throw new Error('wallet fixture unavailable');return response({data:{wallet_balance:walletBalance}});}
+      if (u.pathname.endsWith('/get-all/countries')) return response({data:[{id:1,country_name:'Saudi Arabia',country_code:'SA'}]});
       if (u.pathname.endsWith('/get-all/regions')) return response({ data: [{ region_id: 1, region_name_ar: 'Region' }] });
       if (u.pathname.endsWith('/get-all/cities')) return response({ data: [{ id: 3, city_name_ar: 'Riyadh' }, { id: 4, city_name_ar: 'Jeddah' }] });
       if (u.pathname.endsWith('/get-all/districts')) return response({ data: [{ id: 1, name_ar: 'District A' }, { id: 2, name_ar: 'District B' }] });
@@ -621,6 +633,7 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     if(u.hostname==='demo.stage.torod.co'){
       if(u.pathname.endsWith('/get-wallet-balance'))return json({data:{wallet_balance:walletBalance}});
       if(u.pathname.endsWith('/token'))return json({data:{bearer_token:'lifecycle-fixture'}});
+      if(u.pathname.endsWith('/get-all/countries'))return json({data:[{id:1,country_name:'Saudi Arabia',country_code:'SA'}]});
       if(u.pathname.endsWith('/get-all/regions'))return json({data:[{region_id:1,region_name_ar:'Region'}]});
       if(u.pathname.endsWith('/get-all/cities'))return json({data:[{id:3,city_name_ar:'Riyadh'},{id:4,city_name_ar:'Jeddah'}]});
       if(u.pathname.endsWith('/get-all/districts'))return json({data:[{id:1,name_ar:'District A'},{id:2,name_ar:'District B'}]});
@@ -1176,6 +1189,7 @@ test('embedded Moyasar payment via Payment Intents pays and ships without a host
     if (u.hostname === 'demo.stage.torod.co') {
       if (u.pathname.endsWith('/get-wallet-balance')) return json({ data: { wallet_balance: 10000 } });
       if (u.pathname.endsWith('/token')) return json({ data: { bearer_token: 'intent-fixture' } });
+      if (u.pathname.endsWith('/get-all/countries')) return json({data:[{id:1,country_name:'Saudi Arabia',country_code:'SA'}]});
       if (u.pathname.endsWith('/get-all/regions')) return json({ data: [{ region_id: 1, region_name_ar: 'Region' }] });
       if (u.pathname.endsWith('/get-all/cities')) return json({ data: [{ id: 3, city_name_ar: 'Riyadh' }, { id: 4, city_name_ar: 'Jeddah' }] });
       if (u.pathname.endsWith('/get-all/districts')) return json({ data: [{ id: 1, name_ar: 'District A' }, { id: 2, name_ar: 'District B' }] });

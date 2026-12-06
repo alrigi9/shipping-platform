@@ -271,15 +271,13 @@ function iso2Code(code1, code2, name) {
 // its ISO code 'SA' — never guessed. City records carry no country field
 // (Torod only links country -> region -> city), so the country is fixed
 // here, at the regions call, and every city list descends from it.
-// Falls back to 1 (the value this code has always used) if the countries
-// list is unavailable, so a provider hiccup never breaks the city list.
+// Cached provider data remains usable offline; never guess a country ID.
 async function getSaudiCountryId(options={}) {
-  try {
-    const countries = await getCountries(options);
-    const saudi = countries.find(c => String(c.code || '').toUpperCase() === 'SA');
-    if (saudi && Number.isSafeInteger(Number(saudi.id)) && Number(saudi.id) > 0) return Number(saudi.id);
-  } catch { /* keep the historical default below */ }
-  return 1;
+  const countries = await getCountries(options);
+  const matches = countries.filter(c => String(c.code || '').toUpperCase() === 'SA');
+  if(matches.length!==1||!Number.isSafeInteger(Number(matches[0].id))||Number(matches[0].id)<=0)
+    throw new Error('تعذر التحقق من دولة السعودية لدى مزود الشحن. حاول مجددًا.');
+  return Number(matches[0].id);
 }
 async function getRegions(options={}) {
   const countryId = await getSaudiCountryId(options);
@@ -291,20 +289,16 @@ async function getRegions(options={}) {
 // endpoint fail ("تعذر إكمال الطلب لدى مزود الشحن") or return another
 // city's districts. Torod's own WooCommerce plugin does the same
 // (`$id = $city['cities_id'] ?? ($city['id'] ?? '')`) and sends that id
-// as order/create `city_id`. Accept either id — saved addresses and open
-// tabs carry the local one — and resolve it through the cached city
-// list; if the list cannot be read, pass the value through unchanged so
-// a provider hiccup never makes a lookup worse than before.
+// as order/create `city_id`. Accept either ID for saved addresses, but only
+// after finding it in the Saudi catalog. Unknown IDs never reach the provider.
 async function providerCityId(cityId) {
   const n = Number(cityId);
-  if (!Number.isSafeInteger(n) || n <= 0) return n;
-  try {
-    const cities = await getCities();
-    const city = cities.find(c => Number(c.id) === n || Number(c.cities_id) === n);
-    const provider = Number(city?.cities_id);
-    if (Number.isSafeInteger(provider) && provider > 0) return provider;
-  } catch { /* fall through: return the given id unchanged */ }
-  return n;
+  if (!Number.isSafeInteger(n) || n <= 0) throw new Error('اختر مدينة داخل السعودية.');
+  const cities = await getCities();
+  const city = cities.find(c => Number(c.id) === n || Number(c.cities_id) === n);
+  const provider = Number(city?.cities_id ?? city?.id);
+  if (!city || !Number.isSafeInteger(provider) || provider <= 0) throw new Error('اختر مدينة داخل السعودية من القائمة.');
+  return provider;
 }
 // City priority order (owner request): the biggest / most-shipped-to cities
 // come first in every city list (form search, chat), the rest alphabetically.
@@ -380,13 +374,9 @@ function dedupeCities(cities) {
 }
 async function getCities(regionId,options={}) {
   if (regionId) {
-    // Saudi cities only: a region outside Saudi Arabia is never served, even
-    // from cache. If the region list itself is unavailable, serve the
-    // requested region as before rather than breaking the form.
-    try {
-      const regions = await getRegions(options);
-      if (!regions.some(r => Number(r.id) === Number(regionId))) return [];
-    } catch { /* fall through and serve the cached region below */ }
+    // Verify membership before reading even a cached regional city list.
+    const regions = await getRegions(options);
+    if (!regions.some(r => Number(r.id) === Number(regionId))) return [];
     return sortCities(dedupeCities(await catalog('get-all/cities', { region_id: regionId }, c => ({ ...c, id: c.id || c.cities_id, name: c.city_name_ar || c.name_ar || c.city_name || c.name, name_en: c.city_name || c.name_en }),options)));
   }
   // Cache key carries the Saudi scope: aggregates cached by older code (which
