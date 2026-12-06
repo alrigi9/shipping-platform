@@ -96,6 +96,142 @@ test('Torod catalogs use get-all routes and load every page before caching', () 
   assert.match(reopened,/offline-catalogs-survive-restart/);
 
 });
+test('cities are ordered by priority (Riyadh, Jeddah, …) then alphabetically', () => {
+  const { sortCities } = require('../server/torod');
+  const fixture = [
+    { id: 1, name: 'الخرج' }, { id: 2, name: 'جدة' }, { id: 3, name: 'الرياض' },
+    { id: 4, name: 'مكة' }, { id: 5, name: 'أبها' }, { id: 6, name: 'الدمام' },
+    { id: 7, name: 'تبوك' }, { id: 8, name: 'المدينة المنورة' }, { id: 9, name: 'عرعر' },
+    { id: 10, name: 'القطيف' }, { id: 12, name: 'الجبيل' }, { id: 13, name: 'سكاكا' },
+    { id: 14, name: 'رفحاء' },
+  ];
+  assert.deepEqual(sortCities(fixture).map(c => c.id), [3, 2, 4, 8, 6, 7, 5, 12, 10, 9, 1, 14, 13]);
+  // Name variants match the same priority entry: "مكة المكرمة" = Makkah,
+  // "الهفوف" = Al Ahsa, and an English name in the name field also matches.
+  assert.equal(sortCities([{ id: 1, name: 'مكة المكرمة' }, { id: 2, name: 'الرياض' }])[0].id, 2);
+  assert.equal(sortCities([{ id: 1, name: 'الهفوف' }, { id: 2, name: 'جدة' }])[0].id, 2);
+  assert.equal(sortCities([{ id: 1, name: 'Jeddah' }, { id: 2, name: 'الرياض' }])[0].id, 2);
+  assert.equal(sortCities([{ id: 1, name: 'Riyadh', name_en: 'Riyadh' }, { id: 2, name: 'جدة' }])[0].id, 1);
+});
+test('city list is Saudi-only: regions come from the Saudi country, foreign regions return nothing', () => {
+  const script = `
+    const assert=require('node:assert/strict');let calls=[];
+    const json=data=>new Response(JSON.stringify({status:true,data}),{headers:{'Content-Type':'application/json'}});
+    global.fetch=async(url)=>{const u=new URL(url);calls.push(u.pathname+u.search);
+      if(u.pathname==='/en/api/token')return json({bearer_token:'saudi-fixture'});
+      if(u.pathname==='/en/api/get-all/countries')return json([{id:5,country_name:'Saudi Arabia',country_name_ar:'السعودية',country_code:'SA',country_iso_code:'SAU',country_phone_code:'966',currency_code:'SAR'},{id:9,country_name:'United Arab Emirates',country_name_ar:'الإمارات',country_code:'AE',country_iso_code:'ARE',country_phone_code:'971',currency_code:'AED'}]);
+      if(u.pathname==='/en/api/get-all/regions'){assert.equal(u.searchParams.get('country_id'),'5');return json([{region_id:1,region_name_ar:'الرياض'},{region_id:2,region_name_ar:'مكة المكرمة'}]);}
+      if(u.pathname==='/en/api/get-all/cities'){
+        if(u.searchParams.get('region_id')==='1')return json([{id:3,cities_id:3,city_name_ar:'الرياض'},{id:4,cities_id:44,city_name_ar:'جدة'}]);
+        if(u.searchParams.get('region_id')==='2')return json([{id:5,cities_id:5,city_name_ar:'مكة'}]);
+        throw new Error('Unexpected region: '+u.searchParams.get('region_id'));
+      }
+      throw new Error('Unexpected provider route: '+u.pathname);
+    };
+    (async()=>{const t=require('./server/torod');
+      assert.equal(await t.getSaudiCountryId(),5);
+      assert.ok(!calls.some(p=>p.includes('country_id=1')));
+      const cities=await t.getCities();
+      assert.deepEqual(cities.map(c=>c.name),['الرياض','جدة','مكة']);
+      assert.equal(cities.find(c=>c.id===4).cities_id,44);
+      assert.deepEqual(await t.getCities(99),[]);
+      assert.ok(!calls.some(p=>p.includes('region_id=99')));
+      const count=calls.length;await t.getCities();assert.equal(calls.length,count);
+      console.log('saudi-cities-pass');require('./server/db').db.close();
+    })().catch(e=>{console.error(e);process.exit(1)});
+  `;
+  const result = execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: path.join(dir, 'saudi-test.db'), TOROD_CLIENT_ID: 'saudi-fixture', TOROD_CLIENT_SECRET: 'saudi-fixture' } });
+  assert.match(result, /saudi-cities-pass/);
+  // If the countries list is unavailable, regions fall back to the historical
+  // country id 1 instead of breaking the city list.
+  const fallback = `
+    const assert=require('node:assert/strict');let calls=[];
+    const json=data=>new Response(JSON.stringify({status:true,data}),{headers:{'Content-Type':'application/json'}});
+    global.fetch=async(url)=>{const u=new URL(url);calls.push(u.pathname+u.search);
+      if(u.pathname==='/en/api/token')return json({bearer_token:'saudi-fixture'});
+      if(u.pathname==='/en/api/get-all/countries')throw new Error('countries unavailable');
+      if(u.pathname==='/en/api/get-all/regions'){assert.equal(u.searchParams.get('country_id'),'1');return json([{region_id:1,region_name_ar:'الرياض'}]);}
+      if(u.pathname==='/en/api/get-all/cities')return json([{id:3,cities_id:3,city_name_ar:'الرياض'}]);
+      throw new Error('Unexpected provider route: '+u.pathname);
+    };
+    (async()=>{const t=require('./server/torod');
+      assert.equal(await t.getSaudiCountryId(),1);
+      assert.deepEqual((await t.getCities()).map(c=>c.name),['الرياض']);
+      console.log('saudi-fallback-pass');require('./server/db').db.close();
+    })().catch(e=>{console.error(e);process.exit(1)});
+  `;
+  const fallbackResult = execFileSync(process.execPath, ['-e', fallback], { encoding: 'utf8', env: { ...process.env, DB_PATH: path.join(dir, 'saudi-fallback-test.db'), TOROD_CLIENT_ID: 'saudi-fixture', TOROD_CLIENT_SECRET: 'saudi-fixture' } });
+  assert.match(fallbackResult, /saudi-fallback-pass/);
+});
+test('duplicate city rows collapse to one per name, keeping the live provider id', () => {
+  const { dedupeCities } = require('../server/torod');
+  // Live-verified duplicates: المستجدة 749 fails while 2541 works; مليح
+  // works via provider id 3564, which belongs to the largest-id row 3563.
+  const fixture = [
+    { id: 749, cities_id: 749, name: 'المستجدة' },
+    { id: 2541, cities_id: 2541, name: 'المستجدة' },
+    { id: 307, cities_id: 307, name: 'مليح' },
+    { id: 3240, cities_id: 3240, name: 'مليح' },
+    { id: 3563, cities_id: 3564, name: 'مليح' },
+    { id: 2373, cities_id: 2373, name: 'عينونة' },
+    { id: 2376, cities_id: 2376, name: 'عينونة' },
+    { id: 3, cities_id: 3, name: 'الرياض' },
+  ];
+  const kept = dedupeCities(fixture);
+  assert.deepEqual(kept.map(c => c.id), [2541, 3563, 2376, 3]);
+  assert.equal(kept.find(c => c.name === 'مليح').cities_id, 3564);
+  // Both ids survive on the kept row.
+  assert.equal(kept.find(c => c.id === 3563).cities_id, 3564);
+  // Name variants with diacritics collapse; distinct names survive.
+  assert.equal(dedupeCities([{ id: 1, name: 'مكة' }, { id: 2, name: 'مكّة' }, { id: 3, name: 'جدة' }]).length, 2);
+  // Equal provider ids keep the first row.
+  assert.equal(dedupeCities([{ id: 1, cities_id: 9, name: 'جدة' }, { id: 2, cities_id: 9, name: 'جدة' }])[0].id, 1);
+});
+test('districts, orders, pickup addresses and quotes send the provider city id (cities_id)', () => {
+  const script = `
+    const assert=require('node:assert/strict');let calls=[];let orderFields=null,pickupFields=null,quoteFields=null;
+    const json=data=>new Response(JSON.stringify({status:true,data}),{headers:{'Content-Type':'application/json'}});
+    global.fetch=async(url,opts={})=>{const u=new URL(url);calls.push(u.pathname+u.search);
+      const fields=opts.body instanceof FormData?Object.fromEntries(opts.body):{};
+      if(u.pathname==='/en/api/token')return json({bearer_token:'provider-fixture'});
+      if(u.pathname==='/en/api/get-all/countries')return json([{id:5,country_name:'Saudi Arabia',country_code:'SA',country_iso_code:'SAU'}]);
+      if(u.pathname==='/en/api/get-all/regions'){assert.equal(u.searchParams.get('country_id'),'5');return json([{region_id:1,region_name_ar:'تبوك'}]);}
+      if(u.pathname==='/en/api/get-all/cities')return json([{id:5476,cities_id:5218,city_name_ar:'نيوم'},{id:3563,cities_id:3564,city_name_ar:'مليح'},{id:3,cities_id:3,city_name_ar:'الرياض'},{id:749,cities_id:749,city_name_ar:'المستجدة'},{id:2541,cities_id:2541,city_name_ar:'المستجدة'}]);
+      if(u.pathname==='/en/api/get-all/districts'){
+        if(u.searchParams.get('cities_id')==='5218')return json([{id:1,name_ar:'حي نيوم'}]);
+        if(u.searchParams.get('cities_id')==='3564')return json([{id:2,name_ar:'حي مليح'}]);
+        return new Response(JSON.stringify({status:false,message:'The address is not valid'}),{status:406,headers:{'Content-Type':'application/json'}});
+      }
+      if(u.pathname==='/en/api/create/address'){pickupFields=fields;return json({warehouse:fields.warehouse});}
+      if(u.pathname==='/en/api/order/create'){orderFields=fields;return json({order_id:'9001'});}
+      if(u.pathname==='/en/api/courier/partners/list'){quoteFields=fields;return json([{id:7,name:'SMSA',rate:20,approximate_delivery_time:'2 days'}]);}
+      throw new Error('Unexpected provider route: '+u.pathname);
+    };
+    (async()=>{const t=require('./server/torod');
+      // Dedupe runs inside getCities: one المستجدة row, the live one (2541).
+      const cities=await t.getCities();
+      assert.equal(cities.filter(c=>c.name==='المستجدة').length,1);
+      assert.equal(cities.find(c=>c.name==='المستجدة').id,2541);
+      // The provider never sees the local id: Neom 5476 -> 5218, مليح 3563 -> 3564.
+      const neom=await t.getDistricts(5476);assert.deepEqual(neom.map(d=>d.name),['حي نيوم']);
+      const mulayh=await t.getDistricts(3563);assert.deepEqual(mulayh.map(d=>d.name),['حي مليح']);
+      assert.ok(!calls.some(p=>p.includes('cities_id=5476')||p.includes('cities_id=3563')));
+      assert.ok(calls.some(p=>p.includes('cities_id=5218')));
+      // A provider id passed directly also works (old tabs / future clients).
+      assert.deepEqual((await t.getDistricts(5218)).map(d=>d.name),['حي نيوم']);
+      // Order creation, pickup addresses and quotes send the provider id too.
+      const order=await t.createOrder({recipientName:'R',recipientPhone:'0500000001',itemDescription:'x',orderTotal:100,weightKg:1,noOfBox:1,address:'street',cityId:5476,districtId:1});
+      assert.equal(order.orderId,'9001');assert.equal(orderFields.city_id,'5218');assert.equal(orderFields.district_id,'1');
+      await t.createPickupAddress({name:'S',phone:'0500000002',cityId:3563,districtId:2,city:'مليح',district:'حي مليح',address:'street'});
+      assert.equal(pickupFields.city_id,'3564');
+      const quotes=await t.quoteWithoutOrder({warehouse:'WH1',cityId:5476,weight:1,orderTotal:100,boxes:1});
+      assert.equal(quotes.length,1);assert.equal(quoteFields.customer_city_id,'5218');
+      console.log('provider-city-id-pass');require('./server/db').db.close();
+    })().catch(e=>{console.error(e);process.exit(1)});
+  `;
+  const result = execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: path.join(dir, 'provider-city-test.db'), TOROD_CLIENT_ID: 'provider-fixture', TOROD_CLIENT_SECRET: 'provider-fixture' } });
+  assert.match(result, /provider-city-id-pass/);
+});
 test('short admin passwords are rejected without creating an account or session', async () => {
   for (const password of ['', '12345']) {
     const response = await request('/api/admin/setup', { password,setupToken:process.env.ADMIN_SETUP_TOKEN });
