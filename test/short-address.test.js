@@ -61,6 +61,8 @@ global.fetch = async (url, opts = {}) => {
     }
     calls.push('lookup:' + code);
     if (code === 'RRRD2929') return Response.json({ status: true, data: ADDRESS });
+    if (code === 'MKGA2656') return Response.json({status:true,data:{...REAL_ADDRESS,city_data:{...REAL_ADDRESS.city_data,city_name_ar:'اسم مختلف',city_name:'Different'},district_data:{...REAL_ADDRESS.district_data,name_ar:'اسم مختلف',name_en:'Different'}}});
+    if (code === 'MKGA2657') return Response.json({status:true,data:{...REAL_ADDRESS,country_data:{country_code:'AE',country_name:'United Arab Emirates'}}});
     if (code === 'MKGA2655') return Response.json({ status: true, data: REAL_ADDRESS });
     if (code === 'QQQQ2222') return Response.json({ status: true, data: { address: '1 Nowhere St - No District NOWHERE 00000 - 1111', district_data: { id: 999, district_id: 999, name_ar: 'حي غير موجود', name_en: 'No District' }, city_data: { id: 7777, cities_id: 7777, city_name: 'Nowhere City', city_name_ar: 'مدينة غير موجودة' }, postal_code: '00000', short_address: 'QQQQ2222' } });
     if (code === 'SSSS1111') return Response.json({ status: true, data: { building_number: '100', street_name: 'شارع الملك فهد', district_name: 'حي الأمل', city_name: 'الرياض', postal_code: '12211', additional_number: '3333' } });
@@ -121,15 +123,24 @@ test('real Torod shape (city_data/district_data + single address line) maps full
   assert.equal(body.debug, undefined, 'the temporary debug echo is gone');
 });
 
-test('unmatched names fall back to Torod ids from *_data', async () => {
+test('lookup IDs absent from the Saudi shipping catalog remain unmatched', async () => {
   const res = await req('/api/address/lookup?code=QQQQ2222');
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.deepEqual(body.city, { id: 7777, name: 'مدينة غير موجودة' });
-  assert.deepEqual(body.district, { id: 999, name: 'حي غير موجود' });
+  assert.equal(body.city, null);
+  assert.equal(body.district, null);
   assert.match(body.address, /1 Nowhere St/);
   assert.equal(body.postalCode, '00000');
-  assert.equal(body.matched, true);
+  assert.equal(body.matched, false);
+  assert.deepEqual(body.unmatched, ['city','district']);
+});
+
+test('catalog IDs resolve a changed provider spelling to valid local selections',async()=>{
+ const body=await (await req('/api/address/lookup?code=MKGA2656')).json();
+ assert.deepEqual(body.city,{id:2119,name:'خليص'});assert.deepEqual(body.district,{id:868,name:'حي السلام'});assert.equal(body.matched,true);
+});
+test('non-Saudi lookup cannot be accepted through overlapping city IDs',async()=>{
+ const response=await req('/api/address/lookup?code=MKGA2657');assert.equal(response.status,400);assert.match((await response.json()).error,/داخل السعودية/);
 });
 
 test('unknown short code returns a clear Arabic error', async () => {

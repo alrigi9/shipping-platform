@@ -731,17 +731,18 @@ async function loadFormCities() {
 }
 async function loadFormDistricts(cityId, target='districtSelect') {
   const sel=document.getElementById(target),status=document.querySelector('[data-district-status="'+target+'"]'),retry=document.querySelector('[data-district-retry="'+target+'"]'),control=districtSearches[target];
+  const requestId=String((Number(sel.dataset.requestId)||0)+1);sel.dataset.requestId=requestId;
   sel.dataset.cityId=String(cityId);sel.disabled=true;hide(retry);status.textContent='';
   fillOptions(sel,[],cityId?'جاري تحميل الأحياء…':'اختر المدينة أولًا');
   if(!cityId){control.waiting();return;}
   control.loading();
   try {
     const r=await api('/api/districts?city_id='+cityId);
-    if(sel.dataset.cityId!==String(cityId))return;
+    if(sel.dataset.cityId!==String(cityId)||sel.dataset.requestId!==requestId)return;
     if(!Array.isArray(r.data)||!r.data.length){fillOptions(sel,[],'لا توجد أحياء متاحة');control.failed();status.textContent='لا توجد أحياء متاحة لهذه المدينة حاليًا.';show(retry);return;}
     fillOptions(sel,r.data,'اختر الحي');sel.disabled=false;control.set(r.data);
   } catch(e) {
-    if(sel.dataset.cityId!==String(cityId))return;
+    if(sel.dataset.cityId!==String(cityId)||sel.dataset.requestId!==requestId)return;
     fillOptions(sel,[],'تعذر تحميل الأحياء');control.failed();status.textContent='تعذر تحميل الأحياء. أعد المحاولة.';show(retry);
   }
 }
@@ -760,44 +761,62 @@ const shortAddressTargets = {
   sender: { code: 'senderShortAddress', status: 'senderShortStatus', citySelect: 'senderCitySelect', citySearch: 'senderCitySearch', districtSelect: 'senderDistrictSelect', districtSearch: 'senderDistrictSearch', address: 'senderAddress' },
   recipient: { code: 'shortAddress', status: 'shortAddressStatus', citySelect: 'citySelect', citySearch: 'citySearch', districtSelect: 'districtSelect', districtSearch: 'districtSearch', address: 'recipientAddress' },
 };
-async function setFormCity(t, city) {
-  const sel = document.getElementById(t.citySelect), input = document.getElementById(t.citySearch);
-  if (sel.options.length <= 1) await loadFormCities();
-  const opt = [...sel.options].find(o => Number(o.value) === Number(city.id));
-  if (!opt) return false;
-  sel.value = String(city.id); input.value = city.name; input.setCustomValidity('');
-  await loadFormDistricts(Number(city.id), t.districtSelect);
-  return true;
-}
-function setFormDistrict(t, district) {
-  const sel = document.getElementById(t.districtSelect), input = document.getElementById(t.districtSearch);
-  const opt = [...sel.options].find(o => Number(o.value) === Number(district.id));
-  if (!opt) return false;
-  sel.value = String(district.id); input.value = district.name; input.setCustomValidity('');
-  return true;
-}
+const shortAddressRequests = {};
 async function applyShortAddress(side) {
-  const t = shortAddressTargets[side];
-  const codeInput = document.getElementById(t.code), status = document.getElementById(t.status);
-  const code = normalizeShortAddress(codeInput.value);
-  if (!code) { status.textContent = ''; return; }
-  if (!SHORT_ADDRESS_RE.test(code)) { status.textContent = 'العنوان المختصر 4 أحرف ثم 4 أرقام، مثال: RRRD2929.'; return; }
-  status.textContent = 'جاري جلب العنوان من طرود…';
+  const t=shortAddressTargets[side],codeInput=document.getElementById(t.code),status=document.getElementById(t.status);
+  const button=document.getElementById(side==='sender'?'senderShortFetch':'shortFetch'),code=normalizeShortAddress(codeInput.value);
+  if(!code){status.textContent='';return;}
+  if(!SHORT_ADDRESS_RE.test(code)){status.textContent='العنوان المختصر 4 أحرف ثم 4 أرقام، مثال: RRRD2929.';return;}
+  if(shortAddressRequests[side]?.code===code)return;
+  const request={code};shortAddressRequests[side]=request;
+  const current=()=>shortAddressRequests[side]===request&&normalizeShortAddress(codeInput.value)===code;
+  button.disabled=true;button.setAttribute('aria-busy','true');status.textContent='جاري جلب العنوان من طرود…';
   try {
-    const r = await api('/api/address/lookup?code=' + encodeURIComponent(code));
-    let filled = false;
-    if (r.city && await setFormCity(t, r.city)) filled = true;
-    if (r.district && setFormDistrict(t, r.district)) filled = true;
-    if (r.address) { document.getElementById(t.address).value = r.address; filled = true; }
-    if (!filled) { status.textContent = 'تعذر تعبئة العنوان من الرمز — أدخل العنوان يدويًا.'; return; }
-    if (r.matched) { status.textContent = 'تم جلب العنوان من طرود — راجعه وعدّل أي شي قبل الإرسال.'; return; }
-    const missing = [...(r.unmatched.includes('city') ? ['المدينة'] : []), ...(r.unmatched.includes('district') ? ['الحي'] : [])];
-    status.textContent = 'تم جلب العنوان، بس اختر ' + missing.join(' و') + ' من القائمة لأنها ما تطابقت.';
-  } catch (e) { status.textContent = e.message; }
+    const r=await api('/api/address/lookup?code='+encodeURIComponent(code));
+    if(!current())return;
+    // Finish reads before replacing any field, and use only catalog-backed IDs.
+    if(formCitiesRequest)await formCitiesRequest;
+    if(!current())return;
+    const citySelect=document.getElementById(t.citySelect),cityInput=document.getElementById(t.citySearch);
+    let cities=null;
+    if(r.city&&![...citySelect.options].some(o=>o.value===String(r.city.id))){cities=(await api('/api/cities')).data;if(!current())return;}
+    const cityOptions=cities||[...citySelect.options].filter(o=>o.value).map(o=>({id:o.value,name:o.textContent}));
+    const city=r.city&&cityOptions.find(c=>String(c.id)===String(r.city.id));
+    const districts=city?(await api('/api/districts?city_id='+encodeURIComponent(city.id))).data:[];
+    if(!current())return;
+    const district=city&&r.district&&districts.find(d=>String(d.id)===String(r.district.id));
+    const districtSelect=document.getElementById(t.districtSelect),districtInput=document.getElementById(t.districtSearch);
+    // Retire an older manual-city request, including one for the same city.
+    districtSelect.dataset.requestId=String((Number(districtSelect.dataset.requestId)||0)+1);
+    districtSelect.dataset.cityId=city?String(city.id):'';
+    if(cities){fillOptions(citySelect,cities,'اختر المدينة');citySelect.disabled=false;citySearches.find(c=>c.input===cityInput).set(cities);}
+    citySelect.value=city?String(city.id):'';cityInput.value=city?city.name:(r.cityName||'');cityInput.setCustomValidity(city?'':cityLabels.pick);
+    fillOptions(districtSelect,districts,city?'اختر الحي':'اختر المدينة أولًا');districtSelect.disabled=!city;
+    const control=districtSearches[t.districtSelect];
+    if(city){control.set(districts);districtSelect.value=district?String(district.id):'';districtInput.value=district?district.name:(r.districtName||'');districtInput.setCustomValidity(district?'':districtLabels.pick);}
+    else control.waiting();
+    document.querySelector('[data-district-status="'+t.districtSelect+'"]').textContent='';hide(document.querySelector('[data-district-retry="'+t.districtSelect+'"]'));
+    const address=document.getElementById(t.address);address.value=r.address||'';codeInput.value=code;
+    // Invalidate the saved-address shortcut and update the form draft, just like a manual edit.
+    delete shortAddressRequests[side];button.disabled=false;button.removeAttribute('aria-busy');
+    address.dispatchEvent(new Event('input',{bubbles:true}));
+    const missing=[!city&&'المدينة',!district&&'الحي',!r.address&&'العنوان التفصيلي'].filter(Boolean);
+    status.textContent=missing.length?'تم جلب بيانات العنوان؛ أكمل '+missing.join(' و')+' من الحقول أدناه.':'تم تحديث المدينة والحي والعنوان من طرود، واستبدال الاختيارات السابقة. راجع البيانات ثم احفظ العنوان.';
+  }catch(e){if(current())status.textContent=e.message;}
+  finally{if(shortAddressRequests[side]===request){delete shortAddressRequests[side];button.disabled=false;button.removeAttribute('aria-busy');}}
+}
+function cancelShortAddressLookup(side) {
+  if(!shortAddressRequests[side])return;
+  delete shortAddressRequests[side];
+  const button=document.getElementById(side==='sender'?'senderShortFetch':'shortFetch');button.disabled=false;button.removeAttribute('aria-busy');
+  document.getElementById(shortAddressTargets[side].status).textContent='تغيّرت البيانات أثناء الجلب؛ اضغط جلب العنوان لتطبيق الرمز الحالي.';
 }
 document.getElementById('senderShortFetch').addEventListener('click', () => applyShortAddress('sender'));
 document.getElementById('shortFetch').addEventListener('click', () => applyShortAddress('recipient'));
+document.getElementById('savedSender').addEventListener('change',()=>cancelShortAddressLookup('sender'));
 for (const [side, t] of Object.entries(shortAddressTargets)) {
+  for(const id of [t.code,t.citySearch,t.districtSearch,t.address])document.getElementById(id).addEventListener('input',()=>cancelShortAddressLookup(side));
+  document.getElementById(t.citySelect).addEventListener('change',()=>cancelShortAddressLookup(side));
   document.getElementById(t.code).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyShortAddress(side); } });
 }
 // Fetch address catalogs only when a shipment form is requested, not on admin load.

@@ -445,11 +445,12 @@ function nameKeys(value) {
 function matchCatalogName(name, items) {
   const want = nameKeys(name);
   if (!want.length) return null;
-  return (items || []).find(item => [item?.name, item?.name_en, item?.city_name_ar, item?.city_name, item?.name_ar, item?.title].some(v => {
+  const matches=(items || []).filter(item => [item?.name, item?.name_en, item?.city_name_ar, item?.city_name, item?.name_ar, item?.title].some(v => {
     if (!v) return false;
     const have = nameKeys(v);
     return have.some(h => want.includes(h));
-  })) || null;
+  }));
+  return matches.length===1?matches[0]:null;
 }
 // Torod's real get-address-details shape, confirmed live with MKGA2655:
 // the street address is a single line — "<building> <street> - <district>
@@ -523,33 +524,24 @@ async function lookupShortAddress(code) {
   const address = parts.join('، ') || fullAddress;
   const unmatched = [];
   let city = null, district = null;
-  let cityById = false;
-  if (cityName) {
-    const found = matchCatalogName(cityName, await getCities());
-    if (found) city = { id: Number(found.id), name: found.name };
-    else if (cityData && (cityData.id || cityData.cities_id)) {
-      // Torod's own id for the city; the name still could not be matched
-      // in our catalog, but the id is valid for the shipment.
-      city = { id: Number(cityData.id ?? cityData.cities_id), name: pickField(cityData, 'city_name_ar', 'city_name') || cityName };
-      cityById = true;
-    } else unmatched.push('city');
-  } else unmatched.push('city');
-  if (districtName && city) {
-    if (cityById) {
-      // No catalog row for this city, so its districts cannot be listed
-      // (the provider id lookup is fail-closed); trust Torod's own
-      // district id instead of failing the whole lookup.
-      if (districtData && (districtData.id || districtData.district_id)) {
-        district = { id: Number(districtData.id ?? districtData.district_id), name: pickField(districtData, 'name_ar', 'name_en') || districtName };
-      } else unmatched.push('district');
-    } else {
-      const found = matchCatalogName(districtName, await getDistricts(city.id));
-      if (found) district = { id: Number(found.id), name: found.name };
-      else if (districtData && (districtData.id || districtData.district_id)) {
-        district = { id: Number(districtData.id ?? districtData.district_id), name: pickField(districtData, 'name_ar', 'name_en') || districtName };
-      } else unmatched.push('district');
-    }
-  } else if (districtName) unmatched.push('district');
+  // A lookup ID is not automatically a selectable shipping ID. Resolve it
+  // against the Saudi catalog and the districts of that exact city.
+  const country=raw.country_data;
+  if(country&&iso2Code(country.country_code,country.country_iso_code,country.country_name)&&iso2Code(country.country_code,country.country_iso_code,country.country_name)!=='SA'){
+    const error=new Error('الشحن متاح للعناوين داخل السعودية فقط.');error.status=400;throw error;
+  }
+  const cities=await getCities();
+  const matchId=(items,ids,fields)=>{
+    for(const id of ids){if(!Number.isSafeInteger(Number(id))||Number(id)<=0)continue;const matches=items.filter(item=>fields.some(field=>Number(item[field])===Number(id)));if(matches.length===1)return matches[0];}
+    return null;
+  };
+  const foundCity=matchId(cities,[cityData?.cities_id,cityData?.id],['id','cities_id'])||matchCatalogName(cityName,cities);
+  if(foundCity)city={id:Number(foundCity.id),name:foundCity.name};else unmatched.push('city');
+  if(city){
+    const districts=await getDistricts(city.id);
+    const found=matchId(districts,[districtData?.id,districtData?.district_id],['id','district_id'])||matchCatalogName(districtName,districts);
+    if(found)district={id:Number(found.id),name:found.name};else unmatched.push('district');
+  }else unmatched.push('district');
   return { shortAddress: short, city, district, cityName, districtName, address, postalCode, matched: unmatched.length === 0, unmatched };
 }
 
