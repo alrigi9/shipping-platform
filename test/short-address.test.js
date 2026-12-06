@@ -21,9 +21,13 @@ process.env.TOROD_CLIENT_SECRET = 'short-address-fixture';
 
 const realFetch = global.fetch;
 const calls = [];
-// Saudi Post field names (PascalCase), as Torod's get-address-details is
-// expected to return them; one fixture also covers the snake_case shape.
+// Saudi Post field names (PascalCase), as Torod's get-address-details was
+// first expected to return them; one fixture also covers the snake_case
+// shape. The REAL shape was confirmed live with MKGA2655 on 2026-12-06:
+// city/district arrive as nested *_data objects and the street address is
+// a single "address" line — that fixture is MKGA2655 below.
 const ADDRESS = { BuildingNumber: '8228', Street: 'King Abdulaziz Road', District: 'Al Amal', City: 'Riyadh', PostCode: '12643', AdditionalNumber: '2121', RegionName: 'Ar Riyadh' };
+const REAL_ADDRESS = { address: '2655 Al Qadi Al Ishbili - As Salam Dist. KHULAYS 25534 - 6938', latitude: 22.1032974, longitude: 39.3170053, district_data: { id: 868, district_id: 10201105006, name_ar: 'حي السلام', name_en: 'As Salam Dist.' }, city_data: { id: 2119, cities_id: 2119, city_name: 'Khulays', city_name_ar: 'خليص' }, region_data: { region_id: 2, region_name: 'Makkah', region_name_ar: 'منطقة مكة المكرمة' }, country_data: { id: 1, country_name: 'Saudi Arabia', country_name_ar: 'السعودية', country_code: 'SA', country_phone_code: '966', currency_code: 'SAR' }, postal_code: '25534', short_address: 'MKGA2655', national_address_id: '2553426556938' };
 global.fetch = async (url, opts = {}) => {
   const u = new URL(url);
   if (u.hostname === '127.0.0.1') return realFetch(url, opts);
@@ -34,13 +38,17 @@ global.fetch = async (url, opts = {}) => {
   if (u.pathname === '/en/api/get-all/cities') {
     const data = u.searchParams.get('region_id') === '1'
       ? [{ id: 3, city_name_ar: 'الرياض', city_name: 'Riyadh' }, { id: 4, city_name_ar: 'جدة', city_name: 'Jeddah' }]
-      : [];
+      : u.searchParams.get('region_id') === '2'
+        ? [{ id: 2119, city_name_ar: 'خليص', city_name: 'Khulays' }]
+        : [];
     return Response.json({ status: true, data });
   }
   if (u.pathname === '/en/api/get-all/districts') {
     const data = u.searchParams.get('cities_id') === '3'
       ? [{ id: 1, name_ar: 'حي الأمل', name_en: 'Al Amal' }, { id: 2, name_ar: 'حي العليا', name_en: 'Al Olaya' }]
-      : [];
+      : u.searchParams.get('cities_id') === '2119'
+        ? [{ id: 868, name_ar: 'حي السلام', name_en: 'As Salam Dist.' }]
+        : [];
     return Response.json({ status: true, data });
   }
   if (u.pathname === '/en/api/get-address-details') {
@@ -53,6 +61,8 @@ global.fetch = async (url, opts = {}) => {
     }
     calls.push('lookup:' + code);
     if (code === 'RRRD2929') return Response.json({ status: true, data: ADDRESS });
+    if (code === 'MKGA2655') return Response.json({ status: true, data: REAL_ADDRESS });
+    if (code === 'QQQQ2222') return Response.json({ status: true, data: { address: '1 Nowhere St - No District NOWHERE 00000 - 1111', district_data: { id: 999, district_id: 999, name_ar: 'حي غير موجود', name_en: 'No District' }, city_data: { id: 7777, cities_id: 7777, city_name: 'Nowhere City', city_name_ar: 'مدينة غير موجودة' }, postal_code: '00000', short_address: 'QQQQ2222' } });
     if (code === 'SSSS1111') return Response.json({ status: true, data: { building_number: '100', street_name: 'شارع الملك فهد', district_name: 'حي الأمل', city_name: 'الرياض', postal_code: '12211', additional_number: '3333' } });
     if (code === 'ZZZZ0000') return Response.json({ status: true, data: { ...ADDRESS, City: 'Nowhere', District: 'No District' } });
     return new Response(JSON.stringify({ status: false, message: 'The address is not valid' }), { status: 406, headers: { 'Content-Type': 'application/json' } });
@@ -91,6 +101,34 @@ test('snake_case response shape maps the same way', async () => {
   assert.deepEqual(body.district, { id: 1, name: 'حي الأمل' });
   assert.match(body.address, /100 شارع الملك فهد/);
   assert.equal(body.postalCode, '12211');
+  assert.equal(body.matched, true);
+});
+
+test('real Torod shape (city_data/district_data + single address line) maps fully', async () => {
+  const res = await req('/api/address/lookup?code=MKGA2655');
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.shortAddress, 'MKGA2655');
+  assert.deepEqual(body.city, { id: 2119, name: 'خليص' });
+  assert.deepEqual(body.district, { id: 868, name: 'حي السلام' });
+  assert.match(body.address, /2655 Al Qadi Al Ishbili/);
+  assert.match(body.address, /6938/);
+  assert.match(body.address, /25534/);
+  assert.equal(body.postalCode, '25534');
+  assert.equal(body.matched, true);
+  assert.deepEqual(body.unmatched, []);
+  assert.equal(body.debug, undefined, 'the temporary debug echo is gone');
+});
+
+test('unmatched names fall back to Torod ids from *_data', async () => {
+  const res = await req('/api/address/lookup?code=QQQQ2222');
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.city, { id: 7777, name: 'مدينة غير موجودة' });
+  assert.deepEqual(body.district, { id: 999, name: 'حي غير موجود' });
+  assert.match(body.address, /1 Nowhere St/);
+  assert.equal(body.postalCode, '00000');
   assert.equal(body.matched, true);
 });
 
