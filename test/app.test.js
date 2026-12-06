@@ -193,6 +193,15 @@ test('cash on delivery is rejected before contacting the shipping provider', asy
   assert.match((await response.json()).error, /الدفع مسبق فقط/);
 });
 
+test('shipment type defaults to normal and rejects unknown values', () => {
+  const { validate } = require('../server/checkout');
+  const body = { senderName: 'Sender', senderPhone: '0500000001', senderCity: 'Riyadh', senderDistrict: 'District A', senderCityId: 3, senderDistrictId: 1, senderAddress: 'Sender street 10', recipientName: 'Recipient', recipientPhone: '0500000002', city: 'Jeddah', district: 'District B', cityId: 4, districtId: 2, address: 'Recipient street 20', itemDescription: 'A parcel', orderTotal: 100, weightKg: 1, noOfBox: 1, payment: 'Prepaid' };
+  assert.equal(validate(body).shipmentType, 'normal');
+  assert.equal(validate({ ...body, shipmentType: 'cold' }).shipmentType, 'cold');
+  assert.equal(validate({ ...body, shipmentType: 'quick' }).shipmentType, 'quick');
+  assert.throws(() => validate({ ...body, shipmentType: 'express' }), /نوع الشحنة/);
+});
+
 test('wallet capacity persists, serializes commitments and retains uncertain debits', () => {
   const script = `
     const assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
@@ -285,9 +294,10 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
       senderCity: 'Riyadh', senderDistrict: 'District A', senderCityId: 3, senderDistrictId: 1, senderAddress: 'Sender street 10',
       recipientName: 'Recipient One', recipientPhone: '0500000002',
       city: 'Jeddah', district: 'District B', cityId: 4, districtId: 2, address: 'Recipient street 20',
-      itemDescription: 'A parcel', orderTotal: 100, weightKg: 1, noOfBox: 1, payment: 'Prepaid',
+      itemDescription: 'A parcel', orderTotal: 100, weightKg: 1, noOfBox: 1, shipmentType: 'cold', payment: 'Prepaid',
     };
     assert.equal((await request('/api/orders', { ...body, senderName: '' })).status, 400);
+    assert.equal((await request('/api/orders', { ...body, shipmentType: 'express' })).status, 400, 'unknown shipment types are rejected');
     assert.equal(calls.length, 0);
     walletBalance=29.99;
     assert.equal((await request('/api/orders',body)).status,409);
@@ -311,6 +321,7 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal(calls.find(c=>c.path.endsWith('/order/create')).fields.email,'info@lamha.sa');
     const stored=JSON.parse(db.prepare('SELECT details FROM customer_orders WHERE id=?').get(id).details);
     assert.equal(stored.sender.email,'info@lamha.sa');assert.equal(stored.email,'info@lamha.sa');
+    assert.equal(stored.shipmentType,'cold');
     assert.equal(pickup.phone_number, body.senderPhone);
     assert.equal(pickup.type, 'address_city');
     assert.ok(pickup.address.includes(body.senderAddress));
@@ -352,6 +363,8 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal((await request('/api/ship', shipBody, headers)).status, 200);
     assert.equal(ships, 1);
     assert.equal(calls.find(c => c.path.endsWith('/order/ship/process')).fields.warehouse, pickup.warehouse);
+    assert.ok(calls.filter(c=>c.path.endsWith('/courier/partners')).every(c=>c.fields.type==='cold'),'courier quotes use the order shipment type');
+    assert.equal(calls.find(c => c.path.endsWith('/order/ship/process')).fields.type,'cold','shipping uses the order shipment type');
     const privateList = await (await request('/api/shipments', undefined, headers)).json();
     assert.equal(privateList.shipments.length, 1);
     assert.equal(privateList.shipments[0].recipient_name, body.recipientName);
@@ -429,6 +442,31 @@ test('sender pickup, private ownership, server pricing and one-time fulfillment 
     assert.equal((await request('/api/admin/orders/'+failedDraft.orderId+'/retry-creation',{}, {'x-admin-token':adminToken})).status,409);
     const afterFailure=await (await request('/api/orders',body,headers)).json();
     assert.equal(afterFailure.orderNumber,'sh0000000005','failed attempts are reserved and never recycled');
+    // Fixed sale price: a sale rule set in Admin overrides the provider rate
+    // in fresh quotes, survives the resume path, and is what the customer
+    // pays — while the Torod cost stays the base price for profit math.
+    await request('/api/admin/couriers/7/pricing',{type:'sale',value:40},{'x-admin-token':adminToken});
+    const saleOrder=await (await request('/api/orders',body,headers)).json();
+    const saleId=saleOrder.orderId;
+    const firstSaleQuotes=await (await request('/api/couriers',{orderId:saleId},headers)).json();
+    assert.equal(firstSaleQuotes.couriers[0].priceSar,40,'a fixed sale price overrides the provider rate in fresh quotes');
+    const salePay=await (await request('/api/invoices/moyasar',{orderId:saleId,courierPartnerId:7},headers)).json();
+    assert.equal(invoices.get(salePay.id).amount,4000,'the invoice charges the fixed sale price');
+    const resumedSale=await (await request('/api/couriers',{orderId:saleId},headers)).json();
+    assert.equal(resumedSale.couriers[0].priceSar,40,'the resume path keeps the fixed sale price');
+    invoices.get(salePay.id).status='paid';
+    assert.equal((await request('/api/ship',{orderId:saleId,courierPartnerId:7,gateway:'moyasar',paymentId:salePay.id},headers)).status,200);
+    const saleFinancial=await (await request('/api/admin/shipments?search='+saleOrder.orderNumber,undefined,{'x-admin-token':adminToken})).json();
+    assert.equal(saleFinancial.shipments[0].financial.costSar,20);
+    assert.equal(saleFinancial.shipments[0].financial.saleSar,40);
+    const saleAdmin=await (await request('/api/admin/orders?search='+saleId,undefined,{'x-admin-token':adminToken})).json();
+    assert.equal(saleAdmin.orders[0].financial.costSar,20,'admin orders list shows the Torod cost');
+    assert.equal(saleAdmin.orders[0].financial.saleSar,40,'admin orders list shows the fixed sale price');
+    assert.equal(saleAdmin.orders[0].financial.profitSar,null,'unknown fees are not silently zero in the orders list');
+    assert.equal(saleAdmin.orders[0].selected.basePriceSar,20);
+    assert.equal(saleAdmin.orders[0].selected.priceSar,40);
+    // Restore the default 12% margin so later tests see the usual pricing.
+    await request('/api/admin/couriers/7/pricing',{type:'percent',value:12},{'x-admin-token':adminToken});
     assert.equal((await request('/api/admin/shipments')).status,401);
 
   } finally { global.fetch = originalFetch; }
