@@ -45,14 +45,32 @@ function fitChatPanel(){
 function openChat(){
   if(document.body.classList.contains('admin-mode'))return;
   fitChatPanel();show(chatPanel);document.body.classList.add('chat-mode');chatLauncher.setAttribute('aria-expanded','true');
+  document.body.classList.toggle('chat-expanded',chatPanel.classList.contains('is-expanded'));
   document.getElementById('chatClose').focus({preventScroll:true});
 }
 function closeChat(restoreFocus=true){
   const wasOpen=!chatPanel.classList.contains('hidden');
-  hide(chatPanel);document.body.classList.remove('chat-mode');chatLauncher.setAttribute('aria-expanded','false');
+  hide(chatPanel);document.body.classList.remove('chat-mode','chat-expanded');chatLauncher.setAttribute('aria-expanded','false');
   if(location.hash==='#/chat')history.replaceState(null,'',location.pathname+location.search+'#/');
   if(wasOpen&&restoreFocus)chatLauncher.focus({preventScroll:true});
 }
+document.getElementById('chatExpand').addEventListener('click',()=>{
+  const expanded=chatPanel.classList.toggle('is-expanded');
+  const button=document.getElementById('chatExpand');
+  const label=expanded?'تصغير المحادثة':'تكبير المحادثة لملء الشاشة';
+  button.setAttribute('aria-pressed',String(expanded));
+  button.setAttribute('aria-label',label);button.title=label;
+  chatPanel.setAttribute('aria-modal',String(expanded));
+  document.body.classList.toggle('chat-expanded',expanded);
+  fitChatPanel();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Tab'||!document.body.classList.contains('chat-expanded')||!chatPanel.contains(document.activeElement))return;
+  const controls=[...chatPanel.querySelectorAll('button,a[href],input,select,textarea,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length);
+  const first=controls[0],last=controls.at(-1);
+  if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}
+  else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}
+});
 document.getElementById('chatClose').addEventListener('click',()=>closeChat());
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!chatPanel.classList.contains('hidden')){e.preventDefault();closeChat();}});
 document.addEventListener('pointerdown',e=>{if(!chatPanel.classList.contains('hidden')&&!chatPanel.contains(e.target)&&!chatLauncher.contains(e.target))closeChat(false);});

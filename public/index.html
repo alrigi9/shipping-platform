@@ -158,7 +158,18 @@
   .chat-brand small { display:block; font-size:11px; font-weight:400; color:#cdeeda; }
   .chat-links { display:flex; gap:18px; justify-content:center; flex-shrink:0; padding:8px 0 0; font-size:13px; }
   .chat-links a { color:var(--pine); }
-  #chatClose { width:44px; height:44px; flex-shrink:0; border:0; border-radius:50%; color:#fff; background:rgba(255,255,255,.16); font-size:30px; line-height:1; cursor:pointer; }
+  .chat-controls { display:flex; flex-shrink:0; gap:6px; }
+  #chatClose, #chatExpand { width:44px; height:44px; flex-shrink:0; border:0; border-radius:50%; color:#fff; background:rgba(255,255,255,.16); font-size:30px; line-height:1; cursor:pointer; }
+  #chatExpand { display:grid; place-items:center; }
+  #chatExpand svg { width:22px; height:22px; }
+  #chatExpand .collapse-icon, .chat-panel.is-expanded #chatExpand .expand-icon { display:none; }
+  .chat-panel.is-expanded #chatExpand .collapse-icon { display:block; }
+  .chat-panel .chat-brand-mark { display:none; }
+  .chat-panel .chat-brand h2 { font-size:15px; }
+  .chat-panel.is-expanded { left:0; bottom:var(--chat-keyboard-offset,0px); width:100%; height:var(--chat-viewport-height,100dvh); max-height:none; border:0; border-radius:0; }
+  .chat-panel.is-expanded .chat-window { max-width:none; padding-bottom:max(8px,env(safe-area-inset-bottom)); }
+  .chat-panel.is-expanded .chat-topbar { padding-top:max(8px,env(safe-area-inset-top)); padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right)); }
+  body.chat-expanded { overflow:hidden; }
   .chat-panel .chat { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; margin-top:10px; padding:8px; background:var(--chat-bg); }
   .chat-panel .msg { font-size:14px; max-width:95%; }
   .chat-panel .chips { flex-shrink:0; max-height:82px; overflow-y:auto; margin-top:8px; }
@@ -520,7 +531,7 @@
 </main>
 <section id="view-chat" class="chat-panel hidden" role="dialog" aria-modal="false" aria-labelledby="chatTitle">
   <div class="chat-window">
-    <div class="chat-topbar"><div class="chat-brand"><span class="chat-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg></span><h2 id="chatTitle">ShipChat · شيب شات<small>بوليصات شحن بالمحادثة</small></h2></div><button id="chatClose" type="button" aria-label="إغلاق المحادثة" title="إغلاق المحادثة">×</button></div>
+    <div class="chat-topbar"><div class="chat-brand"><span class="chat-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg></span><h2 id="chatTitle">ShipChat · شيب شات<small>بوليصات شحن بالمحادثة</small></h2></div><div class="chat-controls"><button id="chatExpand" type="button" aria-label="تكبير المحادثة لملء الشاشة" title="تكبير المحادثة لملء الشاشة" aria-pressed="false" aria-controls="view-chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="expand-icon" d="M8 3H3v5m0-5 6 6m7-6h5v5m0-5-6 6M3 16v5h5m-5 0 6-6m12 1v5h-5m5 0-6-6"/><path class="collapse-icon" d="M3 9h6V3m0 6L3 3m18 6h-6V3m0 6 6-6M3 15h6v6m0-6-6 6m18-6h-6v6m0-6 6 6"/></svg></button><button id="chatClose" type="button" aria-label="إغلاق المحادثة" title="إغلاق المحادثة">×</button></div></div>
     <div class="chat-links"><a href="#/new">أو عبّي النموذج</a><a href="#/orders">شحناتي</a></div>
     <div class="chat" id="chatBox" role="log" aria-label="رسائل المحادثة" aria-live="polite"><div class="card hidden" id="chatSummaryCard"></div></div>
     <div class="chips" id="chatChips"></div>
