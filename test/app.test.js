@@ -15,6 +15,8 @@ process.env.SECRETS_ENCRYPTION='enabled';
 process.env.APP_REVISION = 'test-revision';
 const app = require('../server/app');
 const { db } = require('../server/db');
+// Test fixtures explicitly enable their provider ID through the same saved policy as Admin.
+require('../server/pricing').saveRule('7',{type:'default',value:0,enabled:true});
 const server = app.listen(0, '127.0.0.1');
 const ready = new Promise(resolve => server.once('listening', resolve));
 let adminToken;
@@ -788,8 +790,8 @@ test('carrier sale rules and payment fee snapshots stay private, validated and f
   await request('/api/admin/couriers/7/pricing',{type:'sale',value:40,enabled:false},headers);
   assert.equal(pricing.applyPricing([{partnerId:7,rate:30}]).length,0);
   assert.equal((await request('/api/admin/settings',{marginValue:-20},headers)).status,400);
-  await request('/api/admin/settings',{disabledCouriers:['Legacy Carrier']},headers);
-  assert.equal(pricing.applyPricing([{partnerId:8,name:'الشركة',providerName:'Legacy Carrier',rate:20}]).length,0,'legacy English-name exclusions survive Arabic display names');
+  assert.equal((await request('/api/admin/settings',{disabledCouriers:['Legacy Carrier']},headers)).status,400,'legacy name lists cannot silently override ID-based admin settings');
+  assert.equal(pricing.applyPricing([{partnerId:8,name:'الشركة',providerName:'Legacy Carrier',rate:20}]).length,0,'new provider IDs require explicit admin enablement');
 });
 
 test('label proxy rejects private and encoded destinations and pins public DNS across redirects',async()=>{
@@ -1119,7 +1121,7 @@ test('background reconciliation records health and backs off failed reads withou
 });
 
 test('approved carriers intersect merchant choices and stale unapproved quotes cannot start payment',async()=>{
- const policy=require('../server/carrier-policy');for(const name of ['SMSA','سمسا','RedBox','ريد بوكس','Aramex','أرامكس','J&T'])assert.equal(policy.isAllowedCarrier({name}),true,name);for(const name of ['J&D','SENT','Runner'])assert.equal(policy.isAllowedCarrier({name}),false,name);
+ const policy=require('../server/carrier-policy');for(const name of ['SMSA','سمسا','New Carrier','شركة جديدة'])assert.equal(policy.isAllowedCarrier({partnerId:7,name}),true,name);for(const name of ['SMSA','J&D','SENT','Runner'])assert.equal(policy.isAllowedCarrier({partnerId:99,name}),false,name);
  const crypto=require('crypto'),token=crypto.randomBytes(32).toString('hex'),id='stale-carrier-fixture';db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state,quotes,quote_expires) VALUES(?,?,?,'pickup','created',?,?)").run(id,crypto.createHash('sha256').update(token).digest('hex'),'{}',JSON.stringify([{partnerId:99,name:'J&D',priceSar:20,basePriceSar:15}]),Date.now()+60000);
  const r=await request('/api/invoices/moyasar',{orderId:id,courierPartnerId:99},{Cookie:'shipping='+token});assert.equal(r.status,409);assert.match((await r.json()).error,/الشركات المعتمدة/);assert.equal(db.prepare('SELECT count(*) n FROM invoice_attempts WHERE order_id=?').get(id).n,0);
 });

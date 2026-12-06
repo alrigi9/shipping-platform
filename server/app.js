@@ -185,7 +185,7 @@ app.get('/api/admin/shipments/:id/label',asyncH(async(req,res)=>{
 }));
 app.get('/api/admin/fees', (req,res) => res.json({ok:true,fees:pricing.fees()}));
 app.post('/api/admin/fees', (req,res,next) => {try{res.json({ok:true,fees:pricing.saveFees(req.body||{})});}catch(e){next(e)}});
-app.get('/api/admin/couriers', asyncH(async(req,res)=>res.json({ok:true,couriers:await torod.allCouriers(),rules:pricing.rules()})));
+app.get('/api/admin/couriers', asyncH(async(req,res)=>res.json({ok:true,...await require('./carrier-policy').adminCatalog(req.query.refresh==='1')})));
 app.get('/api/admin/pickups', asyncH(async(req,res)=>res.json({ok:true,pickups:await torod.pickupLocations()})));
 app.post('/api/admin/couriers/:id/pricing',(req,res,next)=>{try{res.json({ok:true,rule:pricing.saveRule(req.params.id,req.body||{})});}catch(e){next(e)}});
 app.post('/api/admin/rates',asyncH(async(req,res)=>{

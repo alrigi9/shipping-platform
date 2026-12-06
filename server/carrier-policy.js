@@ -1,21 +1,22 @@
 'use strict';
-// Customer-facing courier allowlist (owner request): only these 4 carriers
-// are ever shown or sold to customers — SMSA, RedBox, Aramex, J&T.
-// Matching is case-insensitive on the normalized name (lowercase, spaces
-// and hyphens removed; Arabic letters normalized so أ/إ/آ → ا). Both the
-// display name and the provider name are checked, because Torod may return
-// an Arabic title. "J&T" is matched literally, so the different carrier
-// "J&D" is NEVER matched. The admin disabled-couriers setting and the
-// per-courier pricing rules in pricing.applyPricing() still apply on top
-// of this allowlist (they run before it in the fresh-quotes path).
-const ALLOWED_CARRIER_NAMES = ['smsa', 'سمسا', 'redbox', 'ريدبوكس', 'aramex', 'ارامكس', 'j&t', 'جياندتي', 'جيتي'];
-function normalizeCarrierName(v) {
-  return String(v || '').toLowerCase().replace(/[\s\-]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u065F\u0670\u0640]/g, '');
+// Availability is controlled by saved admin settings and provider IDs, never names.
+const pricing=require('./pricing');
+const {getSetting,setSetting}=require('./db');
+const isAllowedCarrier=pricing.isEnabled;
+const onlyAllowedCouriers=list=>(list||[]).filter(isAllowedCarrier);
+const NO_ALLOWED_COURIERS_ERROR='لا توجد شركات شحن مفعلة من الإدارة ومتاحة لهذا المسار حاليًا. جرّب مسارًا آخر أو تواصل مع الدعم.';
+async function adminCatalog(refresh=false){
+  let saved;try{saved=JSON.parse(getSetting('courier_catalog')||'null');}catch{}
+  let couriers=Array.isArray(saved?.couriers)?saved.couriers:[],updatedAt=saved?.updatedAt||null,warning='';
+  if(refresh||!couriers.length){try{
+    const result=await require('./torod').allCouriers();
+    if(!result.length)throw new Error('قائمة الشركات فارغة.');
+    couriers=[...new Map(result.map(c=>{const id=String(c.id??c.partnerId);if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id)||!c.name)throw new Error('بيانات الشركات غير صالحة.');return [id,{id,partnerId:id,name:String(c.name).trim()}];})).values()];
+    updatedAt=new Date().toISOString();setSetting('courier_catalog',JSON.stringify({couriers,updatedAt}));
+  }catch{warning='تعذر تحديث قائمة طرود. الإعدادات المحفوظة متاحة؛ أعد المحاولة لاحقًا.';}}
+  const rules=pricing.rules();
+  for(const id of Object.keys(rules))if(!couriers.some(c=>String(c.id)===id))couriers.push({id,partnerId:id,name:'شركة برقم '+id,missingFromCatalog:true});
+  couriers.sort((a,b)=>Number(rules[b.id]?.enabled===true)-Number(rules[a.id]?.enabled===true)||a.name.localeCompare(b.name,'ar'));
+  return {couriers,rules,defaults:pricing.defaults(),updatedAt,warning};
 }
-function isAllowedCarrier(c) {
-  const names = [normalizeCarrierName(c?.name), normalizeCarrierName(c?.providerName), normalizeCarrierName(c?.title)];
-  return ALLOWED_CARRIER_NAMES.some(a => names.some(n => n.includes(a)));
-}
-function onlyAllowedCouriers(list) { return (list || []).filter(isAllowedCarrier); }
-const NO_ALLOWED_COURIERS_ERROR = 'لا توجد شركات شحن متاحة حالياً من الشركات المعتمدة (SMSA، RedBox، Aramex، J&T) لهذا العنوان. جرّب عنواناً آخر أو تواصل مع الدعم.';
-module.exports={isAllowedCarrier,onlyAllowedCouriers,NO_ALLOWED_COURIERS_ERROR};
+module.exports={isAllowedCarrier,onlyAllowedCouriers,NO_ALLOWED_COURIERS_ERROR,adminCatalog};

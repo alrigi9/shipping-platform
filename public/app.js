@@ -806,7 +806,7 @@ async function loadAdmin() {
     renderSavedCredential('moyasarSk',m.maskedSecretKey);
     document.getElementById('setMargin').value = s.marginValue;
     document.getElementById('setSort').value = s.defaultSort;
-    document.getElementById('setDisabled').value = (s.disabledCouriers || []).join(', ');
+    document.getElementById('setMarginType').value = s.marginType;
     document.dispatchEvent(new Event('admin-loaded'));
   } catch (e) {
     adminToken = ''; sessionStorage.removeItem('adminToken');
@@ -866,10 +866,9 @@ bindSave('saveMoyasarBtn', () => adminApi('/api/admin/moyasar', { method: 'POST'
 bindSave('saveMoyasarUnverifiedBtn', () => adminApi('/api/admin/moyasar/unverified', { method: 'POST', body: JSON.stringify({ publishableKey: document.getElementById('moyasarPk').value.trim(), secretKey: document.getElementById('moyasarSk').value }) }).then(loadAdmin));
 bindSave('clearMoyasarBtn', () => adminApi('/api/admin/moyasar', { method: 'DELETE' }).then(loadAdmin));
 bindSave('saveSettingsBtn', () => adminApi('/api/admin/settings', { method: 'POST', body: JSON.stringify({
-  marginType: 'percent', marginValue: Number(document.getElementById('setMargin').value || 0),
+  marginType: document.getElementById('setMarginType').value, marginValue: Number(document.getElementById('setMargin').value || 0),
   defaultSort: document.getElementById('setSort').value,
-  disabledCouriers: document.getElementById('setDisabled').value.split(',').map((s) => s.trim()).filter(Boolean),
-}) }));
+}) }).then(()=>document.dispatchEvent(new Event('pricing-settings-saved'))));
 
 route();
 api('/api/health').then(h => {

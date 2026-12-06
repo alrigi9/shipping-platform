@@ -81,41 +81,58 @@ document.getElementById('feesForm').addEventListener('submit',adminTask(async()=
 }));
 function renderCourierPricing(){
   const box=document.getElementById('courierPricingRows');box.replaceChildren();
+  const fallback=adminState.defaults||{type:'percent',value:0};
+  const describe=rule=>rule.type==='sale'?`سعر بيع ثابت ${money(rule.value)} ريال`:rule.type==='fixed'?`تكلفة طرود + ${money(rule.value)} ريال`:`تكلفة طرود + ${money(rule.value)}%`;
   for(const c of adminState.couriers){
-    const id=String(c.id),rule=adminState.rules[id],rate=adminState.rates.get(id),tr=document.createElement('tr');
-    cell(tr,c.name);cell(tr,rate?money(rate.rate):'استعلم عن المسار');
-    const select=document.createElement('select');select.setAttribute('aria-label','طريقة تسعير '+c.name);
-    for(const [value,label] of [['percent','زيادة بنسبة %'],['fixed','زيادة بمبلغ ريال'],['sale','سعر بيع ثابت ريال']])select.add(new Option(label,value));
-    select.value=rule?.type||'percent';cell(tr,'').appendChild(select);
-    const input=document.createElement('input');input.type='number';input.min='0';input.step='0.01';input.value=rule?.value??document.getElementById('setMargin').value;input.setAttribute('aria-label','قيمة تسعير '+c.name);cell(tr,'').appendChild(input);
-    const sale=cell(tr,'—');
-    const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=rule?.enabled!==false;enabled.setAttribute('aria-label','إتاحة '+c.name);cell(tr,'').appendChild(enabled);
-    const preview=()=>{const value=Number(input.value);sale.textContent=rate&&input.value!==''&&Number.isFinite(value)?money(select.value==='sale'?value:Number(rate.rate)+(select.value==='percent'?Number(rate.rate)*value/100:value)):'—';};select.addEventListener('change',preview);input.addEventListener('input',preview);preview();
-    const save=document.createElement('button');save.className='secondary';save.textContent='حفظ';
-    save.addEventListener('click',adminTask(async()=>{
-      if(input.value==='')throw new Error('أدخل قيمة التسعير.');
-      save.disabled=true;try{const r=await adminApi('/api/admin/couriers/'+encodeURIComponent(id)+'/pricing',{method:'POST',body:JSON.stringify({type:select.value,value:Number(input.value),enabled:enabled.checked})});adminState.rules[id]=r.rule;showAdminOk('تم حفظ تسعير '+c.name+' للعروض الجديدة.');}finally{save.disabled=false;}
-    }));cell(tr,'').appendChild(save);box.appendChild(tr);
+    const id=String(c.id),rule=adminState.rules[id],rate=adminState.rates.get(id),card=document.createElement('article');card.className='courier-setting';card.dataset.courierId=id;
+    const title=document.createElement('h4');title.textContent=c.name;card.append(title);
+    const saved=document.createElement('p');saved.className='saved-rule';
+    const updateSaved=()=>{const r=adminState.rules[id];saved.textContent=`المحفوظ: ${r?.enabled===true?'مفعلة':'غير مفعلة'} — ${!r||r.type==='default'?'التسعير الافتراضي: '+describe(fallback):describe(r)}`;};updateSaved();card.append(saved);
+    const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=rule?.enabled===true;enabled.setAttribute('aria-label','إتاحة '+c.name);const toggle=document.createElement('label');toggle.className='check-label';toggle.append(enabled,document.createTextNode(' إتاحة الشركة للعملاء'));card.append(toggle);
+    const fields=document.createElement('div');fields.className='courier-fields';
+    const method=document.createElement('label');method.textContent='طريقة البيع';const select=document.createElement('select');select.setAttribute('aria-label','طريقة تسعير '+c.name);
+    for(const [value,label] of [['default','التسعير الافتراضي'],['percent','زيادة بنسبة %'],['fixed','زيادة بمبلغ ريال'],['sale','سعر بيع ثابت ريال']])select.add(new Option(label,value));select.value=rule?.type||'default';method.append(select);
+    const amount=document.createElement('label');amount.textContent='القيمة';const input=document.createElement('input');input.type='number';input.min='0';input.step='0.01';input.value=rule?.value??0;input.setAttribute('aria-label','قيمة تسعير '+c.name);amount.append(input);fields.append(method,amount);card.append(fields);
+    const cost=document.createElement('p');cost.className='hint';cost.textContent=rate?'تكلفة طرود للمسار: '+money(rate.rate)+' ريال':'تكلفة طرود: استعلم عن مسار محدد بالأسفل.';card.append(cost);
+    const sale=document.createElement('p'),result=document.createElement('p');result.setAttribute('role','status');result.className='small';
+    const preview=()=>{input.disabled=select.value==='default';const effective=select.value==='default'?fallback:{type:select.value,value:Number(input.value)};let price=null;if(effective.type==='sale'&&input.value!=='')price=effective.value;else if(rate&&(input.value!==''||select.value==='default'))price=Number(rate.rate)+(effective.type==='percent'?Number(rate.rate)*effective.value/100:effective.value);sale.textContent=price!=null&&Number.isFinite(price)?'معاينة سعر البيع: '+money(price)+' ريال':'سعر البيع يُحسب عند توفر تكلفة المسار.';};
+    const dirty=()=>{preview();result.textContent='تعديلات غير محفوظة.';};select.addEventListener('change',dirty);input.addEventListener('input',dirty);enabled.addEventListener('change',dirty);preview();card.append(sale);
+    const save=document.createElement('button');save.className='primary courier-save';save.textContent='حفظ إعدادات '+c.name;
+    save.addEventListener('click',async()=>{
+      if(select.value!=='default'&&input.value===''){result.textContent='أدخل قيمة التسعير.';return;}
+      const body={type:select.value,value:Number(input.value),enabled:enabled.checked};save.disabled=true;select.disabled=true;input.disabled=true;enabled.disabled=true;result.textContent='جاري الحفظ…';
+      try{const r=await adminApi('/api/admin/couriers/'+encodeURIComponent(id)+'/pricing',{method:'POST',body:JSON.stringify(body)});adminState.rules[id]=r.rule;updateSaved();result.textContent='تم حفظ الإعدادات. تُطبق عند تحديث عروض الشحن؛ الدفعات القائمة تحتفظ بسعرها.';}
+      catch(e){result.textContent=e.message;}
+      finally{save.disabled=false;select.disabled=false;enabled.disabled=false;preview();}
+    });card.append(save,result);box.append(card);
   }
-  if(!adminState.couriers.length){const tr=document.createElement('tr');cell(tr,'لم يرجع المزود شركات شحن.').colSpan=7;box.appendChild(tr);}
+  if(!adminState.couriers.length)box.textContent='لا توجد شركات محفوظة. اضغط تحديث قائمة طرود بعد ضبط الربط.';
 }
-document.getElementById('loadCouriersBtn').addEventListener('click',adminTask(async()=>{
-  const button=document.getElementById('loadCouriersBtn');button.disabled=true;
-  try{
-    const catalog=await adminApi('/api/admin/couriers');adminState.couriers=catalog.couriers;adminState.rules=catalog.rules;renderCourierPricing();
-    const results=await Promise.allSettled([adminApi('/api/admin/pickups'),api('/api/cities')]);
+let courierSettingsLoading=null;
+function loadCourierSettings(refresh=false){
+  if(courierSettingsLoading)return courierSettingsLoading;
+  const button=document.getElementById('loadCouriersBtn'),status=document.getElementById('courierSettingsStatus');button.disabled=true;
+  courierSettingsLoading=(async()=>{try{
+    const catalog=await adminApi('/api/admin/couriers'+(refresh?'?refresh=1':''));adminState.couriers=catalog.couriers;adminState.rules=catalog.rules;adminState.defaults=catalog.defaults;renderCourierPricing();
+    const enabled=catalog.couriers.filter(c=>catalog.rules[c.id]?.enabled===true).length;status.textContent=`${enabled} شركات مفعلة من ${catalog.couriers.length}. ${catalog.updatedAt?'آخر تحديث للقائمة: '+shippingFormat.date(catalog.updatedAt)+'. ':''}${catalog.warning||''}`;
+  }catch(e){status.textContent='تعذر قراءة الإعدادات. '+e.message;}finally{button.disabled=false;courierSettingsLoading=null;}})();return courierSettingsLoading;
+}
+document.getElementById('loadCouriersBtn').addEventListener('click',()=>loadCourierSettings(true));
+document.addEventListener('pricing-settings-saved',()=>loadCourierSettings());
+document.getElementById('loadRateOptionsBtn').addEventListener('click',async()=>{
+  const button=document.getElementById('loadRateOptionsBtn'),status=document.getElementById('rateOptionsStatus');button.disabled=true;status.textContent='جاري تحميل العناوين والمدن…';
+  try{const results=await Promise.allSettled([adminApi('/api/admin/pickups'),api('/api/cities')]);
     if(results[0].status==='fulfilled'){const pickups=results[0].value.pickups;fillOptions(document.getElementById('ratePickup'),pickups.map(p=>({id:p.warehouse,name:p.name+' — '+(p.city||'')})),pickups.length?'اختر عنوان الاستلام':'لا توجد عناوين استلام مسجلة بعد');}
     if(results[1].status==='fulfilled')fillOptions(document.getElementById('rateCity'),results[1].value.data,'اختر المدينة');
-    const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw new Error('تم جلب الشركات؛ تعذر تحميل خيارات استعلام الأسعار: '+failed.map(r=>r.reason.message).join('، '));
-    document.getElementById('ratesStatus').textContent=`تم جلب ${catalog.couriers.length} شركة. اختر مسارًا لاستعلام التكلفة.`;
+    const failed=results.filter(r=>r.status==='rejected');status.textContent=failed.length?'تعذر تحميل بعض الخيارات. أعد المحاولة. '+failed.map(r=>r.reason.message).join('، '):'تم تحميل الخيارات. اختر المسار وأدخل تفاصيل الشحنة.';
   }finally{button.disabled=false;}
-}));
+});
 document.getElementById('ratesForm').addEventListener('submit',adminTask(async()=>{
   const r=await adminApi('/api/admin/rates',{method:'POST',body:JSON.stringify({warehouse:document.getElementById('ratePickup').value,cityId:Number(document.getElementById('rateCity').value),weight:Number(document.getElementById('rateWeight').value),orderTotal:Number(document.getElementById('rateValue').value),boxes:Number(document.getElementById('rateBoxes').value)})});
   adminState.rates=new Map(r.rates.map(rate=>[String(rate.partnerId||rate.id),rate]));renderCourierPricing();
   document.getElementById('ratesStatus').textContent=`عرض سعر للمسار المحدد: ${r.rates.length} شركة متاحة — ${shippingFormat.date(r.quotedAt)}. الشركات الأخرى بلا عرض لهذا المسار.`;
 }));
-document.addEventListener('admin-loaded',adminTask(async()=>{const results=await Promise.allSettled([loadAdminShipments(),loadFees(),loadLabelBranding()]);for(const result of results)if(result.status==='rejected')showAdminError(result.reason.message);}));
+document.addEventListener('admin-loaded',adminTask(async()=>{const results=await Promise.allSettled([loadAdminShipments(),loadFees(),loadLabelBranding(),loadCourierSettings()]);for(const result of results)if(result.status==='rejected')showAdminError(result.reason.message);}));
 
 async function loadLabelBranding(){const r=await adminApi('/api/admin/label-branding');document.getElementById('labelBrandingConfirmed').checked=r.confirmed;}
 document.getElementById('saveLabelBranding').addEventListener('click',adminTask(async()=>{await adminApi('/api/admin/label-branding',{method:'POST',body:JSON.stringify({confirmed:document.getElementById('labelBrandingConfirmed').checked})});showAdminOk('تم حفظ إعداد البوليصة.');}));

@@ -7,6 +7,9 @@ function number(value, max=100000) {
   return Number(value);
 }
 function rules() { return parse('courier_pricing', {}); }
+function defaults() { const s=getAllSettings();return {type:s.margin_type||'percent',value:Number(s.margin_value||0)}; }
+function isEnabled(c) { return rules()[String(c?.partnerId??c?.id)]?.enabled===true; }
+function invalidateQuotes() { db.prepare("UPDATE customer_orders SET quote_expires=0 WHERE state='created' AND selected_quote IS NULL").run(); }
 function fees() { return parse('moyasar_fees', { mada: null, visa: null, mastercard: null, taxIncluded: true, taxPercent: 0 }); }
 function saveFees(body) {
   const result={ taxIncluded: body.taxIncluded === true, taxPercent: number(body.taxPercent,100) };
@@ -15,15 +18,18 @@ function saveFees(body) {
 }
 function saveRule(id, body) {
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('معرف شركة الشحن غير صالح.');
-  if (!['percent','fixed','sale'].includes(body.type)) throw new Error('اختر طريقة تسعير صحيحة.');
-  const value=number(body.value,body.type==='percent'?1000:100000);
-  const r=rules();r[id]={type:body.type,value,enabled:body.enabled!==false};setSetting('courier_pricing',JSON.stringify(r));return r[id];
+  if (!['default','percent','fixed','sale'].includes(body.type)) throw new Error('اختر طريقة تسعير صحيحة.');
+  if(body.enabled!==undefined&&typeof body.enabled!=='boolean')throw new Error('حالة إتاحة الشركة غير صالحة.');
+  const value=body.type==='default'?0:number(body.value,body.type==='percent'?1000:100000);
+  if(body.type==='sale'&&value<=0)throw new Error('سعر البيع يجب أن يكون أكبر من صفر.');
+  return db.transaction(()=>{const r=rules();r[id]={type:body.type,value,enabled:body.enabled??r[id]?.enabled??true};setSetting('courier_pricing',JSON.stringify(r));invalidateQuotes();return r[id];})();
 }
 function applyPricing(couriers) {
-  const s=getAllSettings(), configured=rules(), disabled=new Set(JSON.parse(s.disabled_couriers||'[]'));
+  const s=getAllSettings(), configured=rules();
   const feePolicy=fees();
-  const list=couriers.filter(c=>!disabled.has(c.name) && !disabled.has(c.providerName) && configured[String(c.partnerId||c.id)]?.enabled!==false).map(c=>{
-    const rule=configured[String(c.partnerId||c.id)] || {type:s.margin_type||'percent',value:Number(s.margin_value||0)};
+  const list=couriers.filter(c=>configured[String(c.partnerId??c.id)]?.enabled===true).map(c=>{
+    const saved=configured[String(c.partnerId??c.id)];
+    const rule=saved.type==='default'?defaults():saved;
     const cost=Number(c.rate);
     if (!Number.isFinite(cost) || cost<0) throw new Error('رد سعر شركة الشحن غير صالح.');
     const sale=rule.type==='sale'?rule.value:cost+(rule.type==='percent'?cost*rule.value/100:rule.value);
@@ -43,4 +49,4 @@ function financials(q, invoice) {
   return {costSar:cost,saleSar:q.priceSar,feeSar:fee,profitSar:fee==null?null:round(q.priceSar-cost-fee),feeSource:source,network:network||'unknown',percent:rule?.percent??null,fixed:rule?.fixed??null,taxIncluded:policy.taxIncluded,taxPercent:policy.taxPercent};
 }
 function saveFinancials(orderId, f) { db.prepare('INSERT INTO shipment_financials(order_id,details) VALUES(?,?)').run(orderId,JSON.stringify(f)); }
-module.exports={round,rules,fees,saveFees,saveRule,applyPricing,financials,saveFinancials};
+module.exports={round,rules,defaults,isEnabled,invalidateQuotes,fees,saveFees,saveRule,applyPricing,financials,saveFinancials};

@@ -427,8 +427,10 @@ async function pickupLocations() {
   for(let page=1;page<=100;page++) {
     const json=await authed('GET','address/list?page='+page);
     if(!Array.isArray(json?.data)) throw new Error('رد عناوين الاستلام غير صالح.');
-    for(const item of json.data) { if(seen.has(item.warehouse)) throw new Error('تعذر إكمال صفحات عناوين الاستلام.'); seen.add(item.warehouse);out.push({warehouse:item.warehouse,name:item.warehouse_name,city:item.city}); }
-    if(json.data.length<10) return out;
+    let added=0;
+    for(const item of json.data) { if(!item.warehouse||seen.has(item.warehouse))continue;seen.add(item.warehouse);added++;out.push({warehouse:item.warehouse,name:item.warehouse_name,city:item.city}); }
+    // Some provider pages overlap or repeat their last page. Keep unique addresses.
+    if(json.data.length<10||added===0)return out;
   }
   throw new Error('قائمة عناوين الاستلام كبيرة؛ حدد العنوان من حساب المزود.');
 }

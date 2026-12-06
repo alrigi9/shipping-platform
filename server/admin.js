@@ -112,18 +112,17 @@ function getSettingsView() {
     marginValue: Number(s.margin_value || 0),
     codFeeSar: Number(s.cod_fee_sar || 0),
     defaultSort: s.default_sort || 'cheapest',
-    disabledCouriers: JSON.parse(s.disabled_couriers || '[]'),
   };
 }
 function saveSettingsView(body) {
   if (body.marginType !== undefined && !['percent','fixed'].includes(body.marginType)) throw new Error('نوع الهامش غير صالح.');
   if (body.marginValue !== undefined && (body.marginValue === '' || !Number.isFinite(Number(body.marginValue)) || Number(body.marginValue)<0 || Number(body.marginValue)>100000)) throw new Error('الهامش غير صالح.');
   if (body.defaultSort !== undefined && !['cheapest','fastest'].includes(body.defaultSort)) throw new Error('الترتيب غير صالح.');
-  if (body.disabledCouriers !== undefined && (!Array.isArray(body.disabledCouriers) || body.disabledCouriers.length>200 || body.disabledCouriers.some(v=>typeof v!=='string'||v.length>100))) throw new Error('قائمة الشركات غير صالحة.');
+  if (body.disabledCouriers!==undefined && (!Array.isArray(body.disabledCouriers)||body.disabledCouriers.length)) throw new Error('تحكم بإتاحة كل شركة من قسم شركات الشحن وأسعار البيع.');
   if (body.marginType !== undefined) setSetting('margin_type', body.marginType);
   if (body.marginValue !== undefined) setSetting('margin_value', Number(body.marginValue));
   if (body.defaultSort !== undefined) setSetting('default_sort', body.defaultSort);
-  if (body.disabledCouriers !== undefined) setSetting('disabled_couriers', JSON.stringify(body.disabledCouriers));
+  if (body.marginType!==undefined||body.marginValue!==undefined)require('./pricing').invalidateQuotes();
   return getSettingsView();
 }
 

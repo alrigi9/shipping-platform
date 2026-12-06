@@ -143,6 +143,15 @@
   .order-card p { overflow-wrap:anywhere; } .order-card input { margin:5px 0; }
   @media(max-width:760px){ #allOrdersSearch { flex-wrap:wrap; } #allOrdersSearch select { width:100%; } .order-card { padding:10px; } .order-data { grid-template-columns:1fr; } }
 
+  .courier-settings-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:16px 0; }
+  .courier-setting { border:1px solid var(--line); border-radius:14px; padding:16px; min-width:0; background:var(--paper); }
+  .courier-setting h4 { margin:0 0 8px; font-size:18px; }
+  .courier-setting .courier-fields { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:10px; }
+  .courier-setting input,.courier-setting select { min-width:0; width:100%; }
+  .courier-setting .check-label input { width:20px; height:20px; }
+  .courier-setting .saved-rule { padding:10px; border-radius:8px; background:var(--chat-bg); overflow-wrap:anywhere; }
+  .courier-setting .courier-save { width:100%; margin-top:8px; }
+  @media(max-width:760px) { .courier-settings-grid { grid-template-columns:1fr; } .courier-setting .courier-fields { grid-template-columns:1fr; gap:0; } }
   .chat-launcher { position:fixed; left:max(18px,env(safe-area-inset-left)); bottom:calc(18px + env(safe-area-inset-bottom)); width:56px; height:56px; display:grid; place-items:center; border:2px solid #fff; border-radius:50%; background:var(--pine); color:#fff; box-shadow:0 4px 16px rgba(16,24,21,.28); cursor:pointer; z-index:20; }
   .chat-launcher:hover { background:var(--pine-deep); }
   .chat-launcher svg { width:27px; height:27px; }
@@ -511,13 +520,20 @@
               <button id="refreshCatalogBtn" class="secondary" type="button">إعادة فحص وتحديث المدن والأحياء</button>
               <h3>تحديثات الشحن</h3><p class="hint">أضف رابط إشعارات الشحن في حساب المزود لتحديث الحالة. التحقق يستخدم مفتاح الربط السري، مع إعادة قراءة الحالة من API.</p><input id="shippingWebhookUrl" readonly aria-label="رابط إشعارات الشحن"><h3>هوية ملف البوليصة</h3><p class="hint">رابط العميل من نطاق المنصة. قبل إتاحة الملف، حمّل نموذجًا من جدول الشحنات وتحقق أن طرود وفرت بوليصة بدون اسمها وشعارها؛ يلزم طلب ذلك من المزود إن ظهر. الباركود وبيانات الناقل لا تُعدّل.</p><label class="check-label"><input type="checkbox" id="labelBrandingConfirmed"> تحققت من خلو البوليصة من اسم وشعار طرود</label><button class="secondary" id="saveLabelBranding">حفظ إتاحة البوليصة للعميل</button>
             </div><div class="settings-box">
-              <h3>التسعير الافتراضي</h3><p class="hint">يُطبق على الشركات التي لم تخصص لها قاعدة تسعير.</p>
-              <label for="setMargin">الهامش (%)</label><input id="setMargin" type="number" min="0" step="0.01">
+              <h3>التسعير الافتراضي</h3><p class="hint">يُطبق على الشركات المفعلة التي تختار لها «التسعير الافتراضي». سعر البيع الثابت لكل شركة له الأولوية.</p>
+              <label for="setMarginType">طريقة الزيادة الافتراضية</label><select id="setMarginType"><option value="percent">نسبة من تكلفة طرود (%)</option><option value="fixed">مبلغ فوق تكلفة طرود (ريال)</option></select>
+              <label for="setMargin">قيمة الزيادة الافتراضية</label><input id="setMargin" type="number" min="0" step="0.01">
               <label for="setSort">الترتيب الافتراضي</label><select id="setSort"><option value="cheapest">الأرخص أولاً</option><option value="fastest">الأسرع أولاً</option></select>
-              <label for="setDisabled">شركات معطلة سابقًا (مفصولة بفاصلة)</label><input id="setDisabled">
               <button class="primary" id="saveSettingsBtn">حفظ الإعدادات</button>
             </div></div>
-            <div class="section-heading"><h3>شركات الشحن وأسعار البيع</h3><button class="secondary" id="loadCouriersBtn">جلب الشركات والأسعار</button></div>
+            <div class="section-heading"><h3>شركات الشحن وأسعار البيع</h3><button class="secondary" id="loadCouriersBtn">تحديث قائمة طرود</button></div>
+            <p class="hint">كل شركة تُفعّل وتُسعّر من هنا. الشركات الجديدة تبقى غير مفعلة حتى تختار إتاحتها. ظهورها للعميل يعتمد أيضًا على توفرها من طرود للمسار ونوع الشحنة واختيارات حساب العميل. التعديلات تُطبق على عروض جديدة؛ الدفعات القائمة تحتفظ بسعرها.</p>
+            <p id="courierSettingsStatus" class="hint" role="status">جاري قراءة الإعدادات المحفوظة…</p>
+            <div id="courierPricingRows" class="courier-settings-grid"></div>
+            <details class="settings-box"><summary>استعلام تكلفة طرود لمسار محدد</summary>
+            <p class="hint">لا تحتاج استعلام تكلفة المسار لتفعيل الشركات أو تعديل سعر البيع الثابت.</p>
+            <button id="loadRateOptionsBtn" type="button" class="secondary">تحميل عناوين الاستلام والمدن</button>
+            <p id="rateOptionsStatus" class="hint" role="status"></p>
             <p class="hint">التكلفة تتغير حسب مسار الشحنة ووزنها. الاستعلام التالي يعرض عرض سعر دون إصدار شحنة، من أحد عناوين الاستلام المسجلة. بيانات المرسل في كل طلب عميل تبقى مستقلة.</p>
             <form id="ratesForm" class="rates-form">
               <div><label for="ratePickup">عنوان الاستلام</label><select id="ratePickup" required><option value="">حمّل العناوين أولًا</option></select></div>
@@ -527,7 +543,7 @@
               <div><label for="rateBoxes">عدد الصناديق</label><input id="rateBoxes" type="number" min="1" max="100" step="1" value="1" required></div>
               <button class="secondary" type="submit">استعلام الأسعار</button>
             </form><p id="ratesStatus" class="small" role="status"></p>
-            <div class="table-scroll"><table class="admin-table"><thead><tr><th>الشركة</th><th>التكلفة (ريال)</th><th>طريقة البيع</th><th>القيمة</th><th>البيع (ريال)</th><th>متاحة</th><th>حفظ</th></tr></thead><tbody id="courierPricingRows"><tr><td colspan="7">اضغط جلب الشركات بعد ضبط الربط.</td></tr></tbody></table></div>
+            </details>
           </section>
           <section data-admin-panel="moyasar" class="hidden">
             <h2>ربط ميسر</h2><p class="small">بوابة الدفع ورسوم الشبكات حسب عقدك.</p>
