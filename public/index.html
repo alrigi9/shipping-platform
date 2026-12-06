@@ -361,9 +361,29 @@
 .address-choice-options{display:flex;gap:10px}.address-choice-options label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;margin:0;padding:12px;border:1px solid #c5d4cb;border-radius:12px;cursor:pointer;background:#fff;font-size:.92rem}
 .address-choice-options input{width:18px;height:18px;flex:0 0 18px;margin:0;accent-color:#087256}.address-choice-options label:has(:checked){background:#dff0e6;border-color:#087256}.address-choice-options label:focus-within{outline:2px solid #087256;outline-offset:2px}
 .address-summary{padding:16px;margin-top:12px;border:1px solid #c5d4cb;border-radius:12px;background:#f6faf7;overflow-wrap:anywhere}.address-summary p{margin:6px 0;line-height:1.8}
+  /* Discount promo strip — slim marquee bar above the header. The track
+     holds two identical halves so translateX(50%) loops seamlessly
+     (RTL: the track overflows left and slides right). */
+  .promo-strip{position:relative;overflow:hidden;background:var(--pine-deep);color:#fff;font-size:14px;font-weight:600;line-height:1.6;}
+  .promo-track{display:flex;align-items:center;width:max-content;animation:promo-scroll 30s linear infinite;}
+  .promo-strip:hover .promo-track,.promo-strip:focus-within .promo-track{animation-play-state:paused;}
+  @keyframes promo-scroll{from{transform:translateX(0)}to{transform:translateX(50%)}}
+  .promo-msg{padding:8px 16px;white-space:nowrap;}
+  .promo-dot{padding:8px 4px;color:var(--amber);white-space:nowrap;}
+  .promo-price{color:var(--amber);}
+  .promo-strip s{opacity:.75;}
+  .promo-close{position:absolute;inset-inline-end:6px;top:50%;transform:translateY(-50%);z-index:1;display:grid;place-items:center;width:36px;height:36px;min-height:36px;padding:0;border:0;border-radius:8px;background:var(--pine-deep);color:#fff;font-size:20px;line-height:1;cursor:pointer;}
+  .promo-close:hover{background:#0a4a36;}
+  .promo-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
+  @media (prefers-reduced-motion: reduce){.promo-track{animation:none;}}
 </style>
 </head>
 <body>
+<div class="promo-strip" id="promo-strip">
+  <span class="promo-sr">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ 16.99 ريال بدل 21 ريال</span>
+  <div class="promo-track" aria-hidden="true"><span class="promo-msg">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ <b class="promo-price">16.99 ريال</b> بدل <s>21 ريال</s></span><span class="promo-dot">•</span><span class="promo-msg">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ <b class="promo-price">16.99 ريال</b> بدل <s>21 ريال</s></span><span class="promo-dot">•</span><span class="promo-msg">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ <b class="promo-price">16.99 ريال</b> بدل <s>21 ريال</s></span><span class="promo-dot">•</span><span class="promo-msg">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ <b class="promo-price">16.99 ريال</b> بدل <s>21 ريال</s></span><span class="promo-dot">•</span></div>
+  <button type="button" class="promo-close" id="promo-close" aria-label="إغلاق الإعلان">×</button>
+</div>
 <header>
   <a class="brand" href="#/" aria-label="ShipChat — شيب شات — الرئيسية">
     <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg></span>

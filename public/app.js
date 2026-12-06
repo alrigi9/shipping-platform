@@ -1007,6 +1007,20 @@ async function loadPendingOrders() {
 // orders-ui.js loads after this script. Wait for it before restoring a
 // bookmarked order or the detail URL saved after a payment return.
 document.addEventListener('DOMContentLoaded',loadPendingOrders,{once:true});
+// Promo strip: dismissible discount announcement; a dismissed bar stays
+// hidden on later visits (localStorage).
+function initPromoStrip(){
+  const strip=document.getElementById('promo-strip');
+  if(!strip)return;
+  try{if(localStorage.getItem('shipchat-promo-hidden')==='1'){strip.remove();return;}}catch(e){}
+  const btn=document.getElementById('promo-close');
+  if(!btn)return;
+  btn.addEventListener('click',()=>{
+    try{localStorage.setItem('shipchat-promo-hidden','1');}catch(e){}
+    strip.remove();
+  });
+}
+document.addEventListener('DOMContentLoaded',initPromoStrip,{once:true});
 
 
 let catalogStatusTimer;
