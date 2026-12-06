@@ -1,0 +1,55 @@
+'use strict';
+const {test,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'torod-service-'));
+process.env.DB_PATH=path.join(dir,'app.db');process.env.APP_MODE='test';process.env.TOROD_CLIENT_ID='fixture-service';process.env.TOROD_CLIENT_SECRET='fixture-only';process.env.SECRETS_KEY_FILE=path.join(dir,'key');fs.writeFileSync(process.env.SECRETS_KEY_FILE,require('node:crypto').randomBytes(32));process.env.SECRETS_ENCRYPTION='enabled';
+const {db}=require('../server/db'),torod=require('../server/torod'),requests=require('../server/torod-requests'),{serviceDetails,termsChanged}=require('../server/carrier-service');
+const originalFetch=global.fetch;
+after(()=>{global.fetch=originalFetch;db.close();fs.rmSync(dir,{recursive:true,force:true});});
+const warning='You have to drop-off this parcel at the nearest SMSA retail outlet - You can’t cancel or refund once the label is printed';
+test('explicit drop-off overrides pickup flag; original conditions and uncertain methods are preserved',()=>{
+ const service=serviceDetails({pickupStatus:'Yes',warning});assert.equal(service.method,'branch');assert.equal(service.warning,warning);assert.match(service.notices[0],/بعد طباعة/);assert.ok(service.conflict);
+ assert.equal(serviceDetails({name:'SMSA',pickupStatus:'Yes'}).method,'pickup','name alone must never impose conditions');
+ assert.equal(serviceDetails({pickupStatus:'No'}).method,'no_pickup');assert.equal(serviceDetails({}).method,'unknown');
+ const cold=serviceDetails({warning:"You cannot ship the following products with DRB: milk, medication."});assert.match(cold.notices[0],/قيود/);assert.match(cold.warning,/DRB/);
+ assert.equal(serviceDetails({warning:'<img src=x onerror=alert(1)>'}).warning,'<img src=x onerror=alert(1)>');
+ assert.equal(termsChanged({pickupStatus:'Yes',warning},{pickupStatus:'yes',warning:warning.replace('can’t',"can't")}),false);
+ assert.equal(termsChanged({pickupStatus:'Yes'},{pickupStatus:'Yes',warning}),true);
+});
+test('both quote endpoints preserve provider conditions; no-service response is distinct from invalid or missing rates',async()=>{
+ let response={data:[{id:7,title:'Fixture',rate:14.95,pickup_status:'Yes',warning,approximate_delivery_time:'2 Days'}]},status=200;
+ global.fetch=async url=>{
+  if(String(url).endsWith('/token'))return Response.json({data:{bearer_token:'fixture-token'}});
+  if(String(url).includes('courier/partners'))return Response.json(response,{status});
+  throw new Error('Unexpected request');
+ };
+ const a=await torod.courierPartners('order','warehouse');assert.equal(a[0].warning,warning);assert.equal(a[0].pickupStatus,'Yes');
+ // Seed a verified Saudi catalog for the account's city ID translation.
+ const catalog=require('../server/address-catalog');
+ await catalog.read(torod.BASE,'get-all/countries?',async()=>[{id:1,code:'SA',name:'Saudi Arabia'}]);
+ await catalog.read(torod.BASE,'cities:all:sa',async()=>[{id:4,cities_id:44,name:'جدة'}]);
+ const b=await torod.quoteWithoutOrder({warehouse:'fixture',cityId:4,weight:1,orderTotal:100,boxes:1});assert.deepEqual(b,a);
+ response={status:true,message:'No shippers available.'};status=406;assert.deepEqual(await torod.courierPartners('order','warehouse','quick'),[]);
+ response={status:false,message:'Unexpected issue'};await assert.rejects(torod.courierPartners('order','warehouse'),e=>e.status===406);
+ status=200;response={data:{}};await assert.rejects(torod.courierPartners('order','warehouse'),/غير صالح/);
+ response={data:[{id:7}]};assert.equal(Number.isNaN((await torod.courierPartners('order','warehouse'))[0].rate),true);
+});
+test('429 cooldown blocks other endpoints and survives module reload; Retry-After seconds and dates are honored',async()=>{
+ let calls=0;global.fetch=async()=>{calls++;return Response.json({message:'Rate limited'},{status:429,headers:{'Retry-After':'120'}});};
+ await assert.rejects(torod.getWalletBalance(),e=>e.status===429&&e.provider==='torod'&&e.retryAfterMs>119000);
+ await assert.rejects(torod.courierPartners('order','warehouse'),e=>e.status===429);assert.equal(calls,1);
+ delete require.cache[require.resolve('../server/torod-requests')];const reloaded=require('../server/torod-requests');
+ const record=db.prepare('SELECT * FROM torod_request_limits').get();assert.throws(()=>reloaded.assertReady(record.scope),e=>e.status===429);
+ const until=Date.now()+180000;const error=reloaded.rateLimited('date-fixture',new Date(until).toUTCString());assert.ok(error.retryAfterMs>178000&&error.retryAfterMs<=180000);
+ assert.ok(reloaded.rateLimited('invalid-fixture','invalid').retryAfterMs>=59000);
+ db.prepare('UPDATE torod_request_limits SET until_ms=0').run();global.fetch=async()=>{calls++;return Response.json({data:{wallet_balance:50}});};assert.deepEqual(await torod.getWalletBalance(),{wallet_balance:50});assert.equal(calls,2);
+});
+test('overlapping order pages are deduplicated; workers share reads but manual refresh stays fresh',async()=>{
+ requests.clearOrderPages();let calls=0;
+ global.fetch=async url=>{calls++;const page=Number(new URL(url).searchParams.get('page'));return Response.json({data:Array.from({length:10},(_,i)=>({order_id:String((page-1)*5+i+1),status:'Created'}))});};
+ const results=await Promise.all([torod.findOrder('14',null,{shared:true}),torod.findOrder('13',null,{shared:true})]);assert.equal(calls,2);assert.equal(results[0].order_id,'14');assert.equal(results[1].order_id,'13');
+ await torod.findOrder('14',null,{shared:true});assert.equal(calls,2);
+ await torod.findOrder('14');assert.equal(calls,4);
+ requests.clearOrderPages();calls=0;global.fetch=async()=>{calls++;return Response.json({data:Array.from({length:10},(_,i)=>({order_id:String(i)}))});};
+ await assert.rejects(torod.findOrder('absent'),/الصفحة نفسها/);assert.equal(calls,2,'repeated pages must not consume all 100 requests');
+ requests.clearOrderPages();let attempts=0;await assert.rejects(requests.orderPage('retry',async()=>{attempts++;throw new Error('down');}));await requests.orderPage('retry',async()=>{attempts++;return [];});assert.equal(attempts,2);
+});

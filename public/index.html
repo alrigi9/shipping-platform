@@ -340,6 +340,19 @@
   .account-item { border:1px solid var(--line); border-radius:12px; padding:14px; margin:10px 0; overflow-wrap:anywhere; } .account-item p { margin:6px 0; } .account-item .action-row { flex-wrap:wrap; }
   .carrier-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:6px; } .carrier-checks label { display:flex; align-items:center; gap:8px; font-weight:400; } .carrier-checks input { width:20px; height:20px; }
   #view-account .settings-box { margin:16px 0; } #customerOrderSearch { flex-wrap:wrap; } #customerOrderSearch select { flex:1; min-width:130px; }
+
+/* Provider conditions remain visible above both payment methods. */
+.courier-method{display:block;font-size:.88rem;line-height:1.6;color:#315b4d;margin-top:6px}
+.courier-notice{display:block;font-size:.82rem;color:#79551b;margin-top:4px}
+.service-details{background:#f3f7f4;border:1px solid #ccdcd2;border-radius:14px;padding:16px;margin:16px 0;text-align:right;line-height:1.8;overflow-wrap:anywhere}
+.service-details h3{font-size:1rem;margin:0 0 8px;color:#123d30}
+.service-details p{margin:6px 0;font-size:.92rem}
+.service-details ul{margin:8px 0;padding-inline-start:20px;font-size:.92rem}
+.service-details .service-conflict{color:#79551b;font-size:.82rem}
+.service-details details{border-top:1px solid #ccdcd2;margin-top:10px;padding-top:10px;font-size:.86rem}
+.service-details summary{cursor:pointer;font-weight:600}
+.service-details .provider-warning{white-space:pre-wrap;unicode-bidi:plaintext}
+.courier[role="button"]:focus-visible{outline:3px solid #168367;outline-offset:3px}
 </style>
 </head>
 <body>
@@ -458,8 +471,10 @@
   <section id="flowCard" class="card hidden">
     <h2 style="margin-top:0">اختر شركة الشحن</h2>
     <p class="small">مرتبة من الأرخص للأغلى — الأسعار النهائية بالريال السعودي.</p>
+    <button type="button" class="secondary refresh-couriers" id="refreshCouriers">تحديث شركات الشحن</button>
     <div id="courierList"></div>
     <div id="paySection" class="hidden">
+      <div id="flowServiceDetails"></div>
       <button class="apay-btn" id="flowApayBtn"> Pay — ادفع عبر Apple Pay</button>
       <div id="flowApayNote" class="pay-note hidden">Apple Pay غير متوفر على هذا الجهاز/المتصفح — استخدم البطاقة بالأسفل.</div>
       <button class="pay-card-btn" id="flowCardBtn">ادفع بالبطاقة — مدى / فيزا / ماستركارد</button>

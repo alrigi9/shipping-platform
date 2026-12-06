@@ -211,7 +211,49 @@ function deliveryEstimate(courier) {
   return `${first} ${unit(first)}`;
 }
 
+function courierService(c) {
+  return c?.service || {method:'unknown',label:'طريقة تسليم الشحنة غير محددة',description:'تحقق من طريقة التسليم وشروط الشركة قبل الدفع.',notices:[],warning:''};
+}
+function appendServiceSummary(parent, courier) {
+  const service=courierService(courier),line=document.createElement('span');
+  line.className='courier-method';line.textContent=service.label;parent.append(line);
+  if(service.warning){const note=document.createElement('span');note.className='courier-notice';note.textContent='تنبيهات الشركة قبل الدفع';parent.append(note);}
+}
+function servicePanel(courier) {
+  const service=courierService(courier),panel=document.createElement('section');
+  panel.className='service-details';panel.setAttribute('aria-label','طريقة تسليم الشحنة وتنبيهات الشركة');
+  const heading=document.createElement('h3');heading.textContent='قبل الدفع — '+(courier?.name||'شركة الشحن');panel.append(heading);
+  const label=document.createElement('strong');label.textContent=service.label;panel.append(label);
+  const description=document.createElement('p');description.textContent=service.description;panel.append(description);
+  if(service.notices?.length){const list=document.createElement('ul');for(const notice of service.notices){const item=document.createElement('li');item.textContent=notice;list.append(item);}panel.append(list);}
+  if(service.conflict){const conflict=document.createElement('p');conflict.className='service-conflict';conflict.textContent=service.conflict;panel.append(conflict);}
+  if(service.warning){const details=document.createElement('details'),summary=document.createElement('summary'),raw=document.createElement('p');
+    // Keep all provider restrictions available, including unknown/untranslated wording.
+    details.open=true;summary.textContent='نص تنبيه الشركة';raw.className='provider-warning';raw.dir='auto';raw.textContent=service.warning;details.append(summary,raw);panel.append(details);}
+  return panel;
+}
+
+let courierRefreshPending=false;
+async function refreshCourierOptions(inChat=false) {
+  if(courierRefreshPending||paymentStartPending||paymentSubmitting||!state.orderId)return;
+  const orderId=state.orderId,previousCouriers=state.couriers,err=document.getElementById(inChat?'chatError':'flowError');
+  courierRefreshPending=true;hideError(err);
+  const buttons=[...document.querySelectorAll('.refresh-couriers')];buttons.forEach(b=>{b.disabled=true;b.setAttribute('aria-busy','true');});
+  try {
+    const list=await api('/api/couriers',{method:'POST',body:JSON.stringify({orderId})});
+    if(state.orderId!==orderId)return;
+    clearCardPayment();state.selected=null;state.couriers=list.couriers;
+    chatBox.querySelectorAll('.chat-payment-actions').forEach(node=>node.remove());
+    hide(document.getElementById('paySection'));
+    renderCouriers();if(inChat)chatShowCouriers();
+    if(!state.couriers.length)throw new Error('لا توجد شركات متاحة لهذا المسار ونوع الشحنة حاليًا.');
+  }catch(e){if(state.orderId===orderId){showError(err,e.message);if(inChat)chatMsg(e.message,'bot');}}
+  finally{courierRefreshPending=false;buttons.forEach(b=>{b.disabled=!!b.closest('#chatBox')&&(state.orderId!==orderId||state.couriers!==previousCouriers);b.removeAttribute('aria-busy');});}
+}
+document.getElementById('refreshCouriers').addEventListener('click',()=>refreshCourierOptions(false));
+
 function renderCouriers() {
+  const courierOrderId=state.orderId,courierOptions=state.couriers;
   clearFormPayment();
   const box = document.getElementById('courierList');
   box.innerHTML = '';
@@ -219,14 +261,18 @@ function renderCouriers() {
     const div = document.createElement('div');
     div.className = 'courier';
     div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${deliveryEstimate(c)}</span></div><div class="price">${c.priceSar} ريال</div>`;
+    appendServiceSummary(div.firstElementChild,c);
+    div.setAttribute('role','button');div.tabIndex=c.available===false?-1:0;
+    div.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();div.click();}});
     div.setAttribute('aria-disabled',String(c.available===false));
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا؛ اختر شركة أخرى.';div.append(note);}
     div.addEventListener('click', () => {
-      if(c.available===false||paymentStartPending||paymentSubmitting)return;
+      if(c.available===false||courierRefreshPending||paymentStartPending||paymentSubmitting||state.orderId!==courierOrderId||state.couriers!==courierOptions)return;
       clearCardPayment();
       state.selected = c;
       document.querySelectorAll('.courier').forEach((x) => x.classList.remove('selected'));
       div.classList.add('selected');
+      document.getElementById('flowServiceDetails').replaceChildren(servicePanel(c));
       show(document.getElementById('paySection'));
       document.getElementById('shipBtn').classList.add('hidden');
       applyApplePayState(document.getElementById('flowApayBtn'), document.getElementById('flowApayNote'));
@@ -238,7 +284,7 @@ function renderCouriers() {
 
 // ---------- step 2b: courier list INSIDE the chat ----------
 function chatShowCouriers() {
-  chatBox.querySelectorAll('.courier-btn').forEach(button=>button.disabled=true);
+  chatBox.querySelectorAll('.courier-btn,.refresh-couriers').forEach(button=>button.disabled=true);
   const courierOrderId=state.orderId,courierOptions=state.couriers;
   chatMsg('تمام، هذه شركات الشحن المتاحة — مرتبة من الأرخص للأغلى. اضغط على الشركة اللي تبيها:', 'bot');
   const bubble = chatBubble();
@@ -247,9 +293,10 @@ function chatShowCouriers() {
     const b = document.createElement('button');
     b.className = 'courier-btn';b.disabled=c.available===false;
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${deliveryEstimate(c)}</span>`;
+    appendServiceSummary(b,c);
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
-      if(paymentStartPending||paymentSubmitting||state.orderId!==courierOrderId||state.couriers!==courierOptions)return;
+      if(courierRefreshPending||paymentStartPending||paymentSubmitting||state.orderId!==courierOrderId||state.couriers!==courierOptions)return;
       clearCardPayment();
       state.selected = c;
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
@@ -260,6 +307,8 @@ function chatShowCouriers() {
     wrap.appendChild(b);
   });
   bubble.appendChild(wrap);
+  const refresh=document.createElement('button');refresh.type='button';refresh.className='secondary refresh-couriers';refresh.textContent='تحديث شركات الشحن';
+  refresh.addEventListener('click',()=>{if(state.orderId===courierOrderId&&state.couriers===courierOptions)refreshCourierOptions(true);});bubble.append(refresh);
 }
 
 function applyApplePayState(btn, noteEl) {
@@ -278,6 +327,7 @@ function chatShowPayment() {
   chatMsg('الآن الدفع — الدفع مسبق فقط. اختر طريقة الدفع:', 'bot');
   const bubble = chatBubble();
   bubble.classList.add('chat-payment-actions');
+  bubble.append(servicePanel(state.selected));
   const apayOk = applePayAvailable();
   const payBtn = (cls, label, disabled) => {
     const b = document.createElement('button');
@@ -459,7 +509,7 @@ async function renderEmbeddedPayment(container, context, verifyBtn) {
 
 // Native Apple Pay starts synchronously, before loading config or an intent.
 async function startPayment(gateway, context, verifyBtn, viaApplePay) {
-  if(paymentStartPending||paymentSubmitting)return;
+  if(courierRefreshPending||paymentStartPending||paymentSubmitting)return;
   const err = context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError');
   hideError(err);
   if(!state.orderId||!state.selected){showError(err,'اختر شركة الشحن أولًا.');return;}
@@ -470,7 +520,7 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
     return;
   }
   paymentStartPending=true;
-  const controls=[...document.querySelectorAll('.apay-btn,.pay-card-btn,.courier-btn')].map(button=>({button,disabled:button.disabled}));
+  const controls=[...document.querySelectorAll('.apay-btn,.pay-card-btn,.courier-btn,.refresh-couriers')].map(button=>({button,disabled:button.disabled}));
   const couriers=[...document.querySelectorAll('.courier')].map(element=>({element,disabled:element.getAttribute('aria-disabled')}));
   controls.forEach(({button})=>{button.disabled=true;button.setAttribute('aria-busy','true');});
   couriers.forEach(({element})=>element.setAttribute('aria-disabled','true'));

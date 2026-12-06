@@ -692,6 +692,26 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
     const afterPaid=await (await request('/api/invoices/moyasar',{orderId:declined.id,courierPartnerId:7},declined.h)).json();assert.equal(afterPaid.alreadyShipped,true);
     // Late carrier updates preserve identity and fulfillment count.
     const providerId=db.prepare('SELECT provider_order_id FROM checkout_meta WHERE order_id=?').get(declined.id).provider_order_id;providerOrders.get(providerId).status='Delivered';await sync(declined);assert.equal((await view(declined)).lifecycle.trackingStatus,'Delivered');
+    // Worker status checks are paced independently of payment reconciliation.
+    const life=require('../server/lifecycle'),torodClient=require('../server/torod'),gateways=require('../server/gateways');
+    const originalFind=torodClient.findOrder,originalInvoice=gateways.getMoyasarInvoice;
+    let shippingReads=0,paymentReads=0;
+    torodClient.findOrder=async(...args)=>{shippingReads++;return originalFind(...args);};
+    gateways.getMoyasarInvoice=async(...args)=>{paymentReads++;return originalInvoice(...args);};
+    try {
+      db.prepare('DELETE FROM shipping_status_polls WHERE order_id=?').run(declined.id);
+      await life.sync(declined.id,'worker');const firstReads=shippingReads,firstPayments=paymentReads;
+      assert.ok(firstReads>0&&firstPayments>0);
+      await life.sync(declined.id,'worker');assert.equal(shippingReads,firstReads);assert.ok(paymentReads>firstPayments);
+      // A provider cooldown must not prevent the earlier Moyasar read or multiply identical history entries.
+      torodClient.findOrder=async()=>{const error=new Error('fixture provider cooling off');error.status=429;error.provider='torod';throw error;};
+      const beforePaymentReads=paymentReads;
+      await assert.rejects(life.sync(declined.id,'admin'),e=>e.status===429);
+      await assert.rejects(life.sync(declined.id,'admin'),e=>e.status===429);
+      assert.ok(paymentReads>=beforePaymentReads+2);
+      assert.equal(db.prepare("SELECT count(*) n FROM order_events WHERE order_id=? AND type='sync_error' AND details LIKE '%fixture provider cooling off%'").get(declined.id).n,1);
+    } finally {torodClient.findOrder=originalFind;gateways.getMoyasarInvoice=originalInvoice;}
+
     // Expired invoice can be replaced explicitly; stale duplicate renewal reuses the replacement.
     const expired=await newOrder();await start(expired);pay(expired,'failed');invoices.get(expired.invoice).status='expired';await sync(expired);assert.equal((await view(expired)).lifecycle.actions.canRenew,true);
     const old=expired.invoice,beforeInvoices=invoiceCount;
@@ -1181,6 +1201,7 @@ test('durable catalogs update atomically, preserve last good data on failure, an
 
 test('embedded Moyasar payment via Payment Intents pays and ships without a hosted invoice', async () => {
   const originalFetch = global.fetch, payments = new Map();
+  let providerWarning='You have to drop-off this parcel at the nearest SMSA retail outlet';
   let intentCount = 0, invoiceCount = 0, shipCount = 0, created = 0, client = 200, lastIntentRequest = null;
   const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
   global.fetch = async (url, options = {}) => {
@@ -1195,7 +1216,7 @@ test('embedded Moyasar payment via Payment Intents pays and ships without a host
       if (u.pathname.endsWith('/get-all/districts')) return json({ data: [{ id: 1, name_ar: 'District A' }, { id: 2, name_ar: 'District B' }] });
       if (u.pathname.endsWith('/create/address')) return json({ data: { warehouse: b.warehouse }, status: true });
       if (u.pathname.endsWith('/order/create')) { created++; return json({ data: { order_id: 'intent-provider-' + created, reference_id: b.reference_id, status: 'Created', tracking_id: null, aws_label: null } }); }
-      if (u.pathname.endsWith('/courier/partners')) return json({ data: [{ id: 7, name: 'SMSA', rate: 20 }] });
+      if (u.pathname.endsWith('/courier/partners')) return json({ data: [{ id: 7, name: 'SMSA', rate: 20, pickup_status:'Yes', warning:providerWarning }] });
       if (u.pathname.endsWith('/order/ship/process')) { shipCount++; return json({ data: { order_id: b.order_id, shipment_id: 'shipment-intent-' + created, tracking_id: 'track-intent-' + created, aws_label: 'https://labels.example/intent.pdf', status: 'Ready For Pickup' } }); }
     }
     if (u.hostname === 'api.moyasar.com') {
@@ -1230,6 +1251,16 @@ test('embedded Moyasar payment via Payment Intents pays and ships without a host
     // shared test-DB state), so the expected amount is derived from it.
     const order = await newOrder();
     const couriers = await (await request('/api/couriers', { orderId: order.id }, order.h)).json();
+    assert.equal(couriers.couriers[0].service.method,'branch');
+    assert.equal(couriers.couriers[0].service.warning,providerWarning);
+    assert.equal(couriers.couriers[0].basePriceSar,undefined);
+    assert.equal(couriers.couriers[0].pricingRule,undefined);
+    const quotedWarning=providerWarning;providerWarning='New restrictions from the carrier';
+    const changed=await request('/api/payments/moyasar/intent',{orderId:order.id,courierPartnerId:7},order.h);
+    assert.equal(changed.status,409);assert.match((await changed.json()).error,/تغيرت شروط/);assert.equal(intentCount,0);
+    const legacyChanged=await request('/api/invoices/moyasar',{orderId:order.id,courierPartnerId:7},order.h);
+    assert.equal(legacyChanged.status,409);assert.equal(invoiceCount,0);
+    providerWarning=quotedWarning;
     const priceSar = couriers.couriers[0].priceSar;
     assert.ok(Number.isFinite(priceSar) && priceSar > 0);
     const expectedHalalas = Math.round(priceSar * 100);

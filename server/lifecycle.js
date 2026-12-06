@@ -4,6 +4,7 @@ const lockContext=new (require('node:async_hooks').AsyncLocalStorage)();
 const {db,getSetting,setSetting}=require('./db');
 const gw=require('./gateways'),torod=require('./torod'),pricing=require('./pricing'),wallet=require('./wallet');
 const secrets=require('./secrets');
+db.exec('CREATE TABLE IF NOT EXISTS shipping_status_polls (order_id TEXT PRIMARY KEY, last_polled_ms INTEGER NOT NULL)');
 const fail=(message,status=409)=>{const e=new Error(message);e.status=status;throw e;};
 const clean=value=>require('./security').redact(value).replace(/https?:\/\/\S+|torod|طرود/ig,'مزود الخدمة').slice(0,500);
 const number=row=>JSON.parse(row.details).orderNumber||row.id;
@@ -34,7 +35,14 @@ function event(id,type,actor,details={}){db.prepare('INSERT INTO order_events(or
 function state(id,next,actor,details={}){
   const row=rowFor(id);if(row.state!==next){db.prepare('UPDATE customer_orders SET state=? WHERE id=?').run(next,id);event(id,next,actor,details);}
 }
-function error(id,phase,e,actor){db.prepare('UPDATE checkout_meta SET last_error=? WHERE order_id=?').run(clean(e.message),id);event(id,phase,actor,{message:clean(e.message)});}
+function error(id,phase,e,actor){
+  const message=clean(e.message);db.prepare('UPDATE checkout_meta SET last_error=? WHERE order_id=?').run(message,id);
+  if(phase==='sync_error'){
+    const recent=db.prepare("SELECT details FROM order_events WHERE order_id=? AND type=? AND created_at>datetime('now','-10 minutes') ORDER BY id DESC LIMIT 1").get(id,phase);
+    if(recent&&JSON.parse(recent.details).message===message)return;
+  }
+  event(id,phase,actor,{message});
+}
 async function locked(id,fn){
   const token=crypto.randomUUID(),now=Date.now();
   const ok=db.prepare('INSERT INTO order_locks(order_id,token,expires) VALUES(?,?,?) ON CONFLICT(order_id) DO UPDATE SET token=excluded.token,expires=excluded.expires WHERE order_locks.expires<?').run(id,token,now+10*60_000,now);
@@ -197,10 +205,10 @@ async function prepareOrder(id,actor){
     else state(id,'created',actor,{providerOrderId:result.orderId});return rowFor(id);
   }catch(e){state(id,e.definitiveRejection?'order_creation_failed':'order_creation_unknown',actor);error(id,'order_creation_error',e,actor);return rowFor(id);}
 }
-async function recoverOrder(row,actor){
+async function recoverOrder(row,actor,{shared=false}={}){
   // Torod stores the NUMERIC reference (the 10 digits of the sh... number),
   // so recovery must look it up by that reference, not by the sh... number.
-  const m=meta(row),found=await torod.findOrder(m.provider_order_id,torod.numericReference(number(row)));
+  const m=meta(row),found=await torod.findOrder(m.provider_order_id,torod.numericReference(number(row)),{shared});
   if(!found)return null;
   if(!found.order_id)fail('رد متابعة الطلب غير مكتمل.');
   if(!m.provider_order_id){db.prepare('UPDATE checkout_meta SET provider_order_id=? WHERE order_id=?').run(String(found.order_id),row.id);db.prepare('UPDATE order_numbers SET provider_order_id=? WHERE sequence=?').run(String(found.order_id),Number(number(row).slice(2)));}
@@ -235,6 +243,7 @@ async function startPayment(id,partnerId,{renew=false,previousInvoiceId}={},acto
     const currentRates=await torod.courierPartners(meta(row).provider_order_id,row.warehouse,shipmentType(row));
     const currentRate=currentRates.find(rate=>String(rate.partnerId)===String(q.partnerId));
     if(!currentRate||!Number.isFinite(currentRate.rate)||currentRate.rate<0||currentRate.rate>q.basePriceSar)fail('تغير عرض شركة الشحن؛ حدّث شركات الشحن قبل الدفع.');
+    if(require('./carrier-service').termsChanged(q,currentRate))fail('تغيرت شروط تسليم الشحنة؛ حدّث شركات الشحن واقرأ التنبيهات قبل الدفع.');
     await wallet.reserve(id,q.basePriceSar);
     const attemptId=crypto.randomUUID(),previous=row.payment_id;
     db.transaction(()=>{db.prepare("INSERT INTO invoice_attempts(attempt_id,order_id,status,amount) VALUES(?,?,'creating',?)").run(attemptId,id,Math.round(q.priceSar*100));db.prepare("UPDATE customer_orders SET state='payment_creating',selected_quote=?,gateway='moyasar',payment_id=NULL,payment_response=NULL WHERE id=?").run(JSON.stringify(q),id);event(id,'payment_creating',actor,{attemptId,previousInvoiceId:previous});})();
@@ -330,6 +339,7 @@ async function startIntentPayment(id, partnerId, { renew = false, previousPaymen
     const currentRates = await torod.courierPartners(meta(row).provider_order_id, row.warehouse, shipmentType(row));
     const currentRate = currentRates.find(rate => String(rate.partnerId) === String(q.partnerId));
     if (!currentRate || !Number.isFinite(currentRate.rate) || currentRate.rate < 0 || currentRate.rate > q.basePriceSar) fail('تغير عرض شركة الشحن؛ حدّث شركات الشحن قبل الدفع.');
+    if(require('./carrier-service').termsChanged(q,currentRate))fail('تغيرت شروط تسليم الشحنة؛ حدّث شركات الشحن واقرأ التنبيهات قبل الدفع.');
     await wallet.reserve(id, q.basePriceSar);
     // Reuse an unused, unexpired intent for this order instead of
     // creating another one (the client_secret is stored sealed).
@@ -429,9 +439,11 @@ async function syncInternal(id,actor,{fulfill=false}={}){
     const found=await recoverOrder(row,actor);
     if(found?.tracking_id&&summary?.canShip)completeShipment(row,{shipmentId:found.shipment_id,trackingId:String(found.tracking_id),awsLabel:found.aws_label,status:found.status},{raw:summary.current.raw},actor);
   }else if(row.result){
-    const found=await recoverOrder(row,actor);
+    const lastPoll=db.prepare('SELECT last_polled_ms FROM shipping_status_polls WHERE order_id=?').get(id)?.last_polled_ms||0;
+    const found=actor==='worker'&&Date.now()-lastPoll<300000?null:await recoverOrder(row,actor,{shared:actor==='worker'});
     if(found?.tracking_id&&String(found.tracking_id)!==JSON.parse(row.result).trackingId)fail('رقم تتبع المزود لا يطابق البوليصة المحفوظة.');
     if(found?.status){const result=JSON.parse(row.result);if(result.status!==found.status){result.status=clean(found.status);if(found.aws_label)result.awsLabel=found.aws_label;db.prepare('UPDATE customer_orders SET result=? WHERE id=?').run(JSON.stringify(result),id);db.prepare('UPDATE shipments SET status=?,aws_label=? WHERE order_id=?').run(result.status,result.awsLabel,id);event(id,'shipment_status',actor,{status:result.status});}}
+    if(found)db.prepare('INSERT INTO shipping_status_polls VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET last_polled_ms=excluded.last_polled_ms').run(id,Date.now());
   }else if(fulfill&&(row.state==='paid'||(row.state==='shipping_failed'&&meta(row).shipping_state==='funding_wait'))&&summary?.canShip&&!meta(row).cancel_requested)await issueShipment(row,summary,actor);
   if(meta(rowFor(id)).cancel_requested&&rowFor(id).state==='created'&&!rowFor(id).payment_id)state(id,'cancelled',actor);
   reconcileRefunds(id,actor);
@@ -511,7 +523,7 @@ async function tick(){
   try{
     const t=torod.getConfig();if(!t.clientId||!t.clientSecret||!gw.moyasarConfig().secretKey)return;
     const rows=db.prepare(`SELECT o.id FROM customer_orders o LEFT JOIN checkout_meta m ON m.order_id=o.id LEFT JOIN sync_schedule j ON j.order_id=o.id WHERE o.state NOT IN ('created','order_creation_failed') AND (o.payment_id IS NOT NULL OR o.state IN ('order_creating','order_creation_unknown','payment_creating','shipping','shipping_unknown')) AND o.created_at>datetime('now','-30 days') AND (m.last_sync IS NULL OR datetime(m.last_sync)<datetime('now','-1 minute')) AND COALESCE(j.next_at,0)<=? ORDER BY COALESCE(m.last_sync,'') LIMIT 10`).all(Date.now());
-    for(const row of rows){try{await sync(row.id,'worker',{fulfill:true});db.prepare('DELETE FROM sync_schedule WHERE order_id=?').run(row.id);}catch(e){const failures=Math.min(12,(db.prepare('SELECT failures FROM sync_schedule WHERE order_id=?').get(row.id)?.failures||0)+1);db.prepare('INSERT INTO sync_schedule VALUES(?,?,?) ON CONFLICT(order_id) DO UPDATE SET failures=excluded.failures,next_at=excluded.next_at').run(row.id,failures,Date.now()+Math.min(6*3600000,60000*2**failures));db.prepare("UPDATE worker_runs SET last_error=? WHERE name='reconcile'").run(clean(e.message));}}
+    for(const row of rows){try{await sync(row.id,'worker',{fulfill:true});db.prepare('DELETE FROM sync_schedule WHERE order_id=?').run(row.id);}catch(e){const failures=Math.min(12,(db.prepare('SELECT failures FROM sync_schedule WHERE order_id=?').get(row.id)?.failures||0)+1);db.prepare('INSERT INTO sync_schedule VALUES(?,?,?) ON CONFLICT(order_id) DO UPDATE SET failures=excluded.failures,next_at=excluded.next_at').run(row.id,failures,Date.now()+(e.provider==='torod'&&e.status===429?60000:Math.min(6*3600000,60000*2**failures)));db.prepare("UPDATE worker_runs SET last_error=? WHERE name='reconcile'").run(clean(e.message));}}
   }catch(e){db.prepare("UPDATE worker_runs SET last_error=? WHERE name='reconcile'").run(clean(e.message));}
   finally{db.prepare("UPDATE worker_runs SET finished_at=? WHERE name='reconcile'").run(Date.now());}
 }

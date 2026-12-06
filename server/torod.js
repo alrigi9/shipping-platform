@@ -12,6 +12,8 @@
 const { db, reserveOrderNumber } = require('./db');
 const crypto = require('crypto');
 const secrets=require('./secrets');
+const requests=require('./torod-requests');
+function requestScope(){return BASE+crypto.createHash('sha256').update(getConfig().clientId).digest('hex');}
 const {SHIPPING_EMAIL} = require('./contact');
 
 const BASE = (process.env.TOROD_BASE_URL || 'https://demo.stage.torod.co/en/api/').replace(/\/$/, '') + '/';
@@ -42,12 +44,14 @@ function formData(fields) {
 }
 
 async function torodRaw(method, endpoint, { fields, token } = {}) {
+  const scope=requestScope();requests.assertReady(scope);
   const url = BASE + endpoint.replace(/^\//, '');
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   const opts = { method, headers, signal: AbortSignal.timeout(20000) };
   if (fields) opts.body = formData(fields);
   const res = await fetch(url, opts);
+  if(res.status===429){await res.body?.cancel();throw requests.rateLimited(scope,res.headers.get('retry-after'));}
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch { /* keep raw text */ }
@@ -66,6 +70,7 @@ async function torodRaw(method, endpoint, { fields, token } = {}) {
     err.body = json || text;
     throw err;
   }
+  if(method==='POST'&&/^order\//.test(endpoint))requests.clearOrderPages();
   return json;
 }
 
@@ -184,25 +189,27 @@ async function createOrder(o, reservedNumber) {
 /** Courier partners for an order. Price field is `rate` (NOT price/shipping_price). */
 async function courierPartners(orderId, warehouse, type = 'normal') {
   if (!warehouse) throw new Error('عنوان استلام المرسل مطلوب.');
-  const json = await authed('POST', 'courier/partners', {
-    order_id: orderId,
-    warehouse,
-    type,
-    filter_by: 'cheapest',
-  });
-  const list = Array.isArray(json?.data) ? json.data : [];
-  return list.map((c) => ({
-    id: c.id,
-    partnerId: c.id,
-    name: c.title_arabic || c.name || c.title,
-    providerName: c.name || c.title,
-    title: c.title_arabic || c.title || c.name,
-    rate: Number(c.rate ?? c.price ?? c.shipping_price ?? 0),
-    days: parseDays(c.approximate_delivery_time),
-    deliveryTime: c.approximate_delivery_time || '',
-    pickupStatus: c.pickup_status || '',
-    warning: c.warning || '',
-  }));
+  const list = await courierResponse('courier/partners', {order_id:orderId,warehouse,type,filter_by:'cheapest'});
+  return list.map(mapCourier);
+}
+async function courierResponse(endpoint,fields) {
+  let json;
+  try {json=await authed('POST',endpoint,fields);}
+  catch(error){
+    // This specific provider response means no service for this route/type.
+    if(error.status===406&&error.body?.status===true&&/^no shippers available[.!]?$/i.test(String(error.body.message||'').trim()))return [];
+    throw error;
+  }
+  if(!Array.isArray(json?.data))throw new Error('رد أسعار شركات الشحن غير صالح.');
+  return json.data;
+}
+function mapCourier(c) {
+  const value=c.rate??c.price??c.shipping_price;
+  return {id:c.id,partnerId:c.id,name:c.title_arabic||c.name||c.title,
+    providerName:c.name||c.title,title:c.title_arabic||c.title||c.name,
+    rate:value==null||String(value).trim()===''?NaN:Number(value),
+    days:parseDays(c.approximate_delivery_time),deliveryTime:c.approximate_delivery_time||'',
+    pickupStatus:c.pickup_status||'',warning:c.warning||''};
 }
 
 function parseDays(s) {
@@ -430,25 +437,28 @@ async function allCouriers() {
   return json.data.map(c => ({ id: c.id, partnerId: c.id, name: c.title_arabic || c.name || c.title || String(c.id) }));
 }
 async function quoteWithoutOrder(input) {
-  const json = await authed('POST', 'courier/partners/list', {
+  const list = await courierResponse('courier/partners/list', {
     warehouse: input.warehouse, customer_city_id: await providerCityId(input.cityId), weight: input.weight,
     order_total: input.orderTotal, no_of_box: input.boxes, payment: 'Prepaid', type: 'normal', filter_by: 'cheapest', is_insurance: 0,
   });
-  if (!Array.isArray(json?.data)) throw new Error('رد أسعار شركات الشحن غير صالح.');
-  return json.data.map(c => ({id:c.id,partnerId:c.id,providerName:c.name||c.title,name:c.title_arabic||c.name||c.title,rate:Number(c.rate),days:parseDays(c.approximate_delivery_time),deliveryTime:c.approximate_delivery_time||''}));
+  return list.map(mapCourier);
 }
 
 // A missing record is not proof that an ambiguous write failed.
-async function findOrder(providerId, reference) {
+async function findOrder(providerId, reference, {shared=false}={}) {
   const seen=new Set();
   for(let page=1;page<=100;page++) {
-    const json=await authed('GET','order/list?page='+page);
+    const scope=requestScope();requests.assertReady(scope);
+    const load=()=>authed('GET','order/list?page='+page);
+    const json=await (shared?requests.orderPage(scope+':'+page,load):load());
     if(!Array.isArray(json?.data)) throw new Error('رد متابعة الطلب غير صالح.');
-    const matches=json.data.filter(o=>(providerId && String(o.order_id)===String(providerId)) || (reference && [o.order_id,o.reference_id].some(v=>String(v)===reference)));
+    const unique=[...new Map(json.data.filter(o=>o?.order_id!=null).map(o=>[String(o.order_id),o])).values()];
+    const matches=unique.filter(o=>(providerId && String(o.order_id)===String(providerId)) || (reference && [o.order_id,o.reference_id].some(v=>String(v)===reference)));
     if(matches.length>1) throw new Error('أكثر من طلب يطابق المرجع؛ يلزم مراجعة.');
     if(matches.length)return matches[0];
-    for(const o of json.data){if(seen.has(String(o.order_id)))throw new Error('تعذر إكمال صفحات متابعة الطلب.');seen.add(String(o.order_id));}
+    let added=0;for(const o of unique){const key=String(o.order_id);if(!seen.has(key)){seen.add(key);added++;}}
     if(json.data.length<10)return null;
+    if(!added)throw new Error('تعذر إكمال صفحات متابعة الطلب؛ أعاد المزود الصفحة نفسها.');
   }
   throw new Error('تعذر العثور على الطلب ضمن صفحات المتابعة المتاحة.');
 }
