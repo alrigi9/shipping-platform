@@ -30,7 +30,9 @@ function orderCard(order,isAdmin=false){
   if(isAdmin){
   dataItem(grid,'الحالة التفصيلية',orderLabels[order.state]||order.state);
   dataItem(grid,'حالة الدفع',payLabels[info.paymentState]||info.paymentState);dataItem(grid,'حالة إصدار الشحنة',shippingLabels[info.shippingState]||info.shippingState);
-  dataItem(grid,'شركة الشحن',order.selected?.name);dataItem(grid,'سعر البيع (ريال)',money(order.selected?.priceSar));
+  dataItem(grid,'شركة الشحن',order.selected?.name);dataItem(grid,'سعر البيع (ريال)',money(info.financial?.saleSar??order.selected?.priceSar));
+  dataItem(grid,'تكلفة الشحن لدى طرود (ريال)',money(info.financial?.costSar??order.selected?.basePriceSar));
+  dataItem(grid,'الربح التقديري (ريال)',money(info.financial?.profitSar));
   dataItem(grid,'رقم فاتورة ميسر',info.invoiceId);dataItem(grid,'رقم الشحنة في المنصة',info.localShipmentId);dataItem(grid,'رقم شحنة الناقل',info.shipmentId);dataItem(grid,'رقم التتبع',info.trackingId);dataItem(grid,'حالة النقل',info.trackingStatus);
   dataItem(grid,'المرسل',d.sender?`${d.sender.name} — ${d.sender.phone}`:'');dataItem(grid,'عنوان الاستلام',d.sender?`${d.sender.city}، ${d.sender.district}، ${d.sender.address}`:'');
   dataItem(grid,'المستلم',`${d.recipientName||''} — ${d.recipientPhone||''}`);dataItem(grid,'عنوان التوصيل',`${d.city||''}، ${d.district||''}، ${d.address||''}`);

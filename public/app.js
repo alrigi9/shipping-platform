@@ -432,7 +432,12 @@ const BASE_CHAT_STEPS = [
   { key: 'itemDescription', q: 'وش وصف الشحنة؟ (مثال: ملابس)', validate: (v) => v.trim().length >= 3 || 'اكتب وصف الشحنة.' },
   { key: 'orderTotal', q: 'كم قيمة الطلب بالريال؟', validate: (v) => Number(v) > 0 || 'القيمة يجب أن تكون أكبر من صفر.' },
   { key: 'weightKg', q: 'كم وزن الشحنة بالكيلو؟ (أقصى 30 كغ)', validate: (v) => Number(v) > 0 && Number(v) <= 30 || 'الوزن يجب أن يكون بين 0 و 30 كغ.' },
+  // Service type: the customer picks; Torod decides which carriers exist
+  // for that type on the route — a type with no carrier from Torod simply
+  // shows no couriers for it. Never a free-text answer: chips only.
+  { key: 'shipmentType', q: 'وش نوع الشحنة؟', choices: [['normal', 'عادي'], ['cold', 'مبرد'], ['quick', 'سريع']], validate: (v) => ['normal', 'cold', 'quick'].includes(v) || 'اختر نوع الشحنة من الخيارات.' },
 ];
+const SHIPMENT_TYPE_LABELS = { normal: 'عادي', cold: 'مبرد', quick: 'سريع' };
 let chatSteps = [...BASE_CHAT_STEPS];
 const chatAnswers = {};
 let chatStep = 0;
@@ -469,11 +474,20 @@ function renderChips(items) {
 }
 function chatAsk() {
   if (chatStep < chatSteps.length) {
-    chatMsg(chatSteps[chatStep].q, 'bot');
-    const input=document.getElementById('chatInput'),phone=/Phone$/.test(chatSteps[chatStep].key);
+    const step=chatSteps[chatStep];
+    chatMsg(step.q, 'bot');
+    const input=document.getElementById('chatInput'),phone=/Phone$/.test(step.key);
+    if (step.choices) {
+      input.disabled=true;input.placeholder='اختر نوع الشحنة من الخيارات بالأسفل';
+      document.getElementById('chatPhonePrefix').classList.add('hidden');
+      renderChips(step.choices.map(([value,label])=>({label,onClick:()=>{chatMsg(label,'user');chatAnswer(value);}})));
+      return;
+    }
+    input.disabled=false;
+    document.getElementById('chatChips').replaceChildren();
     input.inputMode=phone?'numeric':'text';input.maxLength=phone?9:500;input.placeholder=phone?'5xxxxxxxx':'اكتب رسالتك…';input.dir=phone?'ltr':'auto';
     document.getElementById('chatPhonePrefix').classList.toggle('hidden',!phone);
-    if(['itemDescription','orderTotal','weightKg'].includes(chatSteps[chatStep].key))input.value=document.querySelector('#webForm [name="'+chatSteps[chatStep].key+'"]').defaultValue;
+    if(['itemDescription','orderTotal','weightKg'].includes(step.key))input.value=document.querySelector('#webForm [name="'+step.key+'"]').defaultValue;
   }
 }
 // Manual entry: try to resolve the typed city/district names to Torod IDs
@@ -520,6 +534,8 @@ async function chatAnswer(val) {
   if (/Phone$/.test(step.key)) v = '966'+v;
   chatAnswers[step.key] = v;
   chatStep += 1;
+  // A choice step's chips must not linger after the answer is accepted.
+  document.getElementById('chatChips').replaceChildren();
   if (chatStep < chatSteps.length) { chatAsk(); return; }
   try { await resolveManualCityDistrict(); } catch (e) { chatMsg(e.message, 'bot'); renderChips([{ label: 'تعديل البيانات في النموذج', onClick: () => showView('form') }]); return; }
   const order = {
@@ -536,6 +552,7 @@ async function chatAnswer(val) {
     itemDescription: chatAnswers.itemDescription,
     orderTotal: Number(chatAnswers.orderTotal),
     weightKg: Number(chatAnswers.weightKg),
+    shipmentType: chatAnswers.shipmentType || 'normal',
     noOfBox: 1,
     payment: 'Prepaid',
   };
@@ -549,6 +566,7 @@ async function chatAnswer(val) {
     <p>المستلم: ${order.recipientName} — ${order.recipientPhone}</p>
     <p>${order.city} — ${order.district} — ${order.address}</p>
     <p>الوصف: ${order.itemDescription} — القيمة: ${order.orderTotal} ريال — الوزن: ${order.weightKg} كغ</p>
+    <p>نوع الشحنة: ${SHIPMENT_TYPE_LABELS[order.shipmentType] || 'عادي'}</p>
     <p>الدفع: مسبق</p>`;
   chatBox.appendChild(card);show(card);chatBox.scrollTop=chatBox.scrollHeight;
 }
@@ -697,6 +715,7 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
     itemDescription: f.get('itemDescription').trim(),
     orderTotal: Number(f.get('orderTotal')),
     weightKg: Number(f.get('weightKg')),
+    shipmentType: f.get('shipmentType') || 'normal',
     noOfBox: Number(f.get('noOfBox') || 1),
     payment: 'Prepaid',
   };

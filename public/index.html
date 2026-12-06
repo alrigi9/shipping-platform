@@ -292,6 +292,15 @@
           </div>
         </div>
         <p class="hint" id="boxCountHint">عدد الصناديق: عدد صحيح من 1 إلى 100.</p><p class="error hidden" id="boxCountError" role="status"></p>
+        <div>
+          <label for="shipmentType">نوع الشحنة</label>
+          <select id="shipmentType" name="shipmentType">
+            <option value="normal" selected>عادي</option>
+            <option value="cold">مبرد</option>
+            <option value="quick">سريع</option>
+          </select>
+          <p class="hint">المبرد للحلويات والأغذية التي تحتاج تبريدًا، والسريع للتوصيل خلال ساعات داخل المدن الرئيسية. يظهر كل نوع فقط إذا وفرته طرود لهذا المسار.</p>
+        </div>
         </fieldset>
         <button class="primary" type="submit">إنشاء الطلب وعرض شركات الشحن</button>
       </form>
