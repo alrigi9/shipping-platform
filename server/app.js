@@ -89,7 +89,7 @@ app.get('/api/districts', asyncH(async (req, res) => {
 // code is empty or cannot be resolved. Rate-limited with the other
 // /api/address routes (see the limit() call above).
 app.get('/api/address/lookup', asyncH(async (req, res) => {
-  res.json({ ok: true, ...(await torod.lookupShortAddress(req.query.code)) });
+  res.json({ ok: true, ...(await torod.lookupShortAddress(req.query.code, { debug: req.query.debug === '1' })) });
 }));
 
 require('./customer-auth').mount(app,asyncH);

@@ -451,7 +451,7 @@ function matchCatalogName(name, items) {
     return have.some(h => want.includes(h));
   })) || null;
 }
-async function lookupShortAddress(code) {
+async function lookupShortAddress(code, opts = {}) {
   const short = normalizeShortAddress(code);
   if (!SHORT_ADDRESS_RE.test(short)) {
     const e = new Error('اكتب العنوان المختصر بصيغته الصحيحة: 4 أحرف ثم 4 أرقام، مثال: RRRD2929.');
@@ -500,7 +500,11 @@ async function lookupShortAddress(code) {
     if (found) district = { id: Number(found.id), name: found.name };
     else unmatched.push('district');
   } else if (districtName) unmatched.push('district');
-  return { shortAddress: short, city, district, cityName, districtName, address, postalCode, matched: unmatched.length === 0, unmatched };
+  const out = { shortAddress: short, city, district, cityName, districtName, address, postalCode, matched: unmatched.length === 0, unmatched };
+  // Temporary debug: ?debug=1 echoes Torod's raw payload so the real field
+  // shape can be confirmed against a live code, then removed with the fix.
+  if (opts.debug) out.debug = raw;
+  return out;
 }
 
 let catalogRefresh=null;
