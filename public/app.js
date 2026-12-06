@@ -22,12 +22,16 @@ function hideError(el) { hide(el); el.textContent = ''; }
 async function api(path, opts = {}) {
   const catalog = (!opts.method || opts.method === 'GET') && /^\/api\/(cities|districts)(?:\?|$)/.test(path);
   for (let attempt = 0; attempt < 60; attempt++) {
+    const category=/^\/api\/(cities|districts|address)(?:[/?]|$)/.test(path)?'addresses':path.startsWith('/api/couriers')?'quotes':/^\/api\/orders$/.test(path)?'order':/^\/api\/(payments|invoices|charges)(?:[/?]|$)/.test(path)?'payment':/^\/api\/orders\//.test(path)?'tracking':null;
+    const started=performance.now();
     const res = await fetch(path, {
       ...opts,
       headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-    });
+    }).catch(error=>{if(category)window.shipAnalytics?.request(category,performance.now()-started,0);throw error;});
+    if(category)window.shipAnalytics?.request(category,performance.now()-started,res.status);
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.ok === false) throw new Error(json.error || `خطأ HTTP ${res.status}`);
+    if(path.startsWith('/api/couriers')&&Array.isArray(json.couriers)&&json.couriers.length)window.shipAnalytics?.stage(2);
     if (!catalog || res.status !== 202 || !json.loading) return json;
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
@@ -181,10 +185,10 @@ async function createOrderAndShowCouriers(order, errorEl, inChat) {
     if(!state.requestId||state.requestHash!==fingerprint){state.requestId=requestKey();state.requestHash=fingerprint;saveFlow();}
     const res = await api('/api/orders', { method: 'POST', headers:{'Idempotency-Key':state.requestId}, body: JSON.stringify(order) });
     state.order = order;
-    state.orderId = res.orderId; state.orderNumber = res.orderNumber; saveFlow();
+    state.orderId = res.orderId; state.orderNumber = res.orderNumber; saveFlow();window.shipAnalytics?.order(res.orderId);
     if(res.state&&res.state!=='created'){showView('shipments');throw new Error('حُفظ طلبك '+res.orderNumber+'. راجع حالته في الصفحة المعروضة قبل إعادة المحاولة.');}
     const list = await api('/api/couriers', { method: 'POST', body: JSON.stringify({ orderId: res.orderId, payment: order.payment }) });
-    state.couriers = list.couriers;
+    state.couriers = list.couriers;if(list.couriers.length)window.shipAnalytics?.stage(2);
     if (!state.couriers.length) throw new Error('لا توجد شركات شحن متاحة لهذا الطلب حالياً — جرّب مرة ثانية.');
     if (inChat) chatShowCouriers();
     else { renderCouriers(); show(document.getElementById('flowCard')); document.getElementById('flowCard').scrollIntoView({ behavior: 'smooth' }); }
@@ -269,7 +273,7 @@ function renderCouriers() {
     div.addEventListener('click', () => {
       if(c.available===false||courierRefreshPending||paymentStartPending||paymentSubmitting||state.orderId!==courierOrderId||state.couriers!==courierOptions)return;
       clearCardPayment();
-      state.selected = c;
+      state.selected = c;window.shipAnalytics?.stage(3);
       document.querySelectorAll('.courier').forEach((x) => x.classList.remove('selected'));
       div.classList.add('selected');
       document.getElementById('flowServiceDetails').replaceChildren(servicePanel(c));
@@ -298,7 +302,7 @@ function chatShowCouriers() {
     b.addEventListener('click', () => {
       if(courierRefreshPending||paymentStartPending||paymentSubmitting||state.orderId!==courierOrderId||state.couriers!==courierOptions)return;
       clearCardPayment();
-      state.selected = c;
+      state.selected = c;window.shipAnalytics?.stage(3);
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
       b.classList.add('selected');
       chatMsg(`اخترت شركة ${c.name} — ${c.priceSar} ريال.`, 'user');
@@ -514,6 +518,7 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
   hideError(err);
   if(!state.orderId||!state.selected){showError(err,'اختر شركة الشحن أولًا.');return;}
   const orderId=state.orderId,selected=state.selected;
+  window.shipAnalytics?.stage(4);window.shipAnalytics?.order(orderId);
   if (!viaApplePay && activeCardForm?.host.isConnected && activeCardForm.orderId === orderId && activeCardForm.selected === selected && activeCardForm.context === context) {
     activeCardForm.host.scrollIntoView({ block: 'center', behavior: 'smooth' });
     activeCardForm.host.querySelector('input')?.focus({ preventScroll: true });

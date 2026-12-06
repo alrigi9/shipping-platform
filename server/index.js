@@ -17,3 +17,5 @@ app.listen(PORT, HOST, () => {
 require('./torod').getCities().catch(() => {});
 
 require('./lifecycle').startWorker();
+
+const analyticsCleanup=setInterval(()=>{try{require('./analytics').cleanup(true);}catch{console.error('[analytics] Retention cleanup failed');}},3600000);analyticsCleanup.unref();

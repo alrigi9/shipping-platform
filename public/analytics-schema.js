@@ -1,0 +1,10 @@
+'use strict';
+(function(root){const schema={
+ pages:{form:'نموذج الشحنة',chat:'الشات',checkout:'اختيار الشركة والدفع',orders:'طلباتي',account:'الحساب',receive:'بيانات المستلم'},
+ stages:['زيارة الموقع','إدخال العناوين','عرض الشركات','اختيار الشركة','بدء الدفع','دفع مؤكد','بوليصة صادرة'],
+ zones:{sender:'بيانات المرسل',recipient:'بيانات المستلم',parcel:'تفاصيل الشحنة',couriers:'شركات الشحن',payment:'منطقة دفع محجوبة',chat:'منطقة محادثة محجوبة',orders:'قائمة الطلبات المحجوبة'},
+ targets:{sender_name:'حقل اسم المرسل — محجوب',sender_phone:'حقل جوال المرسل — محجوب',sender_city:'اختيار مدينة المرسل',sender_district:'اختيار حي المرسل',sender_address:'حقل عنوان المرسل — محجوب',recipient_name:'حقل اسم المستلم — محجوب',recipient_phone:'حقل جوال المستلم — محجوب',recipient_city:'اختيار مدينة المستلم',recipient_district:'اختيار حي المستلم',recipient_address:'حقل عنوان المستلم — محجوب',weight:'حقل الوزن',value:'حقل قيمة المحتويات',boxes:'حقل عدد الصناديق',short_sender:'جلب عنوان المرسل',short_recipient:'جلب عنوان المستلم',address_mode:'طريقة إدخال العنوان',manual_address:'العنوان التفصيلي',save_address:'حفظ العنوان',create_order:'عرض شركات الشحن',courier:'اختيار الشركة',refresh_quotes:'تحديث الشركات',open_chat:'فتح الشات',close_chat:'إغلاق الشات',expand_chat:'تكبير الشات',review:'مراجعة الشحنة',tracking:'متابعة الطلب'},
+ categories:{addresses:'العناوين',quotes:'عروض الشحن',order:'إنشاء الطلب',payment:'الدفع',tracking:'متابعة الطلب'},
+ sources:{direct:'مباشر / غير معروف',google:'Google',bing:'Bing',instagram:'Instagram',facebook:'Facebook',tiktok:'TikTok',snapchat:'Snapchat',x:'X',referral:'إحالة من موقع آخر'},
+ browsers:{safari:'Safari',chrome:'Chrome',firefox:'Firefox',edge:'Edge',other:'متصفح آخر'},devices:{mobile:'جوال',tablet:'جهاز لوحي',desktop:'كمبيوتر'},events:['page','stage','click','focus','scroll','request','validation']
+};if(typeof module!=='undefined'&&module.exports)module.exports=schema;else root.analyticsSchema=schema;})(typeof window!=='undefined'?window:globalThis);

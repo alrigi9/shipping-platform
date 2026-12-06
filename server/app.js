@@ -32,6 +32,7 @@ const limit = require('./limits');
 app.use(['/api/admin/login', '/api/admin/setup'], limit(10, 15 * 60_000, 60));
 app.use(['/api/orders', '/api/couriers', '/api/invoices', '/api/payments', '/api/charges', '/api/ship', '/api/address'], limit(60, 60_000, 600));
 app.use(['/api/cities','/api/districts'],limit(120,60_000,2000));
+app.use('/api/analytics',express.json({limit:'32kb'}));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -133,6 +134,7 @@ app.get('/api/admin/audit',(req,res)=>res.json({ok:true,events:db.prepare('SELEC
 require('./authentica-routes')(app,asyncH);
 require('./operations').adminRoutes(app,asyncH);
 require('./chat-service').adminRoutes(app);
+require('./analytics').adminRoutes(app);
 require('./lifecycle-routes').adminRoutes(app,asyncH);
 app.get('/api/admin/security',(req,res)=>res.json({ok:true,mfaEnabled:require('./admin-factor').enabled(),mustChangePassword:!!db.prepare('SELECT must_change_password FROM admin_auth WHERE id=1').get()?.must_change_password}));
 app.post('/api/admin/security/enroll',limit(5,15*60_000,20),asyncH(async(req,res)=>{
@@ -231,6 +233,9 @@ app.get('/api/admin/overview', asyncH(async (req, res) => {
   const overview = await torod.getOverview();
   res.json({ ok: true, ...overview });
 }));
+
+// Append optional analytics limit buckets after the existing application routes.
+require('./analytics').publicRoutes(app);
 
 // ---------- static frontend (public site — NO admin link anywhere here) ----------
 // Apple Pay domain verification: the association file comes from the
