@@ -42,6 +42,16 @@ function positive(v, label, max = 1e6) {
   if (!Number.isFinite(n) || n <= 0 || n > max) fail(label + ' غير صحيح.');
   return n;
 }
+// Shipment service type, chosen by the customer. Torod picks the service
+// type when listing courier partners and when shipping (type=normal/cold/
+// quick/pudo); order creation itself has no service-type field, so this is
+// stored on the order and threaded to courierPartners/shipOrder only.
+const SHIPMENT_TYPES = ['normal', 'cold', 'quick'];
+function shipmentType(value) {
+  if (value === undefined || value === null || value === '') return 'normal';
+  if (!SHIPMENT_TYPES.includes(value)) fail('اختر نوع الشحنة: عادي أو مبرد أو سريع.');
+  return value;
+}
 function address(b, prefix, label) {
   return {
     name: text(b[prefix + 'Name'], 'اسم ' + label),
@@ -65,7 +75,7 @@ function validate(b) {
   if(!['number','string'].includes(typeof boxValue)||!/^\d+$/.test(String(boxValue)))fail('عدد الصناديق يجب أن يكون عددًا صحيحًا بدون فواصل أو كسور.');
   const noOfBox = positive(boxValue, 'عدد الصناديق', 100);
   if (!Number.isInteger(noOfBox)) fail('عدد الصناديق يجب أن يكون عددًا صحيحًا.');
-  return { ...b, payment: 'Prepaid', senderEmail: SHIPPING_EMAIL, sender, recipientName: recipient.name, recipientPhone: recipient.phone, email: recipient.email, city: recipient.city, district: recipient.district, address: recipient.address, cityId: recipient.cityId, districtId: recipient.districtId, itemDescription: text(b.itemDescription, 'وصف الشحنة', 3), orderTotal: positive(b.orderTotal, 'قيمة الشحنة'), weightKg: positive(b.weightKg, 'الوزن', 30), noOfBox };
+  return { ...b, payment: 'Prepaid', senderEmail: SHIPPING_EMAIL, sender, recipientName: recipient.name, recipientPhone: recipient.phone, email: recipient.email, city: recipient.city, district: recipient.district, address: recipient.address, cityId: recipient.cityId, districtId: recipient.districtId, itemDescription: text(b.itemDescription, 'وصف الشحنة', 3), orderTotal: positive(b.orderTotal, 'قيمة الشحنة'), weightKg: positive(b.weightKg, 'الوزن', 30), noOfBox, shipmentType: shipmentType(b.shipmentType) };
 }
 function quote(row, partnerId) {
   if (row.quote_expires < Date.now()) fail('انتهت صلاحية عرض السعر؛ حدّث شركات الشحن.');
@@ -99,7 +109,7 @@ async function createOrderFor(input,ownerHash,key,options={}) {
   const details=validate(input);
     if(!/^[a-zA-Z0-9_-]{16,80}$/.test(key))fail('حدّث الصفحة ثم أعد إرسال الطلب؛ معرف المحاولة مطلوب.');
     // Ignore untrusted metadata when deciding whether this is the same request.
-    const canonical={sender:details.sender,recipientName:details.recipientName,recipientPhone:details.recipientPhone,email:details.email,cityId:details.cityId,districtId:details.districtId,address:details.address,itemDescription:details.itemDescription,orderTotal:details.orderTotal,weightKg:details.weightKg,noOfBox:details.noOfBox,payment:'Prepaid'};
+    const canonical={sender:details.sender,recipientName:details.recipientName,recipientPhone:details.recipientPhone,email:details.email,cityId:details.cityId,districtId:details.districtId,address:details.address,itemDescription:details.itemDescription,orderTotal:details.orderTotal,weightKg:details.weightKg,noOfBox:details.noOfBox,shipmentType:details.shipmentType,payment:'Prepaid'};
     const hash=crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
     const existing=db.prepare('SELECT * FROM checkout_meta WHERE owner_hash=? AND request_key=?').get(ownerHash,key);
     if(existing){if(existing.body_hash!==hash)fail('هذه المحاولة مرتبطة ببيانات أخرى؛ ابدأ طلبًا جديدًا.',409);const row=life.rowFor(existing.order_id);return {ok:true,orderId:row.id,orderNumber:life.number(row),state:row.state,reused:true};}
@@ -167,8 +177,9 @@ function mount(app, asyncH, applyPricing) {
     }
     const restriction=db.prepare('SELECT allowed FROM order_courier_rules WHERE order_id=?').get(row.id);
     const allowed=restriction?JSON.parse(restriction.allowed):[];
-    const list = onlyAllowedCouriers(applyPricing(await torod.courierPartners(life.meta(row).provider_order_id, row.warehouse))).filter(q=>!allowed.length||allowed.includes(String(q.partnerId)));
-    if (!list.length) fail(NO_ALLOWED_COURIERS_ERROR);
+    const type=life.shipmentType(row);
+    const list = onlyAllowedCouriers(applyPricing(await torod.courierPartners(life.meta(row).provider_order_id, row.warehouse, type))).filter(q=>!allowed.length||allowed.includes(String(q.partnerId)));
+    if (!list.length) fail(type==='cold'?'لا توجد شركة مبردة تخدم هذا المسار حاليًا. جرّب النوع العادي أو تواصل مع الدعم.':type==='quick'?'لا توجد شركة توصيل سريع تخدم هذا المسار حاليًا. جرّب النوع العادي أو تواصل مع الدعم.':NO_ALLOWED_COURIERS_ERROR);
 
     const result = db.prepare("UPDATE customer_orders SET quotes=?,quote_expires=? WHERE id=? AND state='created'").run(JSON.stringify(list), Date.now() + 15 * 60_000, row.id);
     if (!result.changes) fail('تغيّرت حالة الطلب، حدّث الصفحة.', 409);

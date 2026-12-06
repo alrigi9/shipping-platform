@@ -167,6 +167,10 @@ async function createOrder(o, reservedNumber) {
     address: o.address,
     city_id: o.cityId,
     district_id: o.districtId,
+    // order_type stays 'normal': Torod picks the shipment service type
+    // (normal/cold/quick) when listing courier partners and when shipping,
+    // not at order creation — the type is passed to courierPartners and
+    // shipOrder instead. Do not send cold/quick here.
     order_type: 'normal',
     order_id: numericRef,
     reference_id: numericRef,
