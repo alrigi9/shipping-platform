@@ -10,8 +10,66 @@ function customerTrackingStatus(value){
 }
 function dataItem(box,title,value){const div=document.createElement('div'),label=document.createElement('span');label.textContent=title;div.append(label,document.createTextNode(value==null||value===''?'—':String(value)));box.appendChild(div);}
 function action(box,label,fn){const b=document.createElement('button');b.className='secondary';b.textContent=label;b.addEventListener('click',async()=>{b.disabled=true;try{await fn();}catch(e){const error=document.createElement('p');error.className='error';error.textContent=e.message;box.parentElement.appendChild(error);}finally{b.disabled=false;}});box.appendChild(b);return b;}
-function table(parent,headers,rows){const wrap=document.createElement('div');wrap.className='table-scroll';const t=document.createElement('table');t.className='admin-table';const head=document.createElement('tr');for(const name of headers){const th=document.createElement('th');th.textContent=name;head.appendChild(th);}const thead=document.createElement('thead');thead.appendChild(head);t.appendChild(thead);const body=document.createElement('tbody');for(const values of rows){const tr=document.createElement('tr');for(const value of values)cell(tr,value);body.appendChild(tr);}t.appendChild(body);wrap.appendChild(t);parent.appendChild(wrap);}
+function table(parent,headers,rows){const wrap=document.createElement('div');wrap.className='table-scroll';const t=document.createElement('table');t.className='admin-table order-records';const head=document.createElement('tr');for(const name of headers){const th=document.createElement('th');th.textContent=name;head.appendChild(th);}const thead=document.createElement('thead');thead.appendChild(head);t.appendChild(thead);const body=document.createElement('tbody');for(const values of rows){const tr=document.createElement('tr');values.forEach((value,index)=>{const td=cell(tr,value);td.dataset.label=headers[index];});body.appendChild(tr);}t.appendChild(body);wrap.appendChild(t);parent.appendChild(wrap);}
 function heading(parent,text){const h=document.createElement('h4');h.textContent=text;parent.appendChild(h);}
+// Admin details use progressive disclosure; the underlying events and actions stay intact.
+function orderSection(parent,title,open=false){
+  const section=document.createElement('details');section.className='order-section';section.open=open;
+  const summary=document.createElement('summary');summary.textContent=title;section.append(summary);
+  const body=document.createElement('div');body.className='order-section-body';section.append(body);parent.append(section);return body;
+}
+function orderReference(parent,label,value){
+  if(value==null||value==='')return;
+  const row=document.createElement('div');row.className='order-reference';const title=document.createElement('span');title.textContent=label;
+  const code=document.createElement('bdi');code.dir='ltr';code.textContent=String(value);
+  const copy=document.createElement('button');copy.type='button';copy.className='reference-copy';copy.textContent='نسخ';copy.setAttribute('aria-label','نسخ '+label);
+  const feedback=document.createElement('span');feedback.className='reference-feedback';feedback.setAttribute('role','status');
+  copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(String(value));feedback.textContent='تم النسخ';}catch{feedback.textContent='تعذر النسخ؛ يمكنك تحديد الرقم ونسخه.';}});
+  row.append(title,code,copy,feedback);parent.append(row);
+}
+function orderErrorSummary(message){
+  const text=String(message||'');
+  if(/429|exceeded.*limit|too many requests/i.test(text))return 'وصلت طلبات التحديث إلى الحد المسموح لدى مزود الخدمة. أعد المحاولة لاحقًا.';
+  if(/timeout|timed out|مهلة/i.test(text))return 'لم يصل رد من مزود الخدمة خلال المهلة. الحالة تحتاج تحديثًا لاحقًا.';
+  if(/صفحات متابعة|pages|pagination/i.test(text))return 'تعذر إكمال قراءة بيانات الطلب من مزود الخدمة.';
+  return 'تعذر إكمال التحديث. افتح التفاصيل للاطلاع على رد مزود الخدمة.';
+}
+function renderOrderHistory(parent,events){
+  const section=document.createElement('section');section.className='order-history-section';heading(section,'سجل الحالات');
+  const hint=document.createElement('p');hint.className='small';hint.textContent='الأحدث أولًا — التوقيت المحلي للسعودية. هذه أحداث سابقة؛ الحالة الحالية معروضة أعلى الطلب.';section.append(hint);
+  const list=document.createElement('ol');list.className='order-timeline';section.append(list);parent.append(section);
+  if(!events.length){const empty=document.createElement('p');empty.className='small';empty.textContent='لا توجد أحداث مسجلة بعد.';section.append(empty);return;}
+  const labels={status:'الحالة',paymentId:'رقم عملية ميسر',invoiceId:'رقم فاتورة ميسر',requestId:'مرجع الطلب',attemptId:'مرجع المحاولة',shipmentId:'رقم شحنة الناقل',trackingId:'رقم التتبع',localShipmentId:'رقم الشحنة في المنصة',amountSar:'المبلغ بالريال',refundedSar:'المبلغ المسترد بالريال',reason:'السبب',message:'الرسالة الأصلية',previousCost:'التكلفة السابقة',newCost:'التكلفة الجديدة',previousInvoiceId:'الفاتورة السابقة'};
+  const actors={admin:'الإدارة',customer:'العميل',worker:'المتابعة الآلية',webhook:'إشعار المزود',system:'النظام'};
+  let shown=0;
+  function addPage(){
+    for(const event of events.slice(shown,shown+5)){
+      const detail=event.details||{},li=document.createElement('li'),head=document.createElement('div');li.className='order-event';head.className='order-event-head';
+      const title=document.createElement('strong');title.textContent=eventLabels[event.type]||'تحديث في سجل الطلب';
+      const time=document.createElement('span');time.className='order-event-time';time.dir='ltr';time.textContent=shippingFormat.date(event.created_at);head.append(title,time);li.append(head);
+      const error=event.type.endsWith('_error'),success=['paid','shipped','refund_completed','refunded'].includes(event.type);li.dataset.tone=error?'warning':success?'success':'neutral';
+      const description=document.createElement('p');description.className='order-event-description';
+      if(error)description.textContent=orderErrorSummary(detail.message);
+      else if(event.type==='refund_completed')description.textContent=detail.amountSar!=null?'تأكد استرداد '+money(detail.amountSar)+' ريال لدى بوابة الدفع.':'تأكد الاسترداد لدى بوابة الدفع.';
+      else if(event.type==='post_shipment_payment')description.textContent='تغيرت حالة الدفع بعد إصدار الشحنة. استرداد المبلغ لا يعني إلغاء الشحنة لدى الناقل.';
+      else if(detail.status)description.textContent='الحالة المسجلة: '+(payLabels[detail.status]||detail.status);
+      else if(detail.reason)description.textContent=String(detail.reason);
+      if(description.textContent)li.append(description);
+      const extra=orderSection(li,'تفاصيل الحدث');extra.parentElement.classList.add('order-event-details');
+      const meta=document.createElement('p');meta.className='small';meta.textContent='المصدر: '+(actors[event.actor]||event.actor||'غير محدد');extra.append(meta);
+      if(!eventLabels[event.type]){const type=document.createElement('p');type.textContent='نوع الحدث: '+event.type;extra.append(type);}
+      for(const [key,value]of Object.entries(detail)){
+        if(value==null||value==='')continue;
+        if(/Id$/.test(key)){orderReference(extra,labels[key]||key,value);continue;}
+        const row=document.createElement('p');row.className='order-event-value';const label=document.createElement('strong');label.textContent=(labels[key]||key)+': ';
+        const content=document.createElement('span');content.dir='auto';content.textContent=typeof value==='object'?JSON.stringify(value):key==='status'?(payLabels[value]||String(value)):String(value);row.append(label,content);extra.append(row);
+      }
+      list.append(li);
+    }
+    shown=Math.min(shown+5,events.length);count.textContent=`عرض ${shown} من ${events.length} حدثًا في السجل المتاح`;more.hidden=shown>=events.length;more.textContent='عرض أحداث أقدم ('+Math.min(5,events.length-shown)+')';
+  }
+  const footer=document.createElement('div');footer.className='order-history-footer';const count=document.createElement('span');count.className='small';count.setAttribute('role','status');const more=document.createElement('button');more.type='button';more.className='secondary';more.addEventListener('click',addPage);footer.append(count,more);section.append(footer);addPage();
+}
 function adoptOrder(order){Object.assign(state,{orderId:order.id,orderNumber:order.orderNumber,order:order.order,selected:order.selected,paymentId:order.paymentId||order.invoiceId,gateway:'moyasar'});saveFlow();}
 // Pay / retry from the orders page: open the chat payment step with the
 // embedded form — no hosted invoice page, no new tab. Renew info rides
@@ -29,20 +87,18 @@ async function customerPay(order,renew=false,sameTab=false){
   chatShowPayment();
 }
 function orderCard(order,isAdmin=false){
-  const info=isAdmin?order:order.lifecycle,d=order.order||{},card=document.createElement('details');card.className='order-card';card.dataset.orderId=order.id;
-  const summary=document.createElement('summary'),title=document.createElement('span'),status=document.createElement('span');title.textContent=order.orderNumber||order.id;status.className='order-status';const group=isAdmin&&orderStatusGroups.find(g=>g.states.includes(order.state));status.textContent=group?group.label:(orderLabels[order.state]||order.state);if(group)status.dataset.group=group.id;summary.append(title,status);card.appendChild(summary);
+  const info=isAdmin?order:order.lifecycle,d=order.order||{},card=document.createElement('details');card.className='order-card'+(isAdmin?' admin-order-card':'');card.dataset.orderId=order.id;
+  const summary=document.createElement('summary'),title=document.createElement('span'),status=document.createElement('span');title.textContent=order.orderNumber||order.id;status.className='order-status';const group=isAdmin&&orderStatusGroups.find(g=>g.states.includes(order.state));status.textContent=group?group.label:(orderLabels[order.state]||order.state);if(group)status.dataset.group=group.id;summary.append(title,status);if(isAdmin){title.className='order-number';title.dir='ltr';const hint=document.createElement('span');hint.className='order-open-hint';hint.textContent='عرض التفاصيل';summary.append(hint);card.addEventListener('toggle',event=>{if(event.target===card)hint.textContent=card.open?'إخفاء التفاصيل':'عرض التفاصيل';});}card.appendChild(summary);
   const grid=document.createElement('div');grid.className='order-data';
   if(isAdmin){
-  dataItem(grid,'الحالة التفصيلية',orderLabels[order.state]||order.state);
-  dataItem(grid,'حالة الدفع',payLabels[info.paymentState]||info.paymentState);dataItem(grid,'حالة إصدار الشحنة',shippingLabels[info.shippingState]||info.shippingState);
-  dataItem(grid,'شركة الشحن',order.selected?.name);dataItem(grid,'سعر البيع (ريال)',money(info.financial?.saleSar??order.selected?.priceSar));
-  dataItem(grid,'تكلفة الشحن لدى طرود (ريال)',money(info.financial?.costSar??order.selected?.basePriceSar));
+  grid.classList.add('order-overview');
+  dataItem(grid,'حالة الطلب',orderLabels[order.state]||order.state);
+  dataItem(grid,'الدفع',payLabels[info.paymentState]||info.paymentState);dataItem(grid,'إصدار الشحنة',shippingLabels[info.shippingState]||info.shippingState);
+  dataItem(grid,'شركة الشحن',order.selected?.name);dataItem(grid,'حالة النقل',info.trackingStatus?customerTrackingStatus(info.trackingStatus):'—');
+  dataItem(grid,'آخر تحديث',shippingFormat.date(info.lastSync));
+  dataItem(grid,'سعر البيع (ريال)',money(info.financial?.saleSar??order.selected?.priceSar));
+  dataItem(grid,'تكلفة الشحن (ريال)',money(info.financial?.costSar??order.selected?.basePriceSar));
   dataItem(grid,'الربح التقديري (ريال)',money(info.financial?.profitSar));
-  dataItem(grid,'رقم فاتورة ميسر',info.invoiceId);dataItem(grid,'رقم الشحنة في المنصة',info.localShipmentId);dataItem(grid,'رقم شحنة الناقل',info.shipmentId);dataItem(grid,'رقم التتبع',info.trackingId);dataItem(grid,'حالة النقل',info.trackingStatus);
-  dataItem(grid,'المرسل',d.sender?`${d.sender.name} — ${d.sender.phone}`:'');dataItem(grid,'عنوان الاستلام',d.sender?`${d.sender.city}، ${d.sender.district}، ${d.sender.address}`:'');
-  dataItem(grid,'المستلم',`${d.recipientName||''} — ${d.recipientPhone||''}`);dataItem(grid,'عنوان التوصيل',`${d.city||''}، ${d.district||''}، ${d.address||''}`);
-  dataItem(grid,'المحتويات',`${d.itemDescription||''} — ${d.weightKg||''} كغ — ${d.noOfBox||1} صندوق`);dataItem(grid,'قيمة المحتويات (ريال)',money(d.orderTotal));dataItem(grid,'آخر تحديث',shippingFormat.date(info.lastSync));
-  dataItem(grid,'مرجع طلب مزود الشحن',info.providerOrderId);
   }else{
     if(order.result)appendWaybillLinks(card,order.result);
     dataItem(grid,'شركة الشحن',order.selected?.name);
@@ -54,16 +110,22 @@ function orderCard(order,isAdmin=false){
     dataItem(grid,'قيمة المحتويات (ريال)',customerAmount(d.orderTotal));
   }
   card.appendChild(grid);
-  if(info.lastError){const err=document.createElement('p');err.className='error';err.textContent=isAdmin?info.lastError:order.result?'تعذر تحديث حالة الشحنة حاليًا. يمكنك استخدام البوليصة المحفوظة والمحاولة لاحقًا.':info.paymentState==='paid'?'تم الدفع. نراجع إصدار البوليصة؛ لا تدفع مرة أخرى.':'تعذر إكمال الطلب. حدّث الحالة أو تواصل معنا مع رقم الطلب.';card.appendChild(err);}
+  if(info.lastError){const err=document.createElement('p');err.className='error';err.textContent=isAdmin?orderErrorSummary(info.lastError):order.result?'تعذر تحديث حالة الشحنة حاليًا. يمكنك استخدام البوليصة المحفوظة والمحاولة لاحقًا.':info.paymentState==='paid'?'تم الدفع. نراجع إصدار البوليصة؛ لا تدفع مرة أخرى.':'تعذر إكمال الطلب. حدّث الحالة أو تواصل معنا مع رقم الطلب.';card.appendChild(err);if(isAdmin){const details=orderSection(card,'تفاصيل آخر تنبيه');const p=document.createElement('p');p.dir='auto';p.textContent=info.lastError;details.append(p);}}
   if(info.cancelRequested){const note=document.createElement('p');note.className='hint';note.textContent='طلب إلغاء / استرداد مسجل. استرداد المال وإلغاء الشحنة لدى الناقل عمليتان منفصلتان.';card.appendChild(note);}
   if(isAdmin){
-  heading(card,'الفواتير ومحاولات الإنشاء');table(card,['رقم الفاتورة / المحاولة','الحالة','المبلغ','تنتهي في'],info.invoices.map(i=>[i.invoice_id||i.attempt_id,payLabels[i.status]||i.status,money(i.amount/100),shippingFormat.date(i.expired_at)]));
-  heading(card,'عمليات ميسر');
-  if(!info.transactions.length){const p=document.createElement('p');p.className='small';p.textContent='لم تُسجل عملية دفع لدى ميسر حتى الآن.';card.appendChild(p);}
-  else table(card,['رقم العملية','الفاتورة','الحالة','المبلغ','المسترد','الشبكة','مرجع البنك','الرسالة'],info.transactions.map(t=>[t.id,t.invoice_id,payLabels[t.status]||t.status,money(t.amount/100),money(t.refunded/100),networkNames[t.network]||t.network,t.reference_number||'—',t.message||'—']));
-  if(info.refunds.length){heading(card,'طلبات الاسترداد');table(card,['العملية','المبلغ','الحالة','السبب'],info.refunds.map(r=>[r.payment_id,money(r.amount/100),payLabels[r.status]||r.status,r.reason]));}
+  const shipment=orderSection(card,'المرسل والمستلم وتفاصيل الشحنة');const addresses=document.createElement('div');addresses.className='order-data';shipment.append(addresses);
+  dataItem(addresses,'المرسل',d.sender?`${d.sender.name} — ${d.sender.phone}`:'');dataItem(addresses,'عنوان الاستلام',d.sender?`${d.sender.city}، ${d.sender.district}، ${d.sender.address}`:'');
+  dataItem(addresses,'المستلم',`${d.recipientName||''} — ${d.recipientPhone||''}`);dataItem(addresses,'عنوان التوصيل',`${d.city||''}، ${d.district||''}، ${d.address||''}`);
+  dataItem(addresses,'المحتويات',`${d.itemDescription||''} — ${d.weightKg||''} كغ — ${d.noOfBox||1} صندوق`);dataItem(addresses,'قيمة المحتويات (ريال)',money(d.orderTotal));
+  const payments=orderSection(card,'الفواتير والمدفوعات والاستردادات');
+  heading(payments,'الفواتير ومحاولات الإنشاء');table(payments,['رقم الفاتورة / المحاولة','الحالة','المبلغ (ريال)','تنتهي في'],info.invoices.map(i=>[i.invoice_id||i.attempt_id,payLabels[i.status]||i.status,money(i.amount/100),shippingFormat.date(i.expired_at)]));
+  heading(payments,'عمليات ميسر');
+  if(!info.transactions.length){const p=document.createElement('p');p.className='small';p.textContent='لم تُسجل عملية دفع لدى ميسر حتى الآن.';payments.appendChild(p);}
+  else table(payments,['رقم العملية','الفاتورة','الحالة','المبلغ (ريال)','المسترد (ريال)','الشبكة','مرجع البنك','الرسالة'],info.transactions.map(t=>[t.id,t.invoice_id,payLabels[t.status]||t.status,money(t.amount/100),money(t.refunded/100),networkNames[t.network]||t.network,t.reference_number||'—',t.message||'—']));
+  if(info.refunds.length){heading(payments,'طلبات الاسترداد');table(payments,['العملية','المبلغ (ريال)','الحالة','السبب'],info.refunds.map(r=>[r.payment_id,money(r.amount/100),payLabels[r.status]||r.status,r.reason]));}
+  const references=orderSection(card,'أرقام التتبع والمراجع');for(const [label,value]of [['رقم التتبع',info.trackingId],['رقم فاتورة ميسر',info.invoiceId],['رقم الشحنة في المنصة',info.localShipmentId],['رقم شحنة الناقل',info.shipmentId],['مرجع طلب مزود الشحن',info.providerOrderId]])orderReference(references,label,value);
   }
-  const actions=document.createElement('div');actions.className='order-actions';card.appendChild(actions);
+  const actions=document.createElement('div');actions.className='order-actions';if(isAdmin)card.insertBefore(actions,grid.nextSibling);else card.appendChild(actions);
   const prefix=isAdmin?'/api/admin/orders/':'/api/orders/',refresh=isAdmin?loadAllAdminOrders:renderCustomerOrders;
   action(actions,isAdmin?'تحديث الحالة من المزود':'تحديث حالة الطلب',async()=>{await (isAdmin?adminApi:api)(prefix+encodeURIComponent(order.id)+'/sync',{method:'POST',body:'{}'});await refresh();});
   if(info.actions.canShip)action(actions,'إصدار / إعادة محاولة الشحنة بدون دفع جديد',async()=>{
@@ -78,7 +140,7 @@ function orderCard(order,isAdmin=false){
     if(info.actions.canRetryCreation)action(actions,'إعادة تجهيز نفس الطلب',async()=>{await api(prefix+encodeURIComponent(order.id)+'/retry-creation',{method:'POST',body:'{}'});await refresh();});
     if(!order.recipientOnly)action(actions,'نسخ البيانات لشحنة جديدة',()=>window.fillShippingDraft(d));
   }
-  if(isAdmin&&info.actions.canCancel)action(actions,info.trackingId?'طلب إلغاء الشحنة':info.paymentState==='paid'?'طلب استرداد وإيقاف الإصدار':'إلغاء / طلب استرداد',async()=>{if(!confirm('تأكيد طلب الإلغاء؟ الطلب المدفوع يحتاج مراجعة الاسترداد، والشحنة الصادرة تحتاج تأكيد الناقل.'))return;await (isAdmin?adminApi:api)(prefix+encodeURIComponent(order.id)+'/cancel',{method:'POST',body:'{}'});await refresh();});
+  if(isAdmin&&info.actions.canCancel)action(actions,info.trackingId?'طلب إلغاء الشحنة':info.paymentState==='paid'?'طلب استرداد وإيقاف الإصدار':'إلغاء / طلب استرداد',async()=>{if(!confirm('تأكيد طلب الإلغاء؟ الطلب المدفوع يحتاج مراجعة الاسترداد، والشحنة الصادرة تحتاج تأكيد الناقل.'))return;await (isAdmin?adminApi:api)(prefix+encodeURIComponent(order.id)+'/cancel',{method:'POST',body:'{}'});await refresh();}).classList.add('order-cancel-action');
   if(isAdmin){
     if(order.state==='shipping_price_changed')action(actions,'اعتماد تكلفة '+money(info.proposedCost)+' ريال وإصدار الشحنة',async()=>{if(!confirm('تأكيد تحمل تكلفة الشحن '+money(info.proposedCost)+' ريال مع بقاء سعر العميل '+money(order.selected.priceSar)+' ريال؟'))return;await adminApi(prefix+encodeURIComponent(order.id)+'/ship',{method:'POST',body:JSON.stringify({acceptCost:true,expectedCost:info.proposedCost})});await refresh();});
     if(order.state==='payment_creating'){
@@ -86,24 +148,21 @@ function orderCard(order,isAdmin=false){
       action(actions,'ربط فاتورة بعد التحقق من مرجعها',async()=>{await adminApi(prefix+encodeURIComponent(order.id)+'/attach-invoice',{method:'POST',body:JSON.stringify({invoiceId:input.value.trim()})});await refresh();});
     }
     for(const transaction of info.transactions.filter(t=>['paid','captured'].includes(t.status)&&t.refunded<t.amount)){
-      const form=document.createElement('form');form.className='settings-box';const title=document.createElement('h4');title.textContent='استرداد من العملية '+transaction.id;form.appendChild(title);
+      const form=document.createElement('form');form.className='settings-box';const title=document.createElement('h4');title.textContent='استرداد مبلغ — المتاح '+money((transaction.amount-transaction.refunded)/100)+' ريال';form.appendChild(title);orderReference(form,'رقم عملية ميسر',transaction.id);
       const amount=document.createElement('input');amount.type='number';amount.min='0.01';amount.max=String((transaction.amount-transaction.refunded)/100);amount.step='0.01';amount.required=true;amount.placeholder='المبلغ بالريال';amount.setAttribute('aria-label',amount.placeholder);
       const reason=document.createElement('input');reason.required=true;reason.minLength=3;reason.placeholder='سبب الاسترداد';reason.setAttribute('aria-label',reason.placeholder);
       const button=document.createElement('button');button.className='secondary';button.textContent='تأكيد استرداد المبلغ';form.append(amount,reason,button);let requestId=requestKey();
-      form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm(`تأكيد استرداد ${amount.value} ريال من العملية ${transaction.id}؟ هذا لا يلغي الشحنة لدى الناقل.`))return;button.disabled=true;try{await adminApi(prefix+encodeURIComponent(order.id)+'/refund',{method:'POST',body:JSON.stringify({requestId,paymentId:transaction.id,amountSar:Number(amount.value),reason:reason.value})});await refresh();}catch(err){showAdminError(err.message);}finally{button.disabled=false;}});card.appendChild(form);
+      form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm(`تأكيد استرداد ${amount.value} ريال من العملية ${transaction.id}؟ هذا لا يلغي الشحنة لدى الناقل.`))return;button.disabled=true;try{await adminApi(prefix+encodeURIComponent(order.id)+'/refund',{method:'POST',body:JSON.stringify({requestId,paymentId:transaction.id,amountSar:Number(amount.value),reason:reason.value})});await refresh();}catch(err){showAdminError(err.message);}finally{button.disabled=false;}});orderSection(card,'طلب استرداد مبلغ من ميسر').appendChild(form);
     }
   }
-  if(isAdmin){
-  heading(card,'سجل الحالات');const history=document.createElement('ol');history.className='order-history';
-  for(const e of info.events){const li=document.createElement('li');const detail=e.details;li.textContent=`${shippingFormat.date(e.created_at)} — ${eventLabels[e.type]||e.type}${detail.status?' — '+(payLabels[detail.status]||detail.status):''}${detail.paymentId?' — عملية '+detail.paymentId:''}${detail.invoiceId?' — فاتورة '+detail.invoiceId:''}${detail.message?' — '+detail.message:''}`;history.appendChild(li);}card.appendChild(history);
-  }
+  if(isAdmin)renderOrderHistory(card,info.events||[]);
   return card;
 }
 let customerOrdersPage=1;
-async function renderCustomerOrders(){const box=document.getElementById('shipmentsList'),opened=new Set([...box.querySelectorAll('details[open]')].map(e=>e.dataset.orderId));try{const selected=(new URLSearchParams(location.hash.split('?')[1]||'').get('order')||new URLSearchParams(location.search).get('order'));if(selected){const order=await api('/api/orders/'+encodeURIComponent(selected));const card=orderCard(order);card.open=true;box.replaceChildren(card);return;}const r=await api('/api/orders?page='+customerOrdersPage+'&search='+encodeURIComponent(document.getElementById('customerOrderQuery').value)+'&status='+encodeURIComponent(document.getElementById('customerOrderStatus').value));box.replaceChildren();if(!r.orders.length){box.textContent='لا توجد طلبات أو شحنات بعد.';return;}for(const o of r.orders){const card=orderCard(o);card.open=opened.has(o.id)||(new URLSearchParams(location.hash.split('?')[1]||'').get('order')||new URLSearchParams(location.search).get('order'))===o.id;box.appendChild(card);}const pager=document.createElement('div');pager.className='pagination';action(pager,'السابق',async()=>{customerOrdersPage--;await renderCustomerOrders();}).disabled=r.page<=1;const label=document.createElement('span');label.textContent='صفحة '+r.page+' — '+r.total+' طلب';pager.appendChild(label);action(pager,'التالي',async()=>{customerOrdersPage++;await renderCustomerOrders();}).disabled=r.page*50>=r.total;box.appendChild(pager);}catch(e){box.textContent=e.message;}}
+async function renderCustomerOrders(){const box=document.getElementById('shipmentsList'),opened=new Set([...box.querySelectorAll('.order-card[open]')].map(e=>e.dataset.orderId));try{const selected=(new URLSearchParams(location.hash.split('?')[1]||'').get('order')||new URLSearchParams(location.search).get('order'));if(selected){const order=await api('/api/orders/'+encodeURIComponent(selected));const card=orderCard(order);card.open=true;box.replaceChildren(card);return;}const r=await api('/api/orders?page='+customerOrdersPage+'&search='+encodeURIComponent(document.getElementById('customerOrderQuery').value)+'&status='+encodeURIComponent(document.getElementById('customerOrderStatus').value));box.replaceChildren();if(!r.orders.length){box.textContent='لا توجد طلبات أو شحنات بعد.';return;}for(const o of r.orders){const card=orderCard(o);card.open=opened.has(o.id)||(new URLSearchParams(location.hash.split('?')[1]||'').get('order')||new URLSearchParams(location.search).get('order'))===o.id;box.appendChild(card);}const pager=document.createElement('div');pager.className='pagination';action(pager,'السابق',async()=>{customerOrdersPage--;await renderCustomerOrders();}).disabled=r.page<=1;const label=document.createElement('span');label.textContent='صفحة '+r.page+' — '+r.total+' طلب';pager.appendChild(label);action(pager,'التالي',async()=>{customerOrdersPage++;await renderCustomerOrders();}).disabled=r.page*50>=r.total;box.appendChild(pager);}catch(e){box.textContent=e.message;}}
 let allOrdersPage=1;
 async function loadAllAdminOrders(){
-  const box=document.getElementById('allOrdersList'),opened=new Set([...box.querySelectorAll('details[open]')].map(e=>e.dataset.orderId));
+  const box=document.getElementById('allOrdersList'),opened=new Set([...box.querySelectorAll('.order-card[open]')].map(e=>e.dataset.orderId));
   const r=await adminApi('/api/admin/orders?page='+allOrdersPage+'&search='+encodeURIComponent(document.getElementById('allOrderQuery').value)+'&state='+encodeURIComponent(document.getElementById('allOrderStatus').value));box.replaceChildren();
   for(const order of r.orders){const card=orderCard(order,true);card.open=opened.has(order.id);box.appendChild(card);}if(!r.orders.length)box.textContent='لا توجد طلبات مطابقة.';
   document.getElementById('allOrdersPage').textContent=`صفحة ${r.page} — ${r.total} طلب`;
