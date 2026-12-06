@@ -28,6 +28,13 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(running||!window.paymentReturnActive)return;
     running=true;display('جاري تأكيد الدفع','نتحقق من نتيجة الدفع ونجهّز طلبك. لا تدفع مرة أخرى ولا تنشئ طلبًا جديدًا.',true);
     try{
+      // Moyasar appends ?id=<paymentId> to the callback URL. If the
+      // browser never ran on_completed (e.g. the tab was closed mid-3DS),
+      // link the payment here before syncing.
+      const returnedPaymentId=new URLSearchParams(location.search).get('id');
+      if(returnedPaymentId){
+        try{await request('/api/payments/moyasar/'+encodeURIComponent(id)+'/attach',{method:'POST',body:JSON.stringify({paymentId:returnedPaymentId})});}catch{/* sync below reports the real state */}
+      }
       for(let attempt=0;attempt<3;attempt++){
         const path='/api/orders/'+encodeURIComponent(id);
         let order;

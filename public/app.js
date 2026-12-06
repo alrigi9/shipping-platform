@@ -89,7 +89,9 @@ const state = {
   orderId: null,    // Torod order id
   couriers: [],
   selected: null,   // chosen courier
-  paymentId: null,  // Moyasar invoice id
+  paymentId: null,  // Moyasar payment id (intent flow) or invoice id (legacy invoice flow)
+  paymentKind: null, // 'intent' | 'invoice' — which flow created paymentId
+  renew: null,       // {renew:true, previousPaymentId} for a fresh attempt after a dead one
   gateway: 'moyasar',
 };
 let paymentStartPending = false;
@@ -106,6 +108,7 @@ function disableStaleChatButtons() {
 }
 function clearFormPayment() {
   document.querySelectorAll('#paySection a').forEach(link=>link.remove());
+  document.querySelectorAll('#paySection .mysr-host').forEach(el=>el.remove());
   hideError(document.getElementById('flowError'));
   const notice=document.getElementById('flowOk');notice.replaceChildren();hide(notice);
   hide(document.getElementById('shipBtn'));
@@ -119,6 +122,7 @@ function clearFormPayment() {
 function resetSelection() {
   state.order = null; state.orderId = null; state.orderNumber = null;
   state.couriers = []; state.selected = null; state.paymentId = null;
+  state.paymentKind = null; state.renew = null;
   state.gateway = 'moyasar';
   sessionStorage.removeItem('shippingFlow');
   disableStaleChatButtons();
@@ -269,7 +273,7 @@ function chatShowPayment() {
   const appleBtn = payBtn('apay-btn', ' Pay — ادفع عبر Apple Pay', !apayOk);
   if (!apayOk) note('Apple Pay غير متوفر على هذا الجهاز/المتصفح — استخدم البطاقة بالأسفل.');
   const cardBtn = payBtn('pay-card-btn', 'ادفع بالبطاقة — مدى / فيزا / ماستركارد', false);
-  note('الدفع عبر ميسر — صفحة دفع آمنة. Apple Pay يظهر في صفحة ميسر إذا كان مفعّلاً في حساب التاجر وتم توثيق الدومين لـ Apple Pay.');
+  note('الدفع يتم هنا داخل الموقع عبر ميسر — بيانات بطاقتك لا تصل إلى خوادمنا. Apple Pay يظهر داخل نموذج الدفع على أجهزة آبل المدعومة. بعد تأكيد الدفع تُصدر البوليصة فورًا.');
   const verifyBtn = payBtn('primary hidden', 'تحقق من الدفع والشحن وإصدار البوليصة', false);
   appleBtn.addEventListener('click', async () => {
     await startPayment('moyasar', 'chat', verifyBtn, true);
@@ -280,9 +284,125 @@ function chatShowPayment() {
   verifyBtn.addEventListener('click', () => verifyAndShip('chat'));
 }
 
-// Shared payment start. viaApplePay only changes the note shown — the
-// payment itself always runs through the Moyasar hosted invoice page,
-// where Apple Pay is offered when the merchant has it enabled.
+// ---------- embedded Moyasar payment form (in-site, no hosted redirect) ----------
+// Moyasar.js is self-hosted (public/moyasar/) and loaded lazily, only
+// when a payment starts. Card fields live in our page and post straight
+// from the browser to api.moyasar.com — card data never touches our
+// server (PCI scope is SAQ A-EP, not SAQ-A).
+let moyasarFormLoading = null;
+function loadMoyasarForm() {
+  if (window.Moyasar) return Promise.resolve();
+  if (moyasarFormLoading) return moyasarFormLoading;
+  moyasarFormLoading = new Promise((resolve, reject) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet'; link.href = '/moyasar/moyasar.css';
+    document.head.appendChild(link);
+    const script = document.createElement('script');
+    script.src = '/moyasar/moyasar.umd.min.js';
+    script.onload = () => (window.Moyasar ? resolve() : reject(new Error('تعذر تحميل نموذج الدفع.')));
+    script.onerror = () => reject(new Error('تعذر تحميل نموذج الدفع. تحقق من الاتصال وحاول مرة أخرى.'));
+    document.head.appendChild(script);
+  });
+  moyasarFormLoading.catch(() => { moyasarFormLoading = null; });
+  return moyasarFormLoading;
+}
+
+// Render the embedded form into container and wire it to this order.
+// Payment completion is reported through on_completed; the 3DS redirect
+// is handled by the form itself.
+async function renderEmbeddedPayment(container, context, verifyBtn) {
+  const orderId = state.orderId, selected = state.selected;
+  const config = await api('/api/payments/moyasar/config');
+  const host = document.createElement('div');
+  host.className = 'mysr-host';
+  const formEl = document.createElement('div');
+  // Unique id per render: old bubbles keep stale forms, and a shared
+  // selector would attach to the wrong one.
+  formEl.id = 'mysr-form-' + orderId + '-' + Date.now();
+  formEl.className = 'mysr-form';
+  host.appendChild(formEl);
+  const note = document.createElement('div');
+  note.className = 'pay-note';
+  note.textContent = 'الدفع يتم هنا داخل الموقع عبر ميسر — بيانات بطاقتك لا تصل إلى خوادمنا. Apple Pay يظهر داخل النموذج على أجهزة آبل المدعومة.';
+  host.appendChild(note);
+  container.appendChild(host);
+  const showVerify = () => { if (context === 'chat') show(verifyBtn); else show(document.getElementById('shipBtn')); };
+  const failPayment = (message) => {
+    showError(context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError'), message);
+    if (context === 'chat') chatMsg('تعذر إتمام الدفع: ' + message, 'bot');
+  };
+  window.Moyasar.init({
+    element: '#' + formEl.id,
+    amount: Math.round(selected.priceSar * 100),
+    currency: 'SAR',
+    description: `Shipment ${orderId} via ${selected.name}`,
+    publishable_api_key: config.publishableKey,
+    callback_url: location.origin + '/?order=' + encodeURIComponent(orderId),
+    methods: ['creditcard', 'applepay'],
+    supported_networks: ['mada', 'visa', 'mastercard', 'amex'],
+    language: 'ar',
+    use_payment_intent: true,
+    apple_pay: { country: 'SA', label: 'ShipChat', validate_merchant_url: 'https://api.moyasar.com/v1/applepay/initiate' },
+    on_initiating: async () => {
+      // A stale form (an older bubble) must never pay for a newer order.
+      if (state.orderId !== orderId || state.selected !== selected) return false;
+      const body = { orderId, courierPartnerId: selected.partnerId };
+      if (state.renew) { body.renew = true; body.previousPaymentId = state.renew.previousPaymentId; }
+      let r;
+      try {
+        r = await api('/api/payments/moyasar/intent', { method: 'POST', body: JSON.stringify(body) });
+      } catch (e) { failPayment(e.message); return false; }
+      if (r.alreadyShipped) { if (context === 'chat') chatWaybill(r.result); else { showOk('البوليصة صدرت مسبقًا.'); appendWaybillLinks(document.getElementById('flowOk'), r.result); } return false; }
+      if (r.alreadyPaid) { state.paymentId = r.paymentId; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow(); verifyAndShip(context); return false; }
+      if (r.resumeInvoice) {
+        // A payable legacy invoice keeps its own hosted link; the
+        // embedded form cannot resume it.
+        const link = document.createElement('a');
+        link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer';
+        link.textContent = 'أكمل الدفع على الفاتورة الحالية';
+        container.appendChild(link);
+        failPayment('لديك فاتورة دفع سابقة ما زالت صالحة — أكملها من الرابط أعلاه ثم اضغط "تحقق من الدفع والشحن".');
+        showVerify();
+        return false;
+      }
+      if (r.pendingPayment) { failPayment(r.message); showVerify(); return false; }
+      if (r.canRenew) {
+        // The previous attempt is dead; retry once with a fresh intent.
+        try {
+          const retry = await api('/api/payments/moyasar/intent', { method: 'POST', body: JSON.stringify({ orderId, courierPartnerId: selected.partnerId, renew: true, previousPaymentId: state.paymentId }) });
+          if (retry.intentId) { state.renew = null; saveFlow(); return { payment_intent: { id: retry.intentId, client_secret: retry.clientSecret } }; }
+        } catch (e) { /* fall through to the message below */ }
+        failPayment(r.message || 'انتهت محاولة الدفع؛ أنشئ محاولة جديدة من صفحة طلباتي.');
+        return false;
+      }
+      if (!r.intentId || !r.clientSecret) { failPayment(r.message || 'تعذر إنشاء جلسة الدفع.'); return false; }
+      state.renew = null; saveFlow();
+      return { payment_intent: { id: r.intentId, client_secret: r.clientSecret } };
+    },
+    on_completed: async (payment) => {
+      try {
+        await api('/api/payments/moyasar/' + encodeURIComponent(orderId) + '/attach', { method: 'POST', body: JSON.stringify({ paymentId: payment.id }) });
+      } catch (e) {
+        // The payment exists at Moyasar; keep its id so the verify
+        // button (and the ?id= return fallback) can attach it.
+        state.paymentId = payment.id; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow();
+        failPayment('تم إنشاء الدفعة لكن تعذر ربطها فورًا — اضغط "تحقق من الدفع والشحن" بالأسفل.');
+        showVerify();
+        return;
+      }
+      state.paymentId = payment.id; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow();
+      if (payment.status === 'paid') { await verifyAndShip(context); showVerify(); return; }
+      // initiated: the form redirects to the bank's 3DS page itself;
+      // the verify button stays as a fallback after the return.
+      showVerify();
+    },
+  });
+}
+
+// Shared payment start. The customer pays inside the site through the
+// embedded Moyasar form (Payment Intents) — no hosted invoice page, no
+// new tab. viaApplePay only changes which button was pressed; the form
+// itself offers Apple Pay when the device supports it.
 async function startPayment(gateway, context, verifyBtn, viaApplePay) {
   if(paymentStartPending)return;
   const err = context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError');
@@ -295,33 +415,12 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
   controls.forEach(({button})=>{button.disabled=true;button.setAttribute('aria-busy','true');});
   couriers.forEach(({element})=>element.setAttribute('aria-disabled','true'));
   try {
-      const r = await api('/api/invoices/moyasar', { method: 'POST', body: JSON.stringify({
-        orderId, courierPartnerId: selected.partnerId,
-        description: `Shipment ${orderId} via ${selected.name}`,
-      }) });
-      // A reply for a previous shipment must not overwrite a newer form.
-      if(state.orderId!==orderId)return;
-      if(r.alreadyShipped){if(context==='chat')chatWaybill(r.result);else{showOk('البوليصة صدرت مسبقًا.');appendWaybillLinks(document.getElementById('flowOk'),r.result);}return;}
-      if(r.alreadyPaid){state.paymentId=r.invoiceId;state.gateway='moyasar';saveFlow();return verifyAndShip(context);}
-      state.paymentId = r.id; state.gateway = 'moyasar'; saveFlow();
-      if(r.canRenew){showView('shipments');throw new Error('انتهت الفاتورة؛ يمكنك إنشاء محاولة جديدة لنفس الطلب من صفحة حالته.');}
-      if (r.requiresReview) throw new Error(r.message);
-      if (safeUrl(r.url)) {
-        if(context!=='chat')document.querySelectorAll('#paySection a').forEach(link=>link.remove());
-        const link = document.createElement('a'); link.href = safeUrl(r.url); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة الدفع';
-        (context === 'chat' ? chatBubble() : document.getElementById('paySection')).appendChild(link);
-        window.open(safeUrl(r.url), '_blank', 'noopener,noreferrer');
-      }
-      const note = viaApplePay
-        ? 'تم إنشاء رابط الدفع عبر ميسر — أكمل الدفع عبر Apple Pay في صفحة ميسر (تظهر إذا كانت مفعّلة في حساب التاجر)، ثم اضغط "تحقق من الدفع والشحن" بالأسفل.'
-        : 'تم إنشاء رابط الدفع عبر ميسر — ادفع بالبطاقة في النافذة الجديدة، ثم اضغط "تحقق من الدفع والشحن" بالأسفل.';
-      if (context === 'chat') {
-        chatMsg(note, 'bot');
-        show(verifyBtn);
-      } else {
-        showOk(note);
-        show(document.getElementById('shipBtn'));
-      }
+    await loadMoyasarForm();
+    if(state.orderId!==orderId)return;
+    const container = context === 'chat' ? chatBubble() : document.getElementById('paySection');
+    await renderEmbeddedPayment(container, context, verifyBtn);
+    if (context === 'chat') chatMsg('أكمل الدفع في النموذج بالأسفل — بطاقة أو Apple Pay — ثم تُصدر بوليصتك تلقائيًا.', 'bot');
+    else showOk('أكمل الدفع في النموذج بالأسفل — بطاقة أو Apple Pay.');
   } catch (e) {
     if(state.orderId===orderId){
       showError(err, e.message);
@@ -356,6 +455,15 @@ async function verifyAndShip(context) {
   const err = context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError');
   hideError(err);
   try {
+    // Intent flow: make sure the payment is linked before shipping.
+    // Attach is idempotent, and a best-effort attach is enough here —
+    // /api/ship re-validates the payment and fails cleanly if the link
+    // is still missing, so the user can simply press verify again.
+    if (state.paymentKind === 'intent' && state.paymentId) {
+      try {
+        await api('/api/payments/moyasar/' + encodeURIComponent(state.orderId) + '/attach', { method: 'POST', body: JSON.stringify({ paymentId: state.paymentId }) });
+      } catch (e) { /* ship below reports the real state */ }
+    }
     const o = state.order;
     const r = await api('/api/ship', { method: 'POST', body: JSON.stringify({
       orderId: state.orderId, courierPartnerId: state.selected.partnerId, courierName: state.selected.name,

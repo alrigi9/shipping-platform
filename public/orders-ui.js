@@ -1,7 +1,7 @@
 'use strict';
 const orderLabels={order_creating:'جاري تجهيز الطلب',order_creation_failed:'فشل تجهيز الطلب',order_creation_unknown:'نتيجة التجهيز غير مؤكدة',order_review:'تجهيز يحتاج مراجعة',created:'بانتظار اختيار الشركة والدفع',payment_creating:'جاري إنشاء فاتورة الدفع',awaiting_payment:'بانتظار الدفع',payment_failed:'فشلت محاولة الدفع',payment_expired:'انتهت فاتورة الدفع',payment_review:'الدفع يحتاج مراجعة',paid:'تم الدفع — بانتظار إصدار الشحنة',shipping:'جاري إصدار الشحنة',shipping_failed:'تم الدفع وتعذر إصدار الشحنة',shipping_unknown:'تم الدفع — إصدار الشحنة غير مؤكد',shipping_price_changed:'تم الدفع — تغيرت تكلفة الشحن',shipped:'تم إصدار الشحنة',cancellation_pending:'الإلغاء قيد التحقق',cancelled:'الطلب ملغى',refund_requested:'طلب استرداد / إلغاء',refund_processing:'الاسترداد قيد المعالجة',refund_unknown:'نتيجة الاسترداد غير مؤكدة',partially_refunded:'استرداد جزئي',refunded:'تم الاسترداد'};
 const payLabels={unpaid:'غير مدفوع',pending:'قيد الانتظار',initiated:'بانتظار إكمال الدفع',paid:'مدفوع',captured:'تم التحصيل',failed:'فشل',expired:'منتهي',canceled:'ملغى',voided:'أُلغي الحجز',authorized:'محجوز ولم يُحصّل',verified:'تم التحقق دون تحصيل',review:'يحتاج مراجعة',mismatch:'عدم تطابق مبلغ / عملة',duplicate_paid:'أكثر من عملية ناجحة',refunded:'مسترد',partially_refunded:'مسترد جزئيًا',creating:'جاري الإنشاء',unknown:'نتيجة غير مؤكدة',rejected:'رفض مؤكد',processing:'جاري المعالجة',completed:'مكتمل'};
-const eventLabels={...orderLabels,invoice_created:'أُنشئت فاتورة',invoice_status:'تحديث الفاتورة',payment_status:'تحديث عملية ميسر',payment_summary:'تحديث حالة الدفع',shipping_error:'تعذر إصدار الشحنة',shipment_status:'تحديث حالة النقل',order_creation_error:'تعذر تجهيز الطلب',payment_creation_error:'تعذر إنشاء الفاتورة',sync_error:'تعذر تحديث الحالة',shipping_quote_error:'تعذر تأكيد تكلفة الشحن',shipping_price_changed:'تغيرت تكلفة الشحن',shipping_cost_confirmed:'اعتماد تكلفة الشحن',cancellation_requested:'سُجل طلب إلغاء',cancellation_error:'تعذر تأكيد الإلغاء',refund_completed:'تأكد الاسترداد',refund_error:'تعذر تأكيد الاسترداد',shipment_cancellation_requested:'طلب إلغاء لدى الناقل',post_shipment_payment:'تغيير الدفع بعد الإصدار'};
+const eventLabels={...orderLabels,invoice_created:'أُنشئت فاتورة',invoice_status:'تحديث الفاتورة',payment_intent_created:'أُنشئت جلسة دفع مضمّنة',payment_attached:'رُبطت عملية الدفع',payment_status:'تحديث عملية ميسر',payment_summary:'تحديث حالة الدفع',shipping_error:'تعذر إصدار الشحنة',shipment_status:'تحديث حالة النقل',order_creation_error:'تعذر تجهيز الطلب',payment_creation_error:'تعذر إنشاء الفاتورة',sync_error:'تعذر تحديث الحالة',shipping_quote_error:'تعذر تأكيد تكلفة الشحن',shipping_price_changed:'تغيرت تكلفة الشحن',shipping_cost_confirmed:'اعتماد تكلفة الشحن',cancellation_requested:'سُجل طلب إلغاء',cancellation_error:'تعذر تأكيد الإلغاء',refund_completed:'تأكد الاسترداد',refund_error:'تعذر تأكيد الاسترداد',shipment_cancellation_requested:'طلب إلغاء لدى الناقل',post_shipment_payment:'تغيير الدفع بعد الإصدار'};
 const shippingLabels={funding_wait:'بانتظار توفر خدمة الإصدار — لا تدفع مجددًا',not_created:'لم تصدر',issuing:'جاري الإصدار',issued:'صدرت',failed:'فشل الإصدار',unknown:'الإصدار غير مؤكد',unexpected:'إصدار غير متوقع يحتاج مراجعة',price_changed:'تغيرت التكلفة'};
 const customerAmount=value=>value==null?'—':Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
 function customerTrackingStatus(value){
@@ -13,15 +13,17 @@ function action(box,label,fn){const b=document.createElement('button');b.classNa
 function table(parent,headers,rows){const wrap=document.createElement('div');wrap.className='table-scroll';const t=document.createElement('table');t.className='admin-table';const head=document.createElement('tr');for(const name of headers){const th=document.createElement('th');th.textContent=name;head.appendChild(th);}const thead=document.createElement('thead');thead.appendChild(head);t.appendChild(thead);const body=document.createElement('tbody');for(const values of rows){const tr=document.createElement('tr');for(const value of values)cell(tr,value);body.appendChild(tr);}t.appendChild(body);wrap.appendChild(t);parent.appendChild(wrap);}
 function heading(parent,text){const h=document.createElement('h4');h.textContent=text;parent.appendChild(h);}
 function adoptOrder(order){Object.assign(state,{orderId:order.id,orderNumber:order.orderNumber,order:order.order,selected:order.selected,paymentId:order.paymentId||order.invoiceId,gateway:'moyasar'});saveFlow();}
+// Pay / retry from the orders page: open the chat payment step with the
+// embedded form — no hosted invoice page, no new tab. Renew info rides
+// in state.renew and is consumed by on_initiating.
 async function customerPay(order,renew=false,sameTab=false){
   adoptOrder(order);
-  const result=await api('/api/invoices/moyasar',{method:'POST',body:JSON.stringify({orderId:order.id,courierPartnerId:order.selected?.partnerId,renew,previousInvoiceId:order.lifecycle.invoiceId})});
-  if(result.alreadyPaid||result.alreadyShipped){if(sameTab)return finishPaymentReturn(await api('/api/orders/'+encodeURIComponent(order.id)));return renderCustomerOrders();}
-  if(result.requiresReview||!safeUrl(result.url))throw new Error(result.message||'لا يوجد رابط دفع متاح؛ حدّث حالة الطلب.');
-  state.paymentId=result.id;saveFlow();
-  if(sameTab){location.assign(safeUrl(result.url));return;}
-  const link=document.createElement('a');link.href=safeUrl(result.url);link.target='_blank';link.rel='noopener noreferrer';link.textContent='فتح صفحة دفع الطلب '+order.orderNumber;
-  document.getElementById('shipmentsList').prepend(link);window.open(safeUrl(result.url),'_blank','noopener,noreferrer');
+  const current=(order.lifecycle?.invoices||[]).find(i=>i.invoice_id===(order.lifecycle?.invoiceId||order.paymentId));
+  state.paymentKind=current?.kind==='invoice'?'invoice':'intent';
+  if(renew)state.renew={renew:true,previousPaymentId:order.lifecycle?.invoiceId||order.paymentId};
+  saveFlow();
+  showView('chat');
+  chatShowPayment();
 }
 function orderCard(order,isAdmin=false){
   const info=isAdmin?order:order.lifecycle,d=order.order||{},card=document.createElement('details');card.className='order-card';card.dataset.orderId=order.id;
