@@ -281,6 +281,9 @@
   .shipment-section .row > * { min-width:0; }
   @media(max-width:400px) { .shipment-section { padding:12px; } }
   .phone-field { display:flex; direction:ltr; align-items:center; border:1px solid var(--line-strong); border-radius:10px; background:var(--card); overflow:hidden; }
+  .short-address-row { display:flex; gap:8px; }
+  .short-address-row input { flex:1; min-width:0; direction:ltr; text-align:left; text-transform:uppercase; }
+  .short-address-row button { white-space:nowrap; }
   .phone-prefix { padding:11px 12px; direction:ltr; font-size:16px; font-weight:700; color:var(--pine-deep); white-space:nowrap; border-right:1px solid var(--line); background:var(--mist); }
   .phone-field input { border:0; border-radius:0; min-width:0; direction:ltr; text-align:left; }
   .phone-field:focus-within { outline:3px solid #2379ad; outline-offset:2px; }
@@ -382,6 +385,7 @@
         <div id="savedSenderBox" class="hidden"><label for="savedSender">عناوين الاستلام في حسابك</label><select id="savedSender"><option value="">عنوان جديد</option></select><p class="hint">تظهر هنا عناوين حسابك فقط.</p></div>
         <label for="senderName">اسم المرسل</label><input id="senderName" name="senderName" required minlength="2" autocomplete="name">
         <label for="senderPhone">جوال المرسل</label><div class="phone-field"><span class="phone-prefix" aria-label="مفتاح السعودية">+966</span><input id="senderPhone" name="senderPhone" type="tel" required inputmode="numeric" pattern="5[0-9]{8}" minlength="9" maxlength="9" placeholder="5xxxxxxxx" autocomplete="tel-national" aria-describedby="senderPhoneHint"></div><div class="hint" id="senderPhoneHint">9 أرقام تبدأ بـ5، بدون الصفر أو مفتاح الدولة.</div>
+        <label for="senderShortAddress">العنوان المختصر (اختياري)</label><div class="short-address-row"><input id="senderShortAddress" maxlength="8" placeholder="مثال: RRRD2929" autocomplete="off"><button type="button" class="secondary" id="senderShortFetch">جلب العنوان</button></div><p class="hint" id="senderShortStatus" role="status">إذا عندك العنوان المختصر، اكتبه ونجيب لك العنوان كامل من طرود — أو اتركه فاضي وعبّي العنوان يدويًا.</p>
         <label for="senderCitySearch">مدينة المرسل</label><div class="city-search"><input id="senderCitySearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="senderCityResults" autocomplete="off" placeholder="اكتب اسم المدينة للبحث" required disabled><div id="senderCityResults" class="city-results hidden" role="listbox" aria-label="نتائج المدن"></div></div><select id="senderCitySelect" name="senderCityId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة</option></select>
         <p class="hint" data-city-status role="status"></p><button type="button" class="secondary hidden" data-city-retry>إعادة تحميل المدن</button>
         <label for="senderDistrictSearch">حي المرسل</label><div class="city-search"><input id="senderDistrictSearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="senderDistrictResults" autocomplete="off" placeholder="اختر المدينة أولًا" required disabled><div id="senderDistrictResults" class="city-results hidden" role="listbox" aria-label="نتائج الأحياء"></div></div><select id="senderDistrictSelect" name="senderDistrictId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة أولًا</option></select>
@@ -395,6 +399,7 @@
         <label>اسم المستلم</label>
         <input name="recipientName" required minlength="2" placeholder="مثال: محمد عبدالله">
         <label for="recipientPhone">جوال المستلم</label><div class="phone-field"><span class="phone-prefix" aria-label="مفتاح السعودية">+966</span><input id="recipientPhone" name="recipientPhone" type="tel" required inputmode="numeric" pattern="5[0-9]{8}" minlength="9" maxlength="9" placeholder="5xxxxxxxx" autocomplete="tel-national" aria-describedby="recipientPhoneHint"></div><div class="hint" id="recipientPhoneHint">9 أرقام تبدأ بـ5، بدون الصفر أو مفتاح الدولة.</div>
+        <label for="shortAddress">العنوان المختصر (اختياري)</label><div class="short-address-row"><input id="shortAddress" maxlength="8" placeholder="مثال: RRRD2929" autocomplete="off"><button type="button" class="secondary" id="shortFetch">جلب العنوان</button></div><p class="hint" id="shortAddressStatus" role="status">إذا عندك العنوان المختصر، اكتبه ونجيب لك العنوان كامل من طرود — أو اتركه فاضي وعبّي العنوان يدويًا.</p>
         <div id="recipientAddressFields">
             <label for="citySearch">مدينة المستلم</label><div class="city-search"><input id="citySearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cityResults" autocomplete="off" placeholder="اكتب اسم المدينة للبحث" required disabled><div id="cityResults" class="city-results hidden" role="listbox" aria-label="نتائج المدن"></div></div><select id="citySelect" name="cityId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة</option></select>
             <p class="hint" data-city-status role="status"></p><button type="button" class="secondary hidden" data-city-retry>إعادة تحميل المدن</button>
@@ -404,7 +409,7 @@
             </select>
             <p class="hint" data-district-status="districtSelect" role="status"></p><button type="button" class="secondary hidden" data-district-retry="districtSelect">إعادة تحميل الأحياء</button>
         <label>العنوان</label>
-        <input name="address" required minlength="5" placeholder="اسم الحي والشارع ورقم المبنى">
+        <input id="recipientAddress" name="address" required minlength="5" placeholder="اسم الحي والشارع ورقم المبنى">
         </div>
         </fieldset>
         <fieldset class="shipment-section parcel-section">

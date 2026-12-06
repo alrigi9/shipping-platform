@@ -749,6 +749,57 @@ document.querySelectorAll('[data-city-retry]').forEach(button=>button.addEventLi
 document.querySelectorAll('[data-district-retry]').forEach(button=>button.addEventListener('click',()=>loadFormDistricts(Number(document.getElementById(button.dataset.districtRetry==='senderDistrictSelect'?'senderCitySelect':'citySelect').value),button.dataset.districtRetry)));
 document.getElementById('citySelect').addEventListener('change', e => loadFormDistricts(Number(e.target.value)));
 document.getElementById('senderCitySelect').addEventListener('change', e => loadFormDistricts(Number(e.target.value), 'senderDistrictSelect'));
+
+// ---------- optional National Address short-code lookup ----------
+// Empty code = no-op (manual entry stays). A valid 8-char code asks Torod
+// for the full registered address and fills this side's city, district and
+// street address; anything Torod cannot match stays for manual selection.
+const SHORT_ADDRESS_RE = /^[A-Za-z]{4}\d{4}$/;
+function normalizeShortAddress(v){ return String(v||'').replace(/[\s-]/g,'').toUpperCase(); }
+const shortAddressTargets = {
+  sender: { code: 'senderShortAddress', status: 'senderShortStatus', citySelect: 'senderCitySelect', citySearch: 'senderCitySearch', districtSelect: 'senderDistrictSelect', districtSearch: 'senderDistrictSearch', address: 'senderAddress' },
+  recipient: { code: 'shortAddress', status: 'shortAddressStatus', citySelect: 'citySelect', citySearch: 'citySearch', districtSelect: 'districtSelect', districtSearch: 'districtSearch', address: 'recipientAddress' },
+};
+async function setFormCity(t, city) {
+  const sel = document.getElementById(t.citySelect), input = document.getElementById(t.citySearch);
+  if (sel.options.length <= 1) await loadFormCities();
+  const opt = [...sel.options].find(o => Number(o.value) === Number(city.id));
+  if (!opt) return false;
+  sel.value = String(city.id); input.value = city.name; input.setCustomValidity('');
+  await loadFormDistricts(Number(city.id), t.districtSelect);
+  return true;
+}
+function setFormDistrict(t, district) {
+  const sel = document.getElementById(t.districtSelect), input = document.getElementById(t.districtSearch);
+  const opt = [...sel.options].find(o => Number(o.value) === Number(district.id));
+  if (!opt) return false;
+  sel.value = String(district.id); input.value = district.name; input.setCustomValidity('');
+  return true;
+}
+async function applyShortAddress(side) {
+  const t = shortAddressTargets[side];
+  const codeInput = document.getElementById(t.code), status = document.getElementById(t.status);
+  const code = normalizeShortAddress(codeInput.value);
+  if (!code) { status.textContent = ''; return; }
+  if (!SHORT_ADDRESS_RE.test(code)) { status.textContent = 'العنوان المختصر 4 أحرف ثم 4 أرقام، مثال: RRRD2929.'; return; }
+  status.textContent = 'جاري جلب العنوان من طرود…';
+  try {
+    const r = await api('/api/address/lookup?code=' + encodeURIComponent(code));
+    let filled = false;
+    if (r.city && await setFormCity(t, r.city)) filled = true;
+    if (r.district && setFormDistrict(t, r.district)) filled = true;
+    if (r.address) { document.getElementById(t.address).value = r.address; filled = true; }
+    if (!filled) { status.textContent = 'تعذر تعبئة العنوان من الرمز — أدخل العنوان يدويًا.'; return; }
+    if (r.matched) { status.textContent = 'تم جلب العنوان من طرود — راجعه وعدّل أي شي قبل الإرسال.'; return; }
+    const missing = [...(r.unmatched.includes('city') ? ['المدينة'] : []), ...(r.unmatched.includes('district') ? ['الحي'] : [])];
+    status.textContent = 'تم جلب العنوان، بس اختر ' + missing.join(' و') + ' من القائمة لأنها ما تطابقت.';
+  } catch (e) { status.textContent = e.message; }
+}
+document.getElementById('senderShortFetch').addEventListener('click', () => applyShortAddress('sender'));
+document.getElementById('shortFetch').addEventListener('click', () => applyShortAddress('recipient'));
+for (const [side, t] of Object.entries(shortAddressTargets)) {
+  document.getElementById(t.code).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyShortAddress(side); } });
+}
 // Fetch address catalogs only when a shipment form is requested, not on admin load.
 
 
