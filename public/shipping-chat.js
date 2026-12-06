@@ -6,13 +6,13 @@ function shortAddressStepValidate(v){ const t=String(v||'').trim(); if(!t||/^(ت
 const BASE_CHAT_STEPS = [
   { key: 'senderName', q: 'نبدأ بالمرسل: وش اسمه الكامل؟', validate: v => v.trim().length >= 2 || 'اكتب اسم المرسل كامل.' },
   { key: 'senderPhone', q: 'وش جوال المرسل؟ اكتب 9 أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب 9 أرقام تبدأ بـ5.' },
-  { key: 'senderShortAddress', q: 'عندك العنوان المختصر للمرسل؟ اكتبه (4 أحرف و4 أرقام) أو اكتب «تخطي».', validate: shortAddressStepValidate },
+  { key: 'senderShortAddress', q: 'كيف تبي تدخل عنوان المرسل: عنوان مختصر أو عنوان تفصيلي؟', validate: shortAddressStepValidate },
   { key: 'senderCity', q: 'من أي مدينة تُستلم الشحنة؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المرسل.' },
   { key: 'senderDistrict', q: 'وش حي المرسل؟', validate: v => v.trim().length >= 2 || 'اكتب حي المرسل.' },
   { key: 'senderAddress', q: 'اكتب عنوان استلام الشحنة: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان استلام الشحنة.' },
   { key: 'recipientName', q: 'وش اسم المستلم؟', validate: (v) => v.trim().length >= 2 || 'الاسم قصير — اكتب الاسم كامل.' },
   { key: 'recipientPhone', q: 'وش جوال المستلم؟ اكتب 9 أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب 9 أرقام تبدأ بـ5.' },
-  { key: 'shortAddress', q: 'عندك العنوان المختصر للمستلم؟ اكتبه أو اكتب «تخطي».', validate: shortAddressStepValidate },
+  { key: 'shortAddress', q: 'كيف تبي تدخل عنوان المستلم: عنوان مختصر أو عنوان تفصيلي؟', validate: shortAddressStepValidate },
   { key: 'city', q: 'وش مدينة المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المستلم.' },
   { key: 'district', q: 'وش حي المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب حي المستلم.' },
   { key: 'address', q: 'اكتب عنوان التوصيل: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان التوصيل.' },
@@ -228,29 +228,40 @@ function chatApplyCompound(text){const extracted=chatLanguage.extract(text),acce
  if(accepted.length)chatMsg('فهمت '+accepted.join('، ')+'. نكمل المعلومات الناقصة، وبعدها تراجعها قبل إنشاء الطلب.','bot');return accepted.length;}
 function chatAdvance(){if(chatSubmitting)return;const missing=BASE_CHAT_STEPS.findIndex(s=>!chatHas(s.key));if(missing<0){chatShowReview();return;}chatStep=missing;chatPhase='collect';chatAsk();chatSaveDraft();}
 function chatAsk(){clearChatLocation();const step=BASE_CHAT_STEPS[chatStep];if(!step)return chatShowReview();chatPhase='collect';chatInputState();chatMsg(step.q,'bot');const input=document.getElementById('chatInput');
- if(step.choices){renderChips(step.choices.map(([value,label])=>({label,onClick:()=>{chatMsg(label,'user');chatAnswer(value);}})));input.placeholder='اختر النوع، أو اكتب «ارجع» أو «مساعدة»';}
+ if(['senderShortAddress','shortAddress'].includes(step.key)){renderChips([{label:'عنوان مختصر',onClick:()=>chatShortCodePrompt(step)},{label:'عنوان تفصيلي',onClick:()=>{chatMsg('عنوان تفصيلي','user');chatAnswerShortAddress(step,'detailed');}}]);input.placeholder='اختر طريقة إدخال العنوان';}
+ else if(step.choices){renderChips(step.choices.map(([value,label])=>({label,onClick:()=>{chatMsg(label,'user');chatAnswer(value);}})));input.placeholder='اختر النوع، أو اكتب «ارجع» أو «مساعدة»';}
  else {renderChips([]);if(/Phone$/.test(step.key)){input.inputMode='tel';input.placeholder='05xxxxxxxx أو +9665xxxxxxxx';}if(['weightKg','orderTotal','noOfBox'].includes(step.key))input.placeholder=step.key==='weightKg'?'مثل: 1.5 أو كيلو ونص':'اكتب العدد أو قل «ارجع»';}
  chatProgress();if(CHAT_LOCATION_FIELDS[step.key])loadChatLocations(step.key,chatPending[step.key]||'');}
 async function chatAnswer(raw,locationChosen=false){if(chatSubmitting)return;const step=BASE_CHAT_STEPS[chatStep];if(!step)return;if(step.key==='senderShortAddress'||step.key==='shortAddress')return chatAnswerShortAddress(step,raw);
  if(CHAT_LOCATION_FIELDS[step.key]&&!locationChosen){searchChatLocation(String(raw));return;}
  const v=chatCoerce(step.key,raw),valid=v==null?'أدخل قيمة صحيحة.':step.validate(String(/Phone$/.test(step.key)?String(v).slice(-9):v));if(valid!==true){chatMetric('validation_error');chatMsg(valid+' تقدر تعدّل الإجابة أو تقول «مساعدة».','bot');return;}
  chatAnswers[step.key]=v;delete chatPending[step.key];chatAdvance();}
+function chatShortCodePrompt(step){
+ if(chatSubmitting||BASE_CHAT_STEPS[chatStep]!==step)return;
+ chatMsg('اكتب العنوان المختصر (4 أحرف و4 أرقام)، مثل RRRD2929.','bot');chatInputState('اكتب العنوان المختصر');
+ renderChips([{label:'إدخال عنوان تفصيلي بدلًا من ذلك',onClick:()=>chatAnswerShortAddress(step,'detailed')}]);document.getElementById('chatInput').focus();
+}
 async function chatAnswerShortAddress(step,raw){
+  if(chatSubmitting||BASE_CHAT_STEPS[chatStep]!==step)return;
   const text=String(raw||'').trim();
-  if(!text||/^(تخطي|تخط|skip)$/i.test(text)){chatAnswers[step.key]='';chatAdvance();return;}
+  if(/^(short|مختصر|عنوان مختصر)$/i.test(text)){chatShortCodePrompt(step);return;}
+  if(!text||/^(detailed|تفصيلي|عنوان تفصيلي|تخطي|تخط|skip)$/i.test(text)){chatAnswers[step.key]='';chatAdvance();return;}
   const valid=step.validate(text);if(valid!==true){chatMetric('validation_error');chatMsg(valid+' تقدر تعدّل الإجابة أو تقول «مساعدة».','bot');return;}
   const code=text.replace(/[\s-]/g,'').toUpperCase();chatAnswers[step.key]=code;
   const sender=step.key==='senderShortAddress';
   const cityKey=sender?'senderCity':'city',districtKey=sender?'senderDistrict':'district',addressKey=sender?'senderAddress':'address';
   const cityIdKey=sender?'senderCityId':'cityId',districtIdKey=sender?'senderDistrictId':'districtId';
   chatMsg('جاري جلب العنوان من طرود…','bot');
+  chatSubmitting=true;chatInputState('جاري جلب العنوان…',true);renderChips([]);
   try{
     const r=await api('/api/address/lookup?code='+encodeURIComponent(code));
+    for(const key of [cityKey,cityIdKey,districtKey,districtIdKey,addressKey]){delete chatAnswers[key];delete chatPending[key];}
     if(r.city){chatAnswers[cityKey]=r.city.name;chatAnswers[cityIdKey]=r.city.id;}
     if(r.district){chatAnswers[districtKey]=r.district.name;chatAnswers[districtIdKey]=r.district.id;}
     if(r.address)chatAnswers[addressKey]=r.address;
     chatMsg(r.matched?'تم جلب العنوان: '+[r.city?.name,r.district?.name].filter(Boolean).join('، ')+' — راجعه في المراجعة.':'جبت العنوان، بس المدينة أو الحي ما تطابقت مع القائمة — اخترها من الخيارات الجاية.','bot');
-  }catch(e){chatMsg(e.message+' — نكمل يدويًا.','bot');}
+  }catch(e){chatMsg(e.message+' — نكمل بالعنوان التفصيلي، وبياناتك المدخلة محفوظة.','bot');}
+  finally{chatSubmitting=false;chatInputState();}
   chatAdvance();
 }
 function chatEditField(key){if(chatSubmitting||paymentStartPending||paymentSubmitting){chatMsg('انتظر حتى تنتهي العملية الحالية.','bot');return;}if(['checkout','complete'].includes(chatPhase)){chatMsg('هذا الطلب أُنشئ بالفعل. تقدر تتابع حالته، أو تبدأ شحنة جديدة بعد مراجعة البيانات.','bot');renderChips([{label:'متابعة الطلب',onClick:chatTrack},{label:'شحنة مشابهة',onClick:()=>chatConfirmReset(true)}]);return;}

@@ -801,7 +801,8 @@ async function applyShortAddress(side) {
     delete shortAddressRequests[side];button.disabled=false;button.removeAttribute('aria-busy');
     address.dispatchEvent(new Event('input',{bubbles:true}));
     const missing=[!city&&'المدينة',!district&&'الحي',!r.address&&'العنوان التفصيلي'].filter(Boolean);
-    status.textContent=missing.length?'تم جلب بيانات العنوان؛ أكمل '+missing.join(' و')+' من الحقول أدناه.':'تم تحديث المدينة والحي والعنوان من طرود، واستبدال الاختيارات السابقة. راجع البيانات ثم احفظ العنوان.';
+    status.textContent=missing.length?'تم جلب بيانات العنوان؛ أكمل '+missing.join(' و')+' من الحقول أدناه.':'تم تحديث المدينة والحي والعنوان من طرود، واستبدال الاختيارات السابقة. راجع البيانات قبل المتابعة.';
+    document.dispatchEvent(new CustomEvent('address-lookup-applied',{detail:{side,code,complete:missing.length===0}}));
   }catch(e){if(current())status.textContent=e.message;}
   finally{if(shortAddressRequests[side]===request){delete shortAddressRequests[side];button.disabled=false;button.removeAttribute('aria-busy');}}
 }

@@ -189,7 +189,9 @@ test('homepage contains the optional short-address fields', async () => {
   const html = await res.text();
   assert.match(html, /id="senderShortAddress"/);
   assert.match(html, /id="shortAddress"/);
-  assert.match(html, /العنوان المختصر \(اختياري\)/);
+  assert.match(html, /كيف تبي تدخل عنوان المرسل/);
+  assert.match(html, /كيف تبي تدخل عنوان المستلم/);
+  assert.match(html, /address-entry\.js/);
   assert.match(html, /id="senderShortFetch"/);
   assert.match(html, /id="shortFetch"/);
 });
