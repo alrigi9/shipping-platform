@@ -451,7 +451,21 @@ function matchCatalogName(name, items) {
     return have.some(h => want.includes(h));
   })) || null;
 }
-async function lookupShortAddress(code, opts = {}) {
+// Torod's real get-address-details shape, confirmed live with MKGA2655:
+// the street address is a single line — "<building> <street> - <district>
+// <CITY> <postal> - <additional>" — while city/district arrive as nested
+// *_data objects. Returns null unless the line starts with a building no.
+function parseTorodAddressLine(line, postalCode) {
+  const segs = String(line || '').split(/\s+-\s+/);
+  if (!segs.length) return null;
+  const m = segs[0].trim().match(/^(\d+)\s+(.+)$/);
+  if (!m) return null;
+  let additional = '';
+  const last = segs[segs.length - 1].trim();
+  if (segs.length > 1 && /^\d+$/.test(last) && last !== String(postalCode || '')) additional = last;
+  return { building: m[1], street: m[2].trim(), additional };
+}
+async function lookupShortAddress(code) {
   const short = normalizeShortAddress(code);
   if (!SHORT_ADDRESS_RE.test(short)) {
     const e = new Error('اكتب العنوان المختصر بصيغته الصحيحة: 4 أحرف ثم 4 أرقام، مثال: RRRD2929.');
@@ -474,13 +488,32 @@ async function lookupShortAddress(code, opts = {}) {
     throw e;
   }
   const raw = Array.isArray(json?.data) ? json.data[0] : (json?.data && typeof json.data === 'object' ? json.data : (json || {}));
-  const cityName = pickField(raw, 'city', 'city_name', 'cityname', 'city_name_ar', 'city_ar', 'city_name_en');
-  const districtName = pickField(raw, 'district', 'district_name', 'districtname', 'district_name_ar', 'district_ar', 'district_name_en');
-  const street = pickField(raw, 'street', 'street_name', 'streetname', 'street_name_ar', 'street_ar');
-  const building = pickField(raw, 'building_number', 'buildingnumber', 'building_no', 'building');
+  // Real shape (live): city_data {id, cities_id, city_name, city_name_ar},
+  // district_data {id, district_id, name_ar, name_en}; older/other shapes
+  // keep working through the top-level field fallbacks below.
+  const cityData = (raw.city_data && typeof raw.city_data === 'object') ? raw.city_data : null;
+  const districtData = (raw.district_data && typeof raw.district_data === 'object') ? raw.district_data : null;
+  const cityName = pickField(cityData, 'city_name_ar', 'city_name', 'cityname', 'city')
+    || pickField(raw, 'city', 'city_name', 'cityname', 'city_name_ar', 'city_ar', 'city_name_en');
+  const districtName = pickField(districtData, 'name_ar', 'name_en', 'district_name', 'district')
+    || pickField(raw, 'district', 'district_name', 'districtname', 'district_name_ar', 'district_ar', 'district_name_en');
+  let street = pickField(raw, 'street', 'street_name', 'streetname', 'street_name_ar', 'street_ar');
+  let building = pickField(raw, 'building_number', 'buildingnumber', 'building_no', 'building');
+  let additional = pickField(raw, 'additional_number', 'additionalnumber', 'secondary_number');
   const postalCode = pickField(raw, 'postal_code', 'postcode', 'post_code', 'zip_code', 'zipcode');
-  const additional = pickField(raw, 'additional_number', 'additionalnumber', 'secondary_number');
-  const fullAddress = pickField(raw, 'full_address', 'address1', 'address', 'address_1', 'formatted_address');
+  let fullAddress = pickField(raw, 'full_address', 'address1', 'address_1', 'formatted_address');
+  if (!street && !building) {
+    const line = pickField(raw, 'address');
+    if (line) {
+      const parsed = parseTorodAddressLine(line, postalCode);
+      if (parsed) {
+        building = parsed.building;
+        street = parsed.street;
+        if (!additional) additional = parsed.additional;
+      }
+      if (!fullAddress) fullAddress = line;
+    }
+  }
   const parts = [];
   if (building && street) parts.push(building + ' ' + street);
   else if (street) parts.push(street);
@@ -490,21 +523,34 @@ async function lookupShortAddress(code, opts = {}) {
   const address = parts.join('، ') || fullAddress;
   const unmatched = [];
   let city = null, district = null;
+  let cityById = false;
   if (cityName) {
     const found = matchCatalogName(cityName, await getCities());
     if (found) city = { id: Number(found.id), name: found.name };
-    else unmatched.push('city');
+    else if (cityData && (cityData.id || cityData.cities_id)) {
+      // Torod's own id for the city; the name still could not be matched
+      // in our catalog, but the id is valid for the shipment.
+      city = { id: Number(cityData.id ?? cityData.cities_id), name: pickField(cityData, 'city_name_ar', 'city_name') || cityName };
+      cityById = true;
+    } else unmatched.push('city');
   } else unmatched.push('city');
   if (districtName && city) {
-    const found = matchCatalogName(districtName, await getDistricts(city.id));
-    if (found) district = { id: Number(found.id), name: found.name };
-    else unmatched.push('district');
+    if (cityById) {
+      // No catalog row for this city, so its districts cannot be listed
+      // (the provider id lookup is fail-closed); trust Torod's own
+      // district id instead of failing the whole lookup.
+      if (districtData && (districtData.id || districtData.district_id)) {
+        district = { id: Number(districtData.id ?? districtData.district_id), name: pickField(districtData, 'name_ar', 'name_en') || districtName };
+      } else unmatched.push('district');
+    } else {
+      const found = matchCatalogName(districtName, await getDistricts(city.id));
+      if (found) district = { id: Number(found.id), name: found.name };
+      else if (districtData && (districtData.id || districtData.district_id)) {
+        district = { id: Number(districtData.id ?? districtData.district_id), name: pickField(districtData, 'name_ar', 'name_en') || districtName };
+      } else unmatched.push('district');
+    }
   } else if (districtName) unmatched.push('district');
-  const out = { shortAddress: short, city, district, cityName, districtName, address, postalCode, matched: unmatched.length === 0, unmatched };
-  // Temporary debug: ?debug=1 echoes Torod's raw payload so the real field
-  // shape can be confirmed against a live code, then removed with the fix.
-  if (opts.debug) out.debug = raw;
-  return out;
+  return { shortAddress: short, city, district, cityName, districtName, address, postalCode, matched: unmatched.length === 0, unmatched };
 }
 
 let catalogRefresh=null;
