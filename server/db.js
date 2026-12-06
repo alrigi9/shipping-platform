@@ -164,6 +164,14 @@ CREATE TABLE IF NOT EXISTS wallet_lock (id INTEGER PRIMARY KEY CHECK(id=1), toke
 `);
 
 if(!db.prepare('PRAGMA table_info(admin_sessions)').all().some(c=>c.name==='token_hash_version'))db.exec('ALTER TABLE admin_sessions ADD COLUMN token_hash_version INTEGER NOT NULL DEFAULT 0');
+// Payment attempts are generic: legacy Moyasar invoices (kind='invoice')
+// and embedded-form Payment Intents (kind='intent'). For intents,
+// invoice_id holds the linked payment id once attached, intent_id the
+// intent, and client_secret the sealed single-use fulfillment secret
+// (unsealed only when handing it back to the paying browser).
+for (const [column, ddl] of [['kind', "ADD COLUMN kind TEXT NOT NULL DEFAULT 'invoice'"], ['intent_id', 'ADD COLUMN intent_id TEXT'], ['client_secret', 'ADD COLUMN client_secret TEXT']]) {
+  if (!db.prepare('PRAGMA table_info(invoice_attempts)').all().some(c => c.name === column)) db.exec('ALTER TABLE invoice_attempts ' + ddl);
+}
 db.transaction(()=>{for(const row of db.prepare('SELECT token FROM admin_sessions WHERE token_hash_version=0').all()){const hash=require('node:crypto').createHash('sha256').update(row.token).digest('hex');db.prepare('UPDATE admin_sessions SET token=?,token_hash_version=1 WHERE token=?').run(hash,row.token);}}).immediate();
 if(!db.prepare('PRAGMA table_info(admin_auth)').all().some(c=>c.name==='password_version'))db.exec('ALTER TABLE admin_auth ADD COLUMN password_version INTEGER NOT NULL DEFAULT 1');
 if(!db.prepare('PRAGMA table_info(admin_auth)').all().some(c=>c.name==='must_change_password'))db.exec('ALTER TABLE admin_auth ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');

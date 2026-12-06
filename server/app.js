@@ -30,7 +30,7 @@ app.use('/api', (req, res, next) => {
 });
 const limit = require('./limits');
 app.use(['/api/admin/login', '/api/admin/setup'], limit(10, 15 * 60_000, 60));
-app.use(['/api/orders', '/api/couriers', '/api/invoices', '/api/charges', '/api/ship', '/api/address'], limit(60, 60_000, 600));
+app.use(['/api/orders', '/api/couriers', '/api/invoices', '/api/payments', '/api/charges', '/api/ship', '/api/address'], limit(60, 60_000, 600));
 app.use(['/api/cities','/api/districts'],limit(120,60_000,2000));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -228,6 +228,17 @@ app.get('/api/admin/overview', asyncH(async (req, res) => {
 }));
 
 // ---------- static frontend (public site — NO admin link anywhere here) ----------
+// Apple Pay domain verification: the association file comes from the
+// Moyasar dashboard (never invented) and lives at
+// public/.well-known/apple-developer-merchantid-domain-association.
+// express.static ignores dotfiles, so it needs this explicit route;
+// until the file is provided the route answers 404.
+const fs = require('fs');
+app.get('/.well-known/apple-developer-merchantid-domain-association', (req, res) => {
+  const file = path.join(__dirname, '..', 'public', '.well-known', 'apple-developer-merchantid-domain-association');
+  if (!fs.existsSync(file)) return res.status(404).send('Not found');
+  res.type('text/plain').sendFile(file);
+});
 // Friendly entry point; the existing admin route still enforces authentication.
 app.get('/admin', (req, res) => res.redirect(302, '/#/admin'));
 app.use(express.static(path.join(__dirname, '..', 'public'),{setHeaders:(res,file)=>{if(/\.(html|js|css)$/.test(file))res.set('Cache-Control','no-cache, max-age=0, must-revalidate');}}));

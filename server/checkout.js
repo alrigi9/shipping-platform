@@ -191,6 +191,20 @@ function mount(app, asyncH, applyPricing) {
     const result=await life.startPayment(row.id,req.body?.courierPartnerId,{renew:req.body?.renew===true,previousInvoiceId:req.body?.previousInvoiceId});
     res.json({ok:true,...result,...(result.alreadyShipped?{result:responseResult(req,res,life.rowFor(row.id))}:{})});
   }));
+  // Embedded in-site payment (Moyasar.js + Payment Intents): no hosted
+  // checkout redirect. The publishable key is public by design; the
+  // secret key never leaves the server.
+  app.get('/api/payments/moyasar/config',(req,res)=>{const key=gw.moyasarConfig().publishableKey;if(!key)fail('بوابة الدفع غير جاهزة؛ حاول لاحقًا.',503);res.json({ok:true,publishableKey:key});});
+  app.post('/api/payments/moyasar/intent',asyncH(async(req,res)=>{
+    const row=owned(req,res,req.body?.orderId);
+    const result=await life.startIntentPayment(row.id,req.body?.courierPartnerId,{renew:req.body?.renew===true,previousPaymentId:req.body?.previousPaymentId});
+    res.json({ok:true,...result,...(result.alreadyShipped?{result:responseResult(req,res,life.rowFor(row.id))}:{})});
+  }));
+  app.post('/api/payments/moyasar/:orderId/attach',asyncH(async(req,res)=>{
+    const row=owned(req,res,req.params.orderId);
+    await life.attachPayment(row.id,req.body?.paymentId);
+    res.json({ok:true,...responseView(req,res,life.rowFor(row.id))});
+  }));
   app.get('/api/invoices/moyasar/:id',asyncH(async(req,res)=>{
     const row=db.prepare('SELECT o.* FROM customer_orders o LEFT JOIN invoice_attempts i ON i.order_id=o.id WHERE (o.payment_id=? OR i.invoice_id=?) AND (o.owner_hash IN (?,?) OR o.id IN (SELECT order_id FROM order_recipients WHERE owner_hash IN (?,?)))').get(req.params.id,req.params.id,...ownerHashes(req,res),...ownerHashes(req,res));
     if(!row)fail('الدفع غير موجود أو لا يخص جلستك.',404);

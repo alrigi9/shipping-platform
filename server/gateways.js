@@ -103,6 +103,27 @@ async function getMoyasarInvoice(id) {
 
 async function cancelInvoice(id) { return moyasarFetch('/invoices/'+encodeURIComponent(id)+'/cancel',{method:'PUT'}); }
 async function getPayment(id) { return moyasarFetch('/payments/'+encodeURIComponent(id)); }
+
+/**
+ * Create a Moyasar Payment Intent (for the embedded in-site form).
+ * The intent is single-use, expires after one hour, and its amount /
+ * currency / callback_url are locked at creation — the browser cannot
+ * change what the backend approved. Returns the client_secret, which
+ * the frontend needs to fulfill this one intent (never log it).
+ */
+async function createMoyasarIntent({ orderId, amountSar, description, attemptId }) {
+  const amount = Math.round(Number(amountSar) * 100); // halalas
+  if (!Number.isSafeInteger(amount) || amount < 100) throw new Error('مبلغ الدفع غير صالح.');
+  const origin = (process.env.PUBLIC_ORIGIN || 'https://shipchat.app').replace(/\/$/, '');
+  const json = await moyasarFetch('/payment_intents', {
+    method: 'POST',
+    body: { amount, currency: 'SAR', description: description || `Shipment ${orderId}`, callback_url: origin + '/?order=' + encodeURIComponent(orderId), metadata: { order_id: String(orderId), attempt_id: attemptId || '' } },
+  });
+  if (!json || typeof json.id !== 'string' || !json.id || typeof json.client_secret !== 'string' || !/^pi_secret_/.test(json.client_secret)) throw new Error('لم يرجع مزود الدفع جلسة دفع صالحة؛ يحتاج الطلب مراجعة.');
+  if (json.amount !== amount || json.currency !== 'SAR') throw new Error('بيانات جلسة الدفع لا تطابق الطلب.');
+  return { id: String(json.id), clientSecret: json.client_secret, status: json.status, expiresAt: json.expires_at || null };
+}
+async function cancelMoyasarIntent(id) { return moyasarFetch('/payment_intents/' + encodeURIComponent(id) + '/cancel', { method: 'POST' }); }
 async function refundPayment(id, amount) { return moyasarFetch('/payments/'+encodeURIComponent(id)+'/refund',{method:'POST',body:{amount}}); }
 async function findInvoice(orderId,attemptId) {
   for(let page=1;page<=100;page++){
@@ -126,5 +147,6 @@ module.exports = {
   moyasarConfig,
   createMoyasarInvoice,
   getMoyasarInvoice,
+  createMoyasarIntent, cancelMoyasarIntent,
   cancelInvoice, getPayment, refundPayment, findInvoice,
 };
