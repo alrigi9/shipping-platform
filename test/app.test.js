@@ -1027,3 +1027,103 @@ test('durable catalogs update atomically, preserve last good data on failure, an
  await c.read('fixture-test',key,async()=>[{id:3,name:'الدمام'}],{refresh:true});assert.equal(c.status('fixture-test')[0].failed,0);
  assert.deepEqual(c.saved('fixture-test',key),[{id:3,name:'الدمام'}]);
 });
+
+test('embedded Moyasar payment via Payment Intents pays and ships without a hosted invoice', async () => {
+  const originalFetch = global.fetch, payments = new Map();
+  let intentCount = 0, invoiceCount = 0, shipCount = 0, created = 0, client = 200, lastIntentRequest = null;
+  const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+  global.fetch = async (url, options = {}) => {
+    if (String(url).startsWith('http://127.0.0.1:')) return originalFetch(url, options);
+    const u = new URL(url), b = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body || '{}');
+    if (u.hostname === 'demo.stage.torod.co') {
+      if (u.pathname.endsWith('/get-wallet-balance')) return json({ data: { wallet_balance: 10000 } });
+      if (u.pathname.endsWith('/token')) return json({ data: { bearer_token: 'intent-fixture' } });
+      if (u.pathname.endsWith('/get-all/regions')) return json({ data: [{ region_id: 1, region_name_ar: 'Region' }] });
+      if (u.pathname.endsWith('/get-all/cities')) return json({ data: [{ id: 3, city_name_ar: 'Riyadh' }, { id: 4, city_name_ar: 'Jeddah' }] });
+      if (u.pathname.endsWith('/get-all/districts')) return json({ data: [{ id: 1, name_ar: 'District A' }, { id: 2, name_ar: 'District B' }] });
+      if (u.pathname.endsWith('/create/address')) return json({ data: { warehouse: b.warehouse }, status: true });
+      if (u.pathname.endsWith('/order/create')) { created++; return json({ data: { order_id: 'intent-provider-' + created, reference_id: b.reference_id, status: 'Created', tracking_id: null, aws_label: null } }); }
+      if (u.pathname.endsWith('/courier/partners')) return json({ data: [{ id: 7, name: 'SMSA', rate: 20 }] });
+      if (u.pathname.endsWith('/order/ship/process')) { shipCount++; return json({ data: { order_id: b.order_id, shipment_id: 'shipment-intent-' + created, tracking_id: 'track-intent-' + created, aws_label: 'https://labels.example/intent.pdf', status: 'Ready For Pickup' } }); }
+    }
+    if (u.hostname === 'api.moyasar.com') {
+      if (u.pathname === '/v1/payment_intents' && options.method === 'POST') {
+        intentCount++; lastIntentRequest = b;
+        return json({ id: 'pi_intent-' + intentCount, client_secret: 'pi_secret_fixture_' + intentCount, status: 'initiated', expires_at: new Date(Date.now() + 3600e3).toISOString(), amount: b.amount, currency: b.currency });
+      }
+      if (u.pathname.startsWith('/v1/payment_intents/') && u.pathname.endsWith('/cancel')) return json({ id: u.pathname.split('/')[3], status: 'canceled' });
+      if (u.pathname.startsWith('/v1/payments/')) {
+        const p = payments.get(u.pathname.split('/')[3]);
+        return p ? json(p) : json({ message: 'payment not found' }, 404);
+      }
+      if (u.pathname === '/v1/invoices' && options.method === 'POST') invoiceCount++;
+    }
+    throw new Error('Unmocked intent provider path: ' + u.pathname);
+  };
+  const previousKeys = { publishable: process.env.MOYASAR_PUBLISHABLE_KEY, secret: process.env.MOYASAR_SECRET_KEY };
+  process.env.MOYASAR_PUBLISHABLE_KEY = 'pk_test_intent_fixture';
+  process.env.MOYASAR_SECRET_KEY = 'sk_test_intent_fixture';
+  const body = { senderName: 'Intent sender', senderPhone: '0500000001', senderEmail: 'sender@example.test', senderCityId: 3, senderDistrictId: 1, senderCity: 'Riyadh', senderDistrict: 'District A', senderAddress: 'Pickup street 10', recipientName: 'Intent recipient', recipientPhone: '0500000002', email: 'recipient@example.test', cityId: 4, districtId: 2, city: 'Jeddah', district: 'District B', address: 'Delivery street 20', itemDescription: 'Clothes', orderTotal: 100, weightKg: 1, noOfBox: 1, payment: 'Prepaid' };
+  const newOrder = async () => { const h = { 'X-Forwarded-For': '198.51.100.' + client++ }; const response = await request('/api/orders', body, h); assert.equal(response.status, 200); h.Cookie = response.headers.get('set-cookie').split(';')[0]; const order = await response.json(); return { id: order.orderId, h }; };
+  const view = async o => (await (await request('/api/orders/' + o.id, undefined, o.h)).json());
+  const sync = async o => request('/api/orders/' + o.id + '/sync', {}, o.h);
+  const makePayment = (id, status, amount, orderId, attemptId) => ({ id, status, amount, currency: 'SAR', refunded: 0, fee: 125, source: { company: 'mada', reference_number: '123456789012', message: 'fixture' }, metadata: { order_id: orderId, attempt_id: attemptId }, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  try {
+    // The publishable key is public by design; the secret key never is.
+    const config = await (await request('/api/payments/moyasar/config')).json();
+    assert.equal(config.publishableKey, 'pk_test_intent_fixture');
+    assert.doesNotMatch(JSON.stringify(config), /sk_test_/);
+    // Happy path: intent -> attach -> ship, with no hosted invoice.
+    // The sale price comes from the live quote (margin/sale rules are
+    // shared test-DB state), so the expected amount is derived from it.
+    const order = await newOrder();
+    const couriers = await (await request('/api/couriers', { orderId: order.id }, order.h)).json();
+    const priceSar = couriers.couriers[0].priceSar;
+    assert.ok(Number.isFinite(priceSar) && priceSar > 0);
+    const expectedHalalas = Math.round(priceSar * 100);
+    const intentRes = await request('/api/payments/moyasar/intent', { orderId: order.id, courierPartnerId: 7 }, order.h);
+    assert.equal(intentRes.status, 200);
+    const intent = await intentRes.json();
+    assert.match(intent.intentId, /^pi_/);
+    assert.match(intent.clientSecret, /^pi_secret_/);
+    assert.equal(intent.amountHalalas, expectedHalalas);
+    assert.equal(intent.currency, 'SAR');
+    assert.doesNotMatch(JSON.stringify(intent), /sk_test_/);
+    assert.equal(lastIntentRequest.amount, expectedHalalas);
+    assert.equal(lastIntentRequest.currency, 'SAR');
+    assert.equal(lastIntentRequest.callback_url, 'https://shipchat.app/?order=' + order.id);
+    assert.equal(lastIntentRequest.metadata.order_id, order.id);
+    assert.equal(typeof lastIntentRequest.metadata.attempt_id, 'string');
+    assert.ok(lastIntentRequest.metadata.attempt_id.length > 0);
+    payments.set('pay-intent-1', makePayment('pay-intent-1', 'paid', expectedHalalas, order.id, lastIntentRequest.metadata.attempt_id));
+    const attachRes = await request('/api/payments/moyasar/' + order.id + '/attach', { paymentId: 'pay-intent-1' }, order.h);
+    assert.equal(attachRes.status, 200);
+    assert.equal((await attachRes.json()).lifecycle.paymentState, 'paid');
+    const shipRes = await request('/api/ship', { orderId: order.id, courierPartnerId: 7, gateway: 'moyasar', paymentId: 'pay-intent-1' }, order.h);
+    assert.equal(shipRes.status, 200);
+    assert.ok((await shipRes.json()).trackingId);
+    assert.equal((await view(order)).state, 'shipped');
+    assert.equal(invoiceCount, 0, 'embedded payment must never create a hosted invoice');
+    // A payment whose amount does not match the order is rejected.
+    const mismatch = await newOrder();
+    await request('/api/couriers', { orderId: mismatch.id }, mismatch.h);
+    await (await request('/api/payments/moyasar/intent', { orderId: mismatch.id, courierPartnerId: 7 }, mismatch.h)).json();
+    payments.set('pay-wrong-amount', makePayment('pay-wrong-amount', 'paid', 100, mismatch.id, lastIntentRequest.metadata.attempt_id));
+    assert.equal((await request('/api/payments/moyasar/' + mismatch.id + '/attach', { paymentId: 'pay-wrong-amount' }, mismatch.h)).status, 409);
+    assert.equal((await view(mismatch)).lifecycle.paymentState, 'pending');
+    assert.equal((await view(mismatch)).state, 'awaiting_payment');
+    // A declined card consumes its intent; retry needs a fresh one.
+    const declined = await newOrder();
+    await request('/api/couriers', { orderId: declined.id }, declined.h);
+    const firstIntent = await (await request('/api/payments/moyasar/intent', { orderId: declined.id, courierPartnerId: 7 }, declined.h)).json();
+    payments.set('pay-intent-failed', makePayment('pay-intent-failed', 'failed', expectedHalalas, declined.id, lastIntentRequest.metadata.attempt_id));
+    assert.equal((await request('/api/payments/moyasar/' + declined.id + '/attach', { paymentId: 'pay-intent-failed' }, declined.h)).status, 200);
+    await sync(declined);
+    const declinedView = await view(declined);
+    assert.equal(declinedView.lifecycle.paymentState, 'failed');
+    assert.equal(declinedView.lifecycle.actions.canRenew, true);
+    const renewed = await (await request('/api/payments/moyasar/intent', { orderId: declined.id, courierPartnerId: 7, renew: true, previousPaymentId: 'pay-intent-failed' }, declined.h)).json();
+    assert.notEqual(renewed.intentId, firstIntent.intentId);
+    assert.match(renewed.clientSecret, /^pi_secret_/);
+  } finally { global.fetch = originalFetch; for (const [key, value] of [['MOYASAR_PUBLISHABLE_KEY', previousKeys.publishable], ['MOYASAR_SECRET_KEY', previousKeys.secret]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+});
