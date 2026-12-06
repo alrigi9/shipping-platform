@@ -405,6 +405,104 @@ async function getDistricts(cityId,options={}) {
   return catalog('get-all/districts', { cities_id: await providerCityId(cityId) }, d => ({ ...d, id: d.id, name: d.name_ar || d.name_en || d.name }),options);
 }
 
+// ---------- optional National Address short-code lookup ----------
+// Torod `get-address-details` resolves a Saudi National Address short code
+// (4 letters + 4 digits, e.g. RRRD2929) to the full registered address.
+// The published collection does not document the success shape, so fields
+// are read defensively: Saudi Post's own field names (BuildingNumber,
+// Street, District, City, PostCode, AdditionalNumber, RegionName) in
+// PascalCase or snake_case, Arabic variants, or a full-address string.
+// City/district names are matched against the cached catalog with the same
+// normalization as the city sort, so an English name from Torod still finds
+// the Arabic catalog row (and vice versa). When a name cannot be matched,
+// the raw name is still returned so the client fills the text and lets the
+// customer pick the city/district from the list.
+const SHORT_ADDRESS_RE = /^[A-Za-z]{4}\d{4}$/;
+function normalizeShortAddress(code) {
+  return String(code || '').trim().toUpperCase().replace(/[\s-]/g, '');
+}
+function pickField(obj, ...names) {
+  if (!obj || typeof obj !== 'object') return '';
+  const lower = {};
+  for (const [k, v] of Object.entries(obj)) lower[String(k).toLowerCase()] = v;
+  for (const n of names) {
+    const v = lower[String(n).toLowerCase()];
+    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+  }
+  return '';
+}
+function nameKeys(value) {
+  const n = normalizeCityName(value);
+  if (!n) return [];
+  const keys = [n];
+  // A district may arrive as "حي الأمل" while the catalog stores "Al Amal"
+  // (or vice versa); a city may arrive as "Ar Riyadh" while the catalog
+  // stores "Riyadh". Try the name with the common prefix stripped too.
+  const stripped = n.replace(/^(حي|حى|alhayy)/, '').replace(/^(ar|al|el|at)/, '');
+  if (stripped && stripped !== n) keys.push(stripped);
+  return keys;
+}
+function matchCatalogName(name, items) {
+  const want = nameKeys(name);
+  if (!want.length) return null;
+  return (items || []).find(item => [item?.name, item?.name_en, item?.city_name_ar, item?.city_name, item?.name_ar, item?.title].some(v => {
+    if (!v) return false;
+    const have = nameKeys(v);
+    return have.some(h => want.includes(h));
+  })) || null;
+}
+async function lookupShortAddress(code) {
+  const short = normalizeShortAddress(code);
+  if (!SHORT_ADDRESS_RE.test(short)) {
+    const e = new Error('اكتب العنوان المختصر بصيغته الصحيحة: 4 أحرف ثم 4 أرقام، مثال: RRRD2929.');
+    e.status = 400; throw e;
+  }
+  let json;
+  try {
+    json = await authed('POST', 'get-address-details', { address: short });
+  } catch (e) {
+    // Unregistered code: Torod answers 406 "The address is not valid"
+    // (or a 200 with status:false and the same message).
+    if (e.status === 406 || /address is not valid/i.test(e.message || '')) {
+      const err = new Error('العنوان المختصر غير صحيح أو غير مسجل في العنوان الوطني. تأكد منه أو أدخل العنوان يدويًا.');
+      err.status = 404; throw err;
+    }
+    if (e.status) {
+      const err = new Error('تعذر جلب العنوان الآن. حاول لاحقًا أو أدخل العنوان يدويًا.');
+      err.status = 502; throw err;
+    }
+    throw e;
+  }
+  const raw = Array.isArray(json?.data) ? json.data[0] : (json?.data && typeof json.data === 'object' ? json.data : (json || {}));
+  const cityName = pickField(raw, 'city', 'city_name', 'cityname', 'city_name_ar', 'city_ar', 'city_name_en');
+  const districtName = pickField(raw, 'district', 'district_name', 'districtname', 'district_name_ar', 'district_ar', 'district_name_en');
+  const street = pickField(raw, 'street', 'street_name', 'streetname', 'street_name_ar', 'street_ar');
+  const building = pickField(raw, 'building_number', 'buildingnumber', 'building_no', 'building');
+  const postalCode = pickField(raw, 'postal_code', 'postcode', 'post_code', 'zip_code', 'zipcode');
+  const additional = pickField(raw, 'additional_number', 'additionalnumber', 'secondary_number');
+  const fullAddress = pickField(raw, 'full_address', 'address1', 'address', 'address_1', 'formatted_address');
+  const parts = [];
+  if (building && street) parts.push(building + ' ' + street);
+  else if (street) parts.push(street);
+  else if (building) parts.push('مبنى ' + building);
+  if (additional) parts.push('رقم إضافي ' + additional);
+  if (postalCode) parts.push('الرمز البريدي ' + postalCode);
+  const address = parts.join('، ') || fullAddress;
+  const unmatched = [];
+  let city = null, district = null;
+  if (cityName) {
+    const found = matchCatalogName(cityName, await getCities());
+    if (found) city = { id: Number(found.id), name: found.name };
+    else unmatched.push('city');
+  } else unmatched.push('city');
+  if (districtName && city) {
+    const found = matchCatalogName(districtName, await getDistricts(city.id));
+    if (found) district = { id: Number(found.id), name: found.name };
+    else unmatched.push('district');
+  } else if (districtName) unmatched.push('district');
+  return { shortAddress: short, city, district, cityName, districtName, address, postalCode, matched: unmatched.length === 0, unmatched };
+}
+
 let catalogRefresh=null;
 let catalogJob={running:false,completed:0,total:0,failed:0};
 function catalogStatus(){return {catalogs:catalogs.status(BASE),job:{...catalogJob}};}
@@ -493,6 +591,8 @@ module.exports = {
   providerCityId,
   getSaudiCountryId,
   getDistricts,
+  lookupShortAddress,
+  normalizeShortAddress,
   pickupLocations,
   allCouriers,
   quoteWithoutOrder,

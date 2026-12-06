@@ -84,9 +84,12 @@ app.get('/api/districts', asyncH(async (req, res) => {
   await sendCatalog(res, torod.getDistricts(Number(req.query.city_id)));
 }));
 
-// Retired lookup: old browser tabs receive a clear response without a provider call.
-app.get('/api/address/lookup', (req, res) => res.status(410).json({
-  ok: false, error: 'البحث بالعنوان المختصر غير متاح حاليًا. أدخل المدينة والحي والعنوان يدويًا.',
+// Optional National Address short-code lookup: Torod resolves the 8-char
+// code to the full registered address; manual entry stays as-is when the
+// code is empty or cannot be resolved. Rate-limited with the other
+// /api/address routes (see the limit() call above).
+app.get('/api/address/lookup', asyncH(async (req, res) => {
+  res.json({ ok: true, ...(await torod.lookupShortAddress(req.query.code)) });
 }));
 
 require('./customer-auth').mount(app,asyncH);
