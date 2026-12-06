@@ -95,6 +95,8 @@ const state = {
   gateway: 'moyasar',
 };
 let paymentStartPending = false;
+let paymentSubmitting = false;
+let activeCardForm = null;
 try { Object.assign(state, JSON.parse(sessionStorage.getItem('shippingFlow') || '{}')); } catch {}
 function saveFlow() { sessionStorage.setItem('shippingFlow', JSON.stringify(state)); }
 
@@ -108,7 +110,7 @@ function disableStaleChatButtons() {
 }
 function clearFormPayment() {
   document.querySelectorAll('#paySection a').forEach(link=>link.remove());
-  document.querySelectorAll('#paySection .mysr-host').forEach(el=>el.remove());
+  clearCardPayment();
   hideError(document.getElementById('flowError'));
   const notice=document.getElementById('flowOk');notice.replaceChildren();hide(notice);
   hide(document.getElementById('shipBtn'));
@@ -138,15 +140,7 @@ function resetFlow() {
 }
 
 // ---------- Apple Pay availability ----------
-// Apple Pay on the web is only offered by Safari (iOS/macOS) on a device
-// with Apple Pay set up. The real check is ApplePaySession.canMakePayments().
-// NOTE: we do NOT use ApplePaySession.canMakePaymentsWithActiveCard() here
-// because it needs the Moyasar merchant identifier, which lives in the
-// merchant's Moyasar dashboard, not in this code. The payment itself runs
-// through the Moyasar hosted invoice page, where Apple Pay appears only if
-// the merchant enabled Apple Pay in the Moyasar dashboard AND verified the
-// domain for Apple Pay. If this device/browser cannot do Apple Pay, the
-// button is shown disabled with a note and the card option is offered.
+// Availability of the native Apple Pay sheet on this device/browser.
 function applePayAvailable() {
   try {
     return !!(window.ApplePaySession && window.ApplePaySession.canMakePayments && window.ApplePaySession.canMakePayments());
@@ -209,7 +203,8 @@ function renderCouriers() {
     div.setAttribute('aria-disabled',String(c.available===false));
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا؛ اختر شركة أخرى.';div.append(note);}
     div.addEventListener('click', () => {
-      if(c.available===false||paymentStartPending)return;
+      if(c.available===false||paymentStartPending||paymentSubmitting)return;
+      clearCardPayment();
       state.selected = c;
       document.querySelectorAll('.courier').forEach((x) => x.classList.remove('selected'));
       div.classList.add('selected');
@@ -233,7 +228,8 @@ function chatShowCouriers() {
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${deliveryEstimate(c)}</span>`;
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
-      if(paymentStartPending)return;
+      if(paymentStartPending||paymentSubmitting)return;
+      clearCardPayment();
       state.selected = c;
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
       b.classList.add('selected');
@@ -273,7 +269,7 @@ function chatShowPayment() {
   const appleBtn = payBtn('apay-btn', ' Pay — ادفع عبر Apple Pay', !apayOk);
   if (!apayOk) note('Apple Pay غير متوفر على هذا الجهاز/المتصفح — استخدم البطاقة بالأسفل.');
   const cardBtn = payBtn('pay-card-btn', 'ادفع بالبطاقة — مدى / فيزا / ماستركارد', false);
-  note('الدفع يتم هنا داخل الموقع عبر ميسر — بيانات بطاقتك لا تصل إلى خوادمنا. Apple Pay يظهر داخل نموذج الدفع على أجهزة آبل المدعومة. بعد تأكيد الدفع تُصدر البوليصة فورًا.');
+  note('الدفع يتم هنا داخل الموقع عبر ميسر — بيانات بطاقتك لا تصل إلى خوادمنا. Apple Pay يفتح نافذة الدفع مباشرة على أجهزة آبل المدعومة. بعد تأكيد الدفع تُصدر البوليصة فورًا.');
   const verifyBtn = payBtn('primary hidden', 'تحقق من الدفع والشحن وإصدار البوليصة', false);
   appleBtn.addEventListener('click', async () => {
     await startPayment('moyasar', 'chat', verifyBtn, true);
@@ -307,42 +303,29 @@ function loadMoyasarForm() {
   return moyasarFormLoading;
 }
 
-// Render the embedded form into container and wire it to this order.
-// Payment completion is reported through on_completed; the 3DS redirect
-// is handled by the form itself.
-async function renderEmbeddedPayment(container, context, verifyBtn) {
-  const orderId = state.orderId, selected = state.selected;
-  const config = await api('/api/payments/moyasar/config');
-  const host = document.createElement('div');
-  host.className = 'mysr-host';
-  const formEl = document.createElement('div');
-  // Unique id per render: old bubbles keep stale forms, and a shared
-  // selector would attach to the wrong one.
-  formEl.id = 'mysr-form-' + orderId + '-' + Date.now();
-  formEl.className = 'mysr-form';
-  host.appendChild(formEl);
-  const note = document.createElement('div');
-  note.className = 'pay-note';
-  note.textContent = 'الدفع يتم هنا داخل الموقع عبر ميسر — بيانات بطاقتك لا تصل إلى خوادمنا. Apple Pay يظهر داخل النموذج على أجهزة آبل المدعومة.';
-  host.appendChild(note);
-  container.appendChild(host);
+function clearCardPayment() {
+  if (activeCardForm) activeCardForm.host.remove();
+  activeCardForm = null;
+  document.querySelectorAll('.mysr-host').forEach(el => el.remove());
+}
+
+// Both methods use the same server-approved intent and settlement checks.
+function paymentCallbacks(orderId, selected, context, verifyBtn, container) {
+  const isCurrent = () => state.orderId === orderId && state.selected === selected;
+  const approvedIntent = r => {
+    if (!isCurrent()) return false;
+    if (r.amountHalalas !== Math.round(selected.priceSar * 100) || r.currency !== 'SAR') {
+      throw new Error('تغير مبلغ الدفع؛ حدّث شركات الشحن قبل الدفع.');
+    }
+    state.renew = null; saveFlow();
+    return { payment_intent: { id: r.intentId, client_secret: r.clientSecret } };
+  };
   const showVerify = () => { if (context === 'chat') show(verifyBtn); else show(document.getElementById('shipBtn')); };
   const failPayment = (message) => {
     showError(context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError'), message);
     if (context === 'chat') chatMsg('تعذر إتمام الدفع: ' + message, 'bot');
   };
-  window.Moyasar.init({
-    element: '#' + formEl.id,
-    amount: Math.round(selected.priceSar * 100),
-    currency: 'SAR',
-    description: `Shipment ${orderId} via ${selected.name}`,
-    publishable_api_key: config.publishableKey,
-    callback_url: location.origin + '/?order=' + encodeURIComponent(orderId),
-    methods: ['creditcard', 'applepay'],
-    supported_networks: ['mada', 'visa', 'mastercard', 'amex'],
-    language: 'ar',
-    use_payment_intent: true,
-    apple_pay: { country: 'SA', label: 'ShipChat', validate_merchant_url: 'https://api.moyasar.com/v1/applepay/initiate' },
+  return {
     on_initiating: async () => {
       // A stale form (an older bubble) must never pay for a newer order.
       if (state.orderId !== orderId || state.selected !== selected) return false;
@@ -352,8 +335,9 @@ async function renderEmbeddedPayment(container, context, verifyBtn) {
       try {
         r = await api('/api/payments/moyasar/intent', { method: 'POST', body: JSON.stringify(body) });
       } catch (e) { failPayment(e.message); return false; }
+      if (!isCurrent()) return false;
       if (r.alreadyShipped) { if (context === 'chat') chatWaybill(r.result); else { showOk('البوليصة صدرت مسبقًا.'); appendWaybillLinks(document.getElementById('flowOk'), r.result); } return false; }
-      if (r.alreadyPaid) { state.paymentId = r.paymentId; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow(); verifyAndShip(context); return false; }
+      if (r.alreadyPaid) { state.paymentId = r.paymentId; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow(); await verifyAndShip(context); return false; }
       if (r.resumeInvoice) {
         // A payable legacy invoice keeps its own hosted link; the
         // embedded form cannot resume it.
@@ -370,57 +354,120 @@ async function renderEmbeddedPayment(container, context, verifyBtn) {
         // The previous attempt is dead; retry once with a fresh intent.
         try {
           const retry = await api('/api/payments/moyasar/intent', { method: 'POST', body: JSON.stringify({ orderId, courierPartnerId: selected.partnerId, renew: true, previousPaymentId: state.paymentId }) });
-          if (retry.intentId) { state.renew = null; saveFlow(); return { payment_intent: { id: retry.intentId, client_secret: retry.clientSecret } }; }
+          if (retry.intentId && retry.clientSecret) return approvedIntent(retry);
         } catch (e) { /* fall through to the message below */ }
         failPayment(r.message || 'انتهت محاولة الدفع؛ أنشئ محاولة جديدة من صفحة طلباتي.');
         return false;
       }
       if (!r.intentId || !r.clientSecret) { failPayment(r.message || 'تعذر إنشاء جلسة الدفع.'); return false; }
-      state.renew = null; saveFlow();
-      return { payment_intent: { id: r.intentId, client_secret: r.clientSecret } };
+      return approvedIntent(r);
     },
     on_completed: async (payment) => {
+      // Always attach the result to its original order, even if the UI moved.
       try {
         await api('/api/payments/moyasar/' + encodeURIComponent(orderId) + '/attach', { method: 'POST', body: JSON.stringify({ paymentId: payment.id }) });
       } catch (e) {
         // The payment exists at Moyasar; keep its id so the verify
         // button (and the ?id= return fallback) can attach it.
+        if (!isCurrent()) return;
         state.paymentId = payment.id; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow();
         failPayment('تم إنشاء الدفعة لكن تعذر ربطها فورًا — اضغط "تحقق من الدفع والشحن" بالأسفل.');
         showVerify();
         return;
       }
+      if (!isCurrent()) return;
       state.paymentId = payment.id; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow();
       if (payment.status === 'paid') { await verifyAndShip(context); showVerify(); return; }
       // initiated: the form redirects to the bank's 3DS page itself;
       // the verify button stays as a fallback after the return.
       showVerify();
     },
-  });
+  };
 }
 
-// Shared payment start. The customer pays inside the site through the
-// embedded Moyasar form (Payment Intents) — no hosted invoice page, no
-// new tab. viaApplePay only changes which button was pressed; the form
-// itself offers Apple Pay when the device supports it.
+// Card rendering is a singleton; repeating the outer button reuses it.
+async function renderEmbeddedPayment(container, context, verifyBtn) {
+  const orderId = state.orderId, selected = state.selected;
+  const config = await api('/api/payments/moyasar/config');
+  if (state.orderId !== orderId || state.selected !== selected) return;
+  clearCardPayment();
+  const host = document.createElement('div');
+  host.className = 'mysr-host';
+  const formEl = document.createElement('div');
+  formEl.id = 'mysr-card-form';
+  formEl.className = 'mysr-form';
+  host.appendChild(formEl);
+  container.appendChild(host);
+  activeCardForm = { host, orderId, selected, context };
+  const callbacks = paymentCallbacks(orderId, selected, context, verifyBtn, container);
+  try {
+    window.Moyasar.init({
+      element: '#' + formEl.id,
+      amount: Math.round(selected.priceSar * 100), currency: 'SAR',
+      description: `Shipment ${orderId} via ${selected.name}`,
+      publishable_api_key: config.publishableKey,
+      callback_url: location.origin + '/?order=' + encodeURIComponent(orderId),
+      methods: ['creditcard'], supported_networks: ['mada', 'visa', 'mastercard', 'amex'],
+      language: 'ar', use_payment_intent: true,
+      on_initiating: async () => {
+        if (paymentStartPending || paymentSubmitting || !host.isConnected) return false;
+        paymentSubmitting = true;
+        try {
+          const approved = await callbacks.on_initiating();
+          if (!approved || !host.isConnected) { paymentSubmitting = false; return false; }
+          return approved;
+        } catch (error) {
+          paymentSubmitting = false;
+          showError(document.getElementById(context === 'chat' ? 'chatError' : 'flowError'), error.message);
+          return false;
+        }
+      },
+      on_completed: async payment => {
+        try { await callbacks.on_completed(payment); }
+        finally { paymentSubmitting = false; }
+      },
+      on_failure: async () => { paymentSubmitting = false; },
+    });
+  } catch (error) { clearCardPayment(); throw error; }
+}
+
+// Native Apple Pay starts synchronously, before loading config or an intent.
 async function startPayment(gateway, context, verifyBtn, viaApplePay) {
-  if(paymentStartPending)return;
+  if(paymentStartPending||paymentSubmitting)return;
   const err = context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError');
   hideError(err);
   if(!state.orderId||!state.selected){showError(err,'اختر شركة الشحن أولًا.');return;}
   const orderId=state.orderId,selected=state.selected;
+  if (!viaApplePay && activeCardForm?.host.isConnected && activeCardForm.orderId === orderId && activeCardForm.selected === selected && activeCardForm.context === context) {
+    activeCardForm.host.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    activeCardForm.host.querySelector('input')?.focus({ preventScroll: true });
+    return;
+  }
   paymentStartPending=true;
   const controls=[...document.querySelectorAll('.apay-btn,.pay-card-btn,.courier-btn')].map(button=>({button,disabled:button.disabled}));
   const couriers=[...document.querySelectorAll('.courier')].map(element=>({element,disabled:element.getAttribute('aria-disabled')}));
   controls.forEach(({button})=>{button.disabled=true;button.setAttribute('aria-busy','true');});
   couriers.forEach(({element})=>element.setAttribute('aria-disabled','true'));
   try {
-    await loadMoyasarForm();
-    if(state.orderId!==orderId)return;
-    const container = context === 'chat' ? chatBubble() : document.getElementById('paySection');
-    await renderEmbeddedPayment(container, context, verifyBtn);
-    if (context === 'chat') chatMsg('أكمل الدفع في النموذج بالأسفل — بطاقة أو Apple Pay — ثم تُصدر بوليصتك تلقائيًا.', 'bot');
-    else showOk('أكمل الدفع في النموذج بالأسفل — بطاقة أو Apple Pay.');
+    if (viaApplePay) {
+      if (!applePayAvailable()) throw new Error('Apple Pay غير متوفر على هذا الجهاز — استخدم البطاقة.');
+      clearCardPayment();
+      const container = context === 'chat' ? verifyBtn.parentElement : document.getElementById('paySection');
+      const callbacks = paymentCallbacks(orderId, selected, context, verifyBtn, container);
+      await openApplePay({
+        amount: Math.round(selected.priceSar * 100),
+        loadConfig: () => api('/api/payments/moyasar/config'),
+        prepare: callbacks.on_initiating, completed: callbacks.on_completed,
+        isCurrent: () => state.orderId === orderId && state.selected === selected,
+      });
+    } else {
+      await loadMoyasarForm();
+      if(state.orderId!==orderId || state.selected!==selected)return;
+      const container = context === 'chat' ? verifyBtn.parentElement : document.getElementById('paySection');
+      await renderEmbeddedPayment(container, context, verifyBtn);
+      if (state.orderId !== orderId || state.selected !== selected) return;
+      if (context !== 'chat') showOk('أكمل الدفع بالبطاقة في النموذج بالأسفل.');
+    }
   } catch (e) {
     if(state.orderId===orderId){
       showError(err, e.message);
