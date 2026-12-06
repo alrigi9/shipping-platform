@@ -86,8 +86,7 @@ function paymentResponse(payment, orderId) {
 }
 function publicResult(row,result){
   if(!result)return null;
-  const printable=getSetting('label_branding_confirmed')==='true';
-  return {orderNumber:orderNumber(row),trackingId:result.trackingId,status:result.status,priceSar:result.priceSar,awsLabel:printable&&result.awsLabel?`/api/orders/${encodeURIComponent(row.id)}/label`:'',trackingUrl:'',labelPending:!!result.awsLabel&&!printable};
+  return {orderNumber:orderNumber(row),trackingId:result.trackingId,status:result.status,priceSar:result.priceSar,awsLabel:result.awsLabel?`/api/orders/${encodeURIComponent(row.id)}/label`:'',trackingUrl:'',labelPending:false};
 }
 function publicQuote(q) { return q ? { partnerId:q.partnerId,id:q.id,name:String(q.name || 'شركة الشحن').replace(/torod|طرود/ig,'شركة الشحن'),priceSar:q.priceSar,days:q.days,deliveryTime:q.deliveryTime,available:q.available!==false } : null; }
 function customerView(row){
@@ -144,7 +143,6 @@ function mount(app, asyncH, applyPricing) {
     const row = owned(req, res, req.params.id);
     if(!ownerHashes(req,res).includes(row.owner_hash))fail('البوليصة متاحة للمرسل من حسابه.',403);
     if (!row.result) fail('البوليصة غير متاحة.',404);
-    if(getSetting('label_branding_confirmed')!=='true') fail('ملف البوليصة قيد مراجعة الإدارة؛ احتفظ برقم التتبع وتواصل مع الدعم.',409);
     const pdf = await require('./label').download(JSON.parse(row.result).awsLabel);
     res.set({'Content-Type':'application/pdf','Content-Disposition':'inline; filename=waybill.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"});res.send(pdf);
   }));
