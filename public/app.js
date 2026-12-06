@@ -893,7 +893,7 @@ let catalogStatusTimer;
 async function loadCatalogStatus(){
  clearTimeout(catalogStatusTimer);
  try{
-  const r=await adminApi('/api/admin/catalog'),cities=r.catalogs.find(c=>c.catalog_key==='cities:all'),districts=r.catalogs.filter(c=>c.catalog_key.startsWith('get-all/districts?')&&c.updated_at);
+  const r=await adminApi('/api/admin/catalog'),cities=r.catalogs.find(c=>c.catalog_key==='cities:all:sa'),districts=r.catalogs.filter(c=>c.catalog_key.startsWith('get-all/districts?')&&c.updated_at);
   const saved=cities?.updated_at?`${cities.count} مدينة محفوظة، وأحياء ${districts.length} مدينة. آخر تحديث للمدن: ${new Date(cities.updated_at).toLocaleString('en-GB',{timeZone:'Asia/Riyadh',calendar:'gregory',numberingSystem:'latn'})}.`:'لم تُحفظ المدن بعد. احفظ مفاتيح طرود ثم اضغط إعادة الفحص.';
   document.getElementById('catalogStatus').textContent=saved+(r.job.running?` جاري التحديث: ${r.job.completed} من ${r.job.total}.`:r.job.failed||r.catalogs.some(c=>c.failed)?(cities?.updated_at?' تعذر تحديث بعض القوائم؛ ما زالت النسخة المحفوظة متاحة.':' تعذر جلب القوائم. تحقق من الربط وأعد المحاولة.'):'');
   document.getElementById('refreshCatalogBtn').disabled=r.job.running;
