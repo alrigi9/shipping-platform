@@ -126,7 +126,7 @@ async function createPickupAddress(sender, reservedWarehouse) {
     phone_number: sender.phone,
     email: SHIPPING_EMAIL,
     type: 'address_city',
-    city_id: sender.cityId,
+    city_id: await providerCityId(sender.cityId),
     address: [sender.city, sender.district, sender.address].join('، '),
   });
   if (json?.status === false || json?.data?.warehouse !== warehouse) {
@@ -165,7 +165,7 @@ async function createOrder(o, reservedNumber) {
     no_of_box: o.noOfBox || 1,
     type: 'address_city',
     address: o.address,
-    city_id: o.cityId,
+    city_id: await providerCityId(o.cityId),
     district_id: o.districtId,
     // order_type stays 'normal': Torod picks the shipment service type
     // (normal/cold/quick) when listing courier partners and when shipping,
@@ -250,24 +250,162 @@ async function catalog(endpoint, query, normalize, options={}) {
     throw new Error('قائمة العناوين تجاوزت الحد المتوقع.');
   },{allowEmpty:endpoint!=='get-all/regions',...options});
 }
-function getRegions(options={}) {
-  return catalog('get-all/regions', { country_id: 1 }, r => ({ id: r.region_id || r.id, name: r.region_name_ar || r.region_name }),options);
+function getCountries(options={}) {
+  return catalog('get-all/countries', {}, c => ({ id: c.id || c.country_id, name: c.country_name || c.name, name_ar: c.country_name_ar || c.name_ar, code: iso2Code(c.country_code, c.country_iso_code, c.country_name) }),options);
+}
+// Two-letter country code from Torod's country fields, mirroring Torod's own
+// WooCommerce plugin (iso2_code): a 2-letter alpha code wins, then the
+// 3-letter codes it maps (KSA/SAU -> SA, ...), then the English name.
+const ISO3_TO_ISO2 = { KSA: 'SA', SAU: 'SA', ARE: 'AE', UAE: 'AE', KWT: 'KW', BHR: 'BH', OMN: 'OM', QAT: 'QA', EGY: 'EG', JOR: 'JO', GBR: 'GB', UK: 'GB', USA: 'US', TUR: 'TR' };
+function iso2Code(code1, code2, name) {
+  const c1 = String(code1 || '').trim().toUpperCase();
+  const c2 = String(code2 || '').trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(c1)) return c1;
+  if (/^[A-Z]{2}$/.test(c2)) return c2;
+  if (ISO3_TO_ISO2[c1]) return ISO3_TO_ISO2[c1];
+  if (ISO3_TO_ISO2[c2]) return ISO3_TO_ISO2[c2];
+  if (/saudi/i.test(String(name || ''))) return 'SA';
+  return '';
+}
+// Saudi Arabia's Torod country id, looked up live from /get-all/countries by
+// its ISO code 'SA' — never guessed. City records carry no country field
+// (Torod only links country -> region -> city), so the country is fixed
+// here, at the regions call, and every city list descends from it.
+// Falls back to 1 (the value this code has always used) if the countries
+// list is unavailable, so a provider hiccup never breaks the city list.
+async function getSaudiCountryId(options={}) {
+  try {
+    const countries = await getCountries(options);
+    const saudi = countries.find(c => String(c.code || '').toUpperCase() === 'SA');
+    if (saudi && Number.isSafeInteger(Number(saudi.id)) && Number(saudi.id) > 0) return Number(saudi.id);
+  } catch { /* keep the historical default below */ }
+  return 1;
+}
+async function getRegions(options={}) {
+  const countryId = await getSaudiCountryId(options);
+  return catalog('get-all/regions', { country_id: countryId }, r => ({ id: r.region_id || r.id, name: r.region_name_ar || r.region_name }),options);
+}
+// Torod recognises the provider city id `cities_id`, NOT the local `id`:
+// the two differ for many rows (Neom: id 5476, cities_id 5218; مليح:
+// id 3563, cities_id 3564), so sending the local id makes the districts
+// endpoint fail ("تعذر إكمال الطلب لدى مزود الشحن") or return another
+// city's districts. Torod's own WooCommerce plugin does the same
+// (`$id = $city['cities_id'] ?? ($city['id'] ?? '')`) and sends that id
+// as order/create `city_id`. Accept either id — saved addresses and open
+// tabs carry the local one — and resolve it through the cached city
+// list; if the list cannot be read, pass the value through unchanged so
+// a provider hiccup never makes a lookup worse than before.
+async function providerCityId(cityId) {
+  const n = Number(cityId);
+  if (!Number.isSafeInteger(n) || n <= 0) return n;
+  try {
+    const cities = await getCities();
+    const city = cities.find(c => Number(c.id) === n || Number(c.cities_id) === n);
+    const provider = Number(city?.cities_id);
+    if (Number.isSafeInteger(provider) && provider > 0) return provider;
+  } catch { /* fall through: return the given id unchanged */ }
+  return n;
+}
+// City priority order (owner request): the biggest / most-shipped-to cities
+// come first in every city list (form search, chat), the rest alphabetically.
+// Matching is on the normalized name (Arabic letters normalized like the
+// carrier allowlist, spaces/hyphens removed, case-insensitive) so variants
+// such as "مكة" / "مكة المكرمة" / "Makkah" / "Mecca" all match one entry,
+// and an English name in either the name or name_en field also matches.
+const CITY_PRIORITY = [
+  ['الرياض', 'Riyadh'],
+  ['جدة', 'Jeddah'],
+  ['مكة المكرمة', 'مكة', 'Makkah', 'Mecca'],
+  ['المدينة المنورة', 'المدينة', 'Madinah', 'Medina'],
+  ['الدمام', 'Dammam'],
+  ['الخبر', 'Al Khobar', 'Khobar'],
+  ['الطائف', 'Taif'],
+  ['بريدة', 'Buraidah', 'Buraydah'],
+  ['تبوك', 'Tabuk'],
+  ['أبها', 'Abha'],
+  ['خميس مشيط', 'Khamis Mushait'],
+  ['حائل', 'Hail'],
+  ['الجبيل', 'Jubail'],
+  ['ينبع', 'Yanbu'],
+  ['نجران', 'Najran'],
+  ['جازان', 'Jazan'],
+  ['الأحساء', 'الهفوف', 'Al Ahsa', 'Al-Ahsa', 'Hofuf', 'Al Hasa'],
+  ['الظهران', 'Dhahran'],
+  ['القطيف', 'Qatif'],
+  ['عرعر', 'Arar'],
+];
+function normalizeCityName(v) {
+  return String(v || '').normalize('NFKD').toLowerCase().replace(/[\s\-]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[ً-ٰٟـ]/g, '');
+}
+const CITY_PRIORITY_NORM = CITY_PRIORITY.map(names => new Set(names.map(normalizeCityName)));
+function cityPriorityIndex(c) {
+  const names = [c?.name, c?.name_en, c?.city_name_ar, c?.city_name, c?.name_ar].map(normalizeCityName).filter(Boolean);
+  for (let i = 0; i < CITY_PRIORITY_NORM.length; i++) {
+    if (names.some(n => CITY_PRIORITY_NORM[i].has(n))) return i;
+  }
+  return Infinity;
+}
+function sortCities(cities) {
+  return [...(cities || [])].sort((a, b) => {
+    // Compare priority ranks directly: Infinity - Infinity is NaN, so never
+    // subtract when both ranks are equal — fall through to alphabetical.
+    const pa = cityPriorityIndex(a), pb = cityPriorityIndex(b);
+    if (pa !== pb) return pa - pb;
+    return String(a?.name || '').localeCompare(String(b?.name || ''), 'ar');
+  });
+}
+// The provider list contains duplicate rows for the same place (المستجدة
+// as id 749 and 2541; مليح as 307, 3240 and 3563; عينونة 2373–2376;
+// جليل 2111/2112) and only one of each duplicate's ids is recognised by
+// the provider. Keep one row per normalized city name. Which row is the
+// live one cannot be proven without a provider call, so the rule is the
+// best-supported heuristic: the current record carries the largest
+// provider id — it fits both duplicate pairs the live investigation
+// could check (المستجدة: 2541 works, 749 fails; مليح: the working
+// provider id 3564 belongs to the largest-id row 3563). Ties keep the
+// first row. If a city still fails after deploy, the stale row must be
+// removed by a server-side sweep against Torod.
+function dedupeCities(cities) {
+  const byName = new Map();
+  for (const c of cities || []) {
+    const key = normalizeCityName(c?.name || c?.city_name_ar || c?.city_name || c?.name_ar || '');
+    if (!key) continue;
+    const prev = byName.get(key);
+    if (!prev) { byName.set(key, c); continue; }
+    const prevProvider = Number(prev.cities_id ?? prev.id) || 0;
+    const curProvider = Number(c.cities_id ?? c.id) || 0;
+    if (curProvider > prevProvider) byName.set(key, c);
+  }
+  return [...byName.values()];
 }
 async function getCities(regionId,options={}) {
-  if (regionId) return catalog('get-all/cities', { region_id: regionId }, c => ({ ...c, id: c.id || c.cities_id, name: c.city_name_ar || c.name_ar || c.city_name || c.name, name_en: c.city_name || c.name_en }),options);
-  return catalogs.read(BASE,'cities:all',async()=>{
+  if (regionId) {
+    // Saudi cities only: a region outside Saudi Arabia is never served, even
+    // from cache. If the region list itself is unavailable, serve the
+    // requested region as before rather than breaking the form.
+    try {
+      const regions = await getRegions(options);
+      if (!regions.some(r => Number(r.id) === Number(regionId))) return [];
+    } catch { /* fall through and serve the cached region below */ }
+    return sortCities(dedupeCities(await catalog('get-all/cities', { region_id: regionId }, c => ({ ...c, id: c.id || c.cities_id, name: c.city_name_ar || c.name_ar || c.city_name || c.name, name_en: c.city_name || c.name_en }),options)));
+  }
+  // Cache key carries the Saudi scope: aggregates cached by older code (which
+  // fetched regions with a hardcoded country id) are never reused, so a stale
+  // cached list cannot reintroduce non-Saudi cities. The boot warm-up rebuilds
+  // it from the Saudi regions above.
+  return catalogs.read(BASE,'cities:all:sa',async()=>{
   const regions = await getRegions(options);
   const cities = [];
   for (let i = 0; i < regions.length; i += 3) {
     const batch = await Promise.all(regions.slice(i, i + 3).map(r => getCities(r.id,options)));
     cities.push(...batch.flat());
   }
-  return [...new Map(cities.map(c => [Number(c.id), c])).values()];
+  return sortCities(dedupeCities([...new Map(cities.map(c => [Number(c.id), c])).values()]));
   },options);
 }
 async function getDistricts(cityId,options={}) {
   if (!Number.isInteger(cityId) || cityId <= 0) throw new Error('اختر المدينة أولًا.');
-  return catalog('get-all/districts', { cities_id: cityId }, d => ({ ...d, id: d.id, name: d.name_ar || d.name_en || d.name }),options);
+  return catalog('get-all/districts', { cities_id: await providerCityId(cityId) }, d => ({ ...d, id: d.id, name: d.name_ar || d.name_en || d.name }),options);
 }
 
 let catalogRefresh=null;
@@ -301,7 +439,7 @@ async function allCouriers() {
 }
 async function quoteWithoutOrder(input) {
   const json = await authed('POST', 'courier/partners/list', {
-    warehouse: input.warehouse, customer_city_id: input.cityId, weight: input.weight,
+    warehouse: input.warehouse, customer_city_id: await providerCityId(input.cityId), weight: input.weight,
     order_total: input.orderTotal, no_of_box: input.boxes, payment: 'Prepaid', type: 'normal', filter_by: 'cheapest', is_insurance: 0,
   });
   if (!Array.isArray(json?.data)) throw new Error('رد أسعار شركات الشحن غير صالح.');
@@ -348,6 +486,10 @@ module.exports = {
   shipOrder,
   catalogStatus, refreshCatalogs,
   getCities,
+  sortCities,
+  dedupeCities,
+  providerCityId,
+  getSaudiCountryId,
   getDistricts,
   pickupLocations,
   allCouriers,
