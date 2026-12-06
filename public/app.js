@@ -39,6 +39,7 @@ const customerRoutes={form:'#/new',shipments:'#/orders',account:'#/account',team
 const chatPanel=document.getElementById('view-chat'),chatLauncher=document.getElementById('chatLauncher');
 function fitChatPanel(){
   const viewport=window.visualViewport;
+  chatPanel.classList.toggle('chat-short',(viewport?.height||window.innerHeight)<550);
   chatPanel.style.setProperty('--chat-viewport-height',(viewport?.height||window.innerHeight)+'px');
   chatPanel.style.setProperty('--chat-keyboard-offset',Math.max(0,window.innerHeight-(viewport?.height||window.innerHeight)-(viewport?.offsetTop||0))+'px');
 }
@@ -237,6 +238,8 @@ function renderCouriers() {
 
 // ---------- step 2b: courier list INSIDE the chat ----------
 function chatShowCouriers() {
+  chatBox.querySelectorAll('.courier-btn').forEach(button=>button.disabled=true);
+  const courierOrderId=state.orderId,courierOptions=state.couriers;
   chatMsg('تمام، هذه شركات الشحن المتاحة — مرتبة من الأرخص للأغلى. اضغط على الشركة اللي تبيها:', 'bot');
   const bubble = chatBubble();
   const wrap = document.createElement('div');
@@ -246,7 +249,7 @@ function chatShowCouriers() {
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${deliveryEstimate(c)}</span>`;
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
-      if(paymentStartPending||paymentSubmitting)return;
+      if(paymentStartPending||paymentSubmitting||state.orderId!==courierOrderId||state.couriers!==courierOptions)return;
       clearCardPayment();
       state.selected = c;
       wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
@@ -270,8 +273,11 @@ function applyApplePayState(btn, noteEl) {
 // Buttons are built with createElement/textContent — never innerHTML — so
 // no user-supplied string can reach the DOM as markup here.
 function chatShowPayment() {
+  chatBox.querySelectorAll('.chat-payment-actions').forEach(node=>node.remove());
+  const paymentOrderId=state.orderId;
   chatMsg('الآن الدفع — الدفع مسبق فقط. اختر طريقة الدفع:', 'bot');
   const bubble = chatBubble();
+  bubble.classList.add('chat-payment-actions');
   const apayOk = applePayAvailable();
   const payBtn = (cls, label, disabled) => {
     const b = document.createElement('button');
@@ -290,12 +296,14 @@ function chatShowPayment() {
   note('الدفع يتم هنا داخل الموقع عبر ميسر — بيانات بطاقتك لا تصل إلى خوادمنا. Apple Pay يفتح نافذة الدفع مباشرة على أجهزة آبل المدعومة. بعد تأكيد الدفع تُصدر البوليصة فورًا.');
   const verifyBtn = payBtn('primary hidden', 'تحقق من الدفع والشحن وإصدار البوليصة', false);
   appleBtn.addEventListener('click', async () => {
+    if(state.orderId!==paymentOrderId)return;
     await startPayment('moyasar', 'chat', verifyBtn, true);
   });
   cardBtn.addEventListener('click', async () => {
+    if(state.orderId!==paymentOrderId)return;
     await startPayment('moyasar', 'chat', verifyBtn, false);
   });
-  verifyBtn.addEventListener('click', () => verifyAndShip('chat'));
+  verifyBtn.addEventListener('click', () => {if(state.orderId===paymentOrderId)verifyAndShip('chat');});
 }
 
 // ---------- embedded Moyasar payment form (in-site, no hosted redirect) ----------
@@ -584,323 +592,12 @@ function chatWaybill(r) {
     الحالة: ${r.status || ''}`;
   appendWaybillLinks(card,r);
   bubble.appendChild(card);
-  renderChips([{ label: 'أبغى شحنة جديدة', primary: true, onClick: () => startNewShipment() }]);
+  chatShipmentCompleted(state.orderId);
 }
 
 document.getElementById('shipBtn').addEventListener('click', () => verifyAndShip('form'));
 
-// ---------- WhatsApp-style structured chat (the default view) ----------
-// Both parties provide a city, district and full street address.
-const BASE_CHAT_STEPS = [
-  { key: 'senderName', q: 'نبدأ بالمرسل: وش اسمه الكامل؟', validate: v => v.trim().length >= 2 || 'اكتب اسم المرسل كامل.' },
-  { key: 'senderPhone', q: 'وش جوال المرسل؟ اكتب 9 أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب 9 أرقام تبدأ بـ5.' },
-  { key: 'senderCity', q: 'من أي مدينة تُستلم الشحنة؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المرسل.' },
-  { key: 'senderDistrict', q: 'وش حي المرسل؟', validate: v => v.trim().length >= 2 || 'اكتب حي المرسل.' },
-  { key: 'senderAddress', q: 'اكتب عنوان استلام الشحنة: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان استلام الشحنة.' },
-  { key: 'recipientName', q: 'وش اسم المستلم؟', validate: (v) => v.trim().length >= 2 || 'الاسم قصير — اكتب الاسم كامل.' },
-  { key: 'recipientPhone', q: 'وش جوال المستلم؟ اكتب 9 أرقام تبدأ بـ5، ومفتاح السعودية ثابت +966.', validate: v => /^5\d{8}$/.test(v.trim()) || 'اكتب 9 أرقام تبدأ بـ5.' },
-  { key: 'city', q: 'وش مدينة المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب مدينة المستلم.' },
-  { key: 'district', q: 'وش حي المستلم؟', validate: v => v.trim().length >= 2 || 'اكتب حي المستلم.' },
-  { key: 'address', q: 'اكتب عنوان التوصيل: الشارع ورقم المبنى والتفاصيل.', validate: v => v.trim().length >= 5 || 'أكمل عنوان التوصيل.' },
-  { key: 'itemDescription', q: 'وش وصف الشحنة؟ (مثال: ملابس)', validate: (v) => v.trim().length >= 3 || 'اكتب وصف الشحنة.' },
-  { key: 'orderTotal', q: 'كم قيمة الطلب بالريال؟', validate: (v) => Number(v) > 0 || 'القيمة يجب أن تكون أكبر من صفر.' },
-  { key: 'weightKg', q: 'كم وزن الشحنة بالكيلو؟ (أقصى 30 كغ)', validate: (v) => Number(v) > 0 && Number(v) <= 30 || 'الوزن يجب أن يكون بين 0 و 30 كغ.' },
-  // Service type: the customer picks; Torod decides which carriers exist
-  // for that type on the route — a type with no carrier from Torod simply
-  // shows no couriers for it. Never a free-text answer: chips only.
-  { key: 'shipmentType', q: 'وش نوع الشحنة؟', choices: [['normal', 'عادي'], ['cold', 'مبرد'], ['quick', 'سريع']], validate: (v) => ['normal', 'cold', 'quick'].includes(v) || 'اختر نوع الشحنة من الخيارات.' },
-];
-const SHIPMENT_TYPE_LABELS = { normal: 'عادي', cold: 'مبرد', quick: 'سريع' };
-let chatSteps = [...BASE_CHAT_STEPS];
-const chatAnswers = {};
-let chatStep = 0;
-let chatStarted = false;
-let chatLocation = null;
-let chatLocationSearchTimer;
-let chatSubmitting = false;
-const chatBox = document.getElementById('chatBox');
-
-function chatMsg(text, who) {
-  const d = document.createElement('div');
-  d.className = 'msg ' + who;
-  d.textContent = text;
-  chatBox.appendChild(d);
-  chatBox.scrollTop = chatBox.scrollHeight;
-  return d;
-}
-function chatBubble() {
-  // Deliberately no innerHTML here: bubbles are empty shells; callers add
-  // elements with textContent, so user-supplied data can never run as HTML.
-  const d = document.createElement('div');
-  d.className = 'msg bot';
-  chatBox.appendChild(d);
-  chatBox.scrollTop = chatBox.scrollHeight;
-  return d;
-}
-function renderChips(items) {
-  const row = document.getElementById('chatChips');
-  row.innerHTML = '';
-  items.forEach((item) => {
-    const b = document.createElement('button');
-    b.className = 'chip' + (item.primary ? ' primary-chip' : '');
-    b.textContent = item.label;
-    b.addEventListener('click', () => { row.innerHTML = ''; item.onClick(); });
-    row.appendChild(b);
-  });
-}
-function chatAsk() {
-  clearChatLocation();
-  if (chatStep < chatSteps.length) {
-    const step=chatSteps[chatStep];
-    chatMsg(step.q, 'bot');
-    const input=document.getElementById('chatInput'),phone=/Phone$/.test(step.key);
-    if (step.choices) {
-      input.disabled=true;input.placeholder='اختر نوع الشحنة من الخيارات بالأسفل';
-      document.getElementById('chatPhonePrefix').classList.add('hidden');
-      renderChips(step.choices.map(([value,label])=>({label,onClick:()=>{chatMsg(label,'user');chatAnswer(value);}})));
-      return;
-    }
-    input.disabled=false;
-    document.getElementById('chatChips').replaceChildren();
-    input.inputMode=phone?'numeric':'text';input.maxLength=phone?9:500;input.placeholder=phone?'5xxxxxxxx':'اكتب رسالتك…';input.dir=phone?'ltr':'auto';
-    document.getElementById('chatPhonePrefix').classList.toggle('hidden',!phone);
-    if(['itemDescription','orderTotal','weightKg'].includes(step.key))input.value=document.querySelector('#webForm [name="'+step.key+'"]').defaultValue;
-    if (CHAT_LOCATION_FIELDS[step.key]) loadChatLocations(step.key);
-  }
-}
-// Resolve each location while asking for it, using only provider catalog IDs.
-const CHAT_LOCATION_FIELDS = {
-  senderCity: { id: 'senderCityId', district: 'senderDistrict', districtId: 'senderDistrictId' },
-  senderDistrict: { id: 'senderDistrictId', city: 'senderCity', cityId: 'senderCityId' },
-  city: { id: 'cityId', district: 'district', districtId: 'districtId' },
-  district: { id: 'districtId', city: 'city', cityId: 'cityId' },
-};
-function clearChatLocation() {
-  clearTimeout(chatLocationSearchTimer);
-  chatLocation?.panel.remove();
-  chatLocation = null;
-}
-function chatLocationName(item) { return String(item.name_ar || item.name || item.title || item.name_en || ''); }
-function chatLocationText(value, district) {
-  const normalized = normalizeCityName(value).replace(/\s+/g, ' ');
-  return district ? normalized.replace(/^حي\s+/, '') : normalized;
-}
-function chatLocationNames(item, district) {
-  return [item.name, item.name_ar, item.name_en, item.title].filter(Boolean).map(v => chatLocationText(v, district));
-}
-function chatLocationActions(location) {
-  const field = CHAT_LOCATION_FIELDS[location.key];
-  return [
-    ...(location.items.length ? [{ label: 'عرض كل الخيارات', onClick: () => renderChatLocations(location, '', 0) }] : []),
-    ...(field.city ? [{ label: 'تغيير المدينة', onClick: () => {
-      if (chatLocation !== location || chatSubmitting) return;
-      delete chatAnswers[location.key]; delete chatAnswers[field.id];
-      delete chatAnswers[field.city]; delete chatAnswers[field.cityId];
-      chatStep = chatSteps.findIndex(step => step.key === field.city);
-      chatAsk();
-    } }] : []),
-    ...(!location.items.length ? [{ label: 'إعادة تحميل القائمة', onClick: () => loadChatLocations(location.key, location.query) }] : []),
-  ];
-}
-function renderChatLocations(location, query = '', page = 0) {
-  if (chatLocation !== location || location.loading) return;
-  clearTimeout(chatLocationSearchTimer);
-  const district = !!CHAT_LOCATION_FIELDS[location.key].city;
-  const term = chatLocationText(query, district);
-  const matches = location.items.filter(item => !term || chatLocationNames(item, district).some(name => name.includes(term)));
-  location.query = query;
-  chatBox.appendChild(location.panel);
-  location.panel.replaceChildren();
-  const note = document.createElement('p');
-  note.className = 'chat-location-note';
-  note.textContent = !location.items.length ? 'لا توجد خيارات متاحة حاليًا. أعد تحميل القائمة أو غيّر المدينة.'
-    : !matches.length ? `ما لقيت ${district ? 'حيًّا' : 'مدينة'} مطابقًا لـ «${query}». جرّب جزءًا من الاسم، أو اختر من كل الخيارات بالأسفل.`
-    : `اختر ${district ? 'الحي' : 'المدينة'} من القائمة، أو اكتب جزءًا من الاسم للبحث.`;
-  location.panel.appendChild(note);
-  const list = document.createElement('div');
-  list.className = 'chat-location-options';
-  const start = page * 6;
-  matches.slice(start, start + 6).forEach(item => {
-    const button = document.createElement('button');
-    button.type = 'button'; button.className = 'chip';
-    button.textContent = chatLocationName(item);
-    button.addEventListener('click', () => chooseChatLocation(location, item));
-    list.appendChild(button);
-  });
-  location.panel.appendChild(list);
-  const navigation = document.createElement('div');
-  navigation.className = 'chat-location-options';
-  for (const [label, next] of [['السابق', page - 1], ['المزيد', page + 1]]) {
-    if (next < 0 || next * 6 >= matches.length) continue;
-    const button = document.createElement('button');button.type = 'button';button.className = 'chip';button.textContent = label;
-    button.addEventListener('click', () => renderChatLocations(location, query, next));navigation.appendChild(button);
-  }
-  if (matches.length > 6) {
-    const count = document.createElement('span');count.className = 'small';count.textContent = `${start + 1}–${Math.min(start + 6, matches.length)} من ${matches.length}`;navigation.appendChild(count);
-  }
-  location.panel.appendChild(navigation);
-  renderChips(chatLocationActions(location));
-  chatBox.scrollTop = chatBox.scrollHeight;
-}
-async function loadChatLocations(key, query = '') {
-  if (chatSteps[chatStep]?.key !== key) return;
-  clearChatLocation();
-  const field = CHAT_LOCATION_FIELDS[key];
-  if (field.city && !chatAnswers[field.cityId]) {
-    chatStep = chatSteps.findIndex(step => step.key === field.city);chatAsk();return;
-  }
-  const panel = chatBubble();panel.classList.add('chat-location-picker');
-  const location = { key, panel, items: [], loading: true, query };
-  chatLocation = location;
-  panel.textContent = field.city ? `جاري تحميل أحياء ${chatAnswers[field.city]}…` : 'جاري تحميل المدن…';
-  const input = document.getElementById('chatInput');input.disabled = true;input.value = '';
-  input.placeholder = field.city ? 'اكتب اسم الحي أو جزءًا منه…' : 'اكتب اسم المدينة أو جزءًا منه…';
-  renderChips(chatLocationActions(location).filter(item => item.label === 'تغيير المدينة'));
-  try {
-    const result = await api(field.city ? '/api/districts?city_id=' + encodeURIComponent(chatAnswers[field.cityId]) : '/api/cities');
-    if (chatLocation !== location) return;
-    location.items = (result.data || []).filter(item => Number.isSafeInteger(Number(item.id)) && Number(item.id) > 0 && chatLocationName(item));
-    location.loading = false;input.disabled = false;
-    renderChatLocations(location, query);
-  } catch {
-    if (chatLocation !== location) return;
-    location.loading = false;input.disabled = false;
-    panel.textContent = 'تعذر تحميل القائمة الآن. بياناتك ما زالت موجودة؛ اضغط إعادة المحاولة أو اكتب الاسم للبحث مجددًا.';
-    location.failed = true;
-    renderChips([{ label: 'إعادة المحاولة', primary: true, onClick: () => loadChatLocations(key, query) }, ...chatLocationActions(location).filter(item => item.label === 'تغيير المدينة')]);
-  }
-}
-function chooseChatLocation(location, item, echo = true) {
-  if (chatLocation !== location || location.loading || chatSubmitting || chatSteps[chatStep]?.key !== location.key) return;
-  const field = CHAT_LOCATION_FIELDS[location.key];
-  chatAnswers[field.id] = Number(item.id);
-  if (field.district) { delete chatAnswers[field.district]; delete chatAnswers[field.districtId]; }
-  const name = chatLocationName(item);
-  document.getElementById('chatInput').value = '';
-  if (echo) chatMsg(name, 'user');
-  clearChatLocation();
-  chatAnswer(name, true);
-}
-function searchChatLocation(query) {
-  const location = chatLocation;
-  if (!location || location.loading) return;
-  if (location.failed) { loadChatLocations(location.key, query); return; }
-  const district = !!CHAT_LOCATION_FIELDS[location.key].city;
-  const exact = location.items.filter(item => chatLocationNames(item, district).includes(chatLocationText(query, district)));
-  if (exact.length === 1) chooseChatLocation(location, exact[0], false);
-  else renderChatLocations(location, query);
-}
-function startChatFlow() {
-  if (chatStarted) return;
-  chatStarted = true;
-  // New shipment: drop any courier/payment left from a previous one.
-  resetFlow();
-  chatStep = 0;
-  chatMsg('تمام! بسألك كم سؤال عن الشحنة، وبعدها تختار شركة الشحن وتدفع، وتوصلك البوليصة هنا في المحادثة.', 'bot');
-  chatAsk();
-}
-function startNewShipment() {
-  if (chatSubmitting) return;
-  clearChatLocation();
-  document.getElementById('chatInput').disabled = false;
-  document.getElementById('chatInput').placeholder = 'اكتب رسالتك…';
-  Object.keys(chatAnswers).forEach((k) => delete chatAnswers[k]);
-  chatSteps = [...BASE_CHAT_STEPS];
-  chatStarted = false;
-  resetFlow();
-  hide(document.getElementById('chatSummaryCard'));
-  chatMsg('أبغى شحنة جديدة؟ اضغط الزر بالأسفل.', 'bot');
-  renderChips([{ label: 'أبغى شحنة', primary: true, onClick: () => startChatFlow() }]);
-}
-async function chatAnswer(val, locationChosen = false) {
-  if (chatSubmitting) return;
-  const step = chatSteps[chatStep];
-  if (!step) return;
-  if (CHAT_LOCATION_FIELDS[step.key] && !locationChosen) { searchChatLocation(val); return; }
-  const valid = step.validate(val);
-  if (valid !== true) { chatMsg(valid, 'bot'); return; }
-  let v = val;
-  if (/Phone$/.test(step.key)) v = '966'+v;
-  chatAnswers[step.key] = v;
-  chatStep += 1;
-  // A choice step's chips must not linger after the answer is accepted.
-  document.getElementById('chatChips').replaceChildren();
-  if (chatStep < chatSteps.length) { chatAsk(); return; }
-  await submitChatShipment();
-}
-async function submitChatShipment() {
-  if (chatSubmitting) return;
-  for (const [key, field] of Object.entries(CHAT_LOCATION_FIELDS)) {
-    if (!chatAnswers[field.id]) { chatStep = chatSteps.findIndex(step => step.key === key);chatAsk();return; }
-  }
-  chatSubmitting = true;
-  const input = document.getElementById('chatInput');input.disabled = true;input.placeholder = 'جاري تجهيز الشحنة…';
-  renderChips([]);
-  try {
-    const order = {
-      senderName: chatAnswers.senderName, senderPhone: chatAnswers.senderPhone,
-      senderCity: chatAnswers.senderCity, senderDistrict: chatAnswers.senderDistrict,
-      senderCityId: chatAnswers.senderCityId, senderDistrictId: chatAnswers.senderDistrictId, senderAddress: chatAnswers.senderAddress,
-      recipientName: chatAnswers.recipientName,
-      recipientPhone: chatAnswers.recipientPhone,
-      city: chatAnswers.city,
-      cityId: Number(chatAnswers.cityId),
-      district: chatAnswers.district,
-      districtId: Number(chatAnswers.districtId),
-      address: chatAnswers.address,
-      itemDescription: chatAnswers.itemDescription,
-      orderTotal: Number(chatAnswers.orderTotal),
-      weightKg: Number(chatAnswers.weightKg),
-      shipmentType: chatAnswers.shipmentType || 'normal',
-      noOfBox: 1,
-      payment: 'Prepaid',
-    };
-    chatMsg('تمام، كل البيانات كاملة. جاري إنشاء الطلب وعرض شركات الشحن...', 'bot');
-    await createOrderAndShowCouriers(order, document.getElementById('chatError'), true);
-    if (!state.orderId || !state.couriers.length) {
-      chatMsg('تقدر تعيد المحاولة هنا؛ بيانات الشحنة ما زالت موجودة.', 'bot');
-      renderChips([{ label: 'متابعة إنشاء الشحنة', primary: true, onClick: submitChatShipment }]);
-      return;
-    }
-    const card = document.getElementById('chatSummaryCard');
-    card.innerHTML = safeHtml`<h3>ملخص الشحنة</h3>
-      <p>المرسل: ${order.senderName} — ${order.senderPhone}</p>
-      <p>الاستلام: ${order.senderCity} — ${order.senderDistrict} — ${order.senderAddress}</p>
-      <p>المستلم: ${order.recipientName} — ${order.recipientPhone}</p>
-      <p>${order.city} — ${order.district} — ${order.address}</p>
-      <p>الوصف: ${order.itemDescription} — القيمة: ${order.orderTotal} ريال — الوزن: ${order.weightKg} كغ</p>
-      <p>نوع الشحنة: ${SHIPMENT_TYPE_LABELS[order.shipmentType] || 'عادي'}</p>
-      <p>الدفع: مسبق</p>`;
-    chatBox.appendChild(card);show(card);chatBox.scrollTop=chatBox.scrollHeight;
-    input.placeholder = 'اختر شركة الشحن من الخيارات في المحادثة';
-  } finally { chatSubmitting = false; }
-}
-async function chatSend() {
-  const input = document.getElementById('chatInput');
-  if (input.disabled || chatSubmitting) return;
-  const val = input.value.trim();
-  if (!val) return;
-  input.value = '';
-  chatMsg(val, 'user');
-  if (!chatStarted) {
-    // Any first message starts the shipment flow ("أبغى شحنة" or anything).
-    startChatFlow();
-    return;
-  }
-  await chatAnswer(val);
-}
-document.getElementById('chatInput').addEventListener('input', event => {
-  clearTimeout(chatLocationSearchTimer);
-  const location = chatLocation, query = event.target.value;
-  if (!location || location.loading || location.failed) return;
-  chatLocationSearchTimer = setTimeout(() => renderChatLocations(location, query), 150);
-});
-document.getElementById('chatSend').addEventListener('click', chatSend);
-document.getElementById('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') chatSend(); });
-
-// Greeting + "أبغى شحنة" starter chip (chat is the landing page).
-chatMsg('أهلاً بك! أقدر أساعدك تصدر بوليصة شحنة: تجاوب على أسئلتي، تختار شركة الشحن، تدفع، وتوصلك البوليصة هنا في المحادثة.', 'bot');
-renderChips([{ label: 'أبغى شحنة', primary: true, onClick: () => { chatMsg('أبغى شحنة', 'user'); startChatFlow(); } }]);
+// The conversation engine is in shipping-chat.js.
 
 // Saudi phone input: editable national number, fixed country prefix.
 function nationalMobile(value) {
@@ -925,7 +622,7 @@ boxCountInput.addEventListener('input',()=>{
   const error=document.getElementById('boxCountError');error.textContent=message;error.classList.toggle('hidden',valid);
 });
 
-wireMobile(document.getElementById('chatInput'),()=>chatStarted&&/Phone$/.test(chatSteps[chatStep]?.key||''));
+// Chat accepts correction/help commands even while asking for a phone number.
 
 const citySearches=[];
 function normalizeCityName(value){return String(value).normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').toLowerCase().trim();}

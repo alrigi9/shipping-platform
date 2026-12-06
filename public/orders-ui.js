@@ -17,7 +17,10 @@ function adoptOrder(order){Object.assign(state,{orderId:order.id,orderNumber:ord
 // embedded form — no hosted invoice page, no new tab. Renew info rides
 // in state.renew and is consumed by on_initiating.
 async function customerPay(order,renew=false,sameTab=false){
+  if(paymentStartPending||paymentSubmitting)throw new Error('انتظر انتهاء عملية الدفع الحالية.');
+  resetFlow();
   adoptOrder(order);
+  chatAdoptOrder(order);
   const current=(order.lifecycle?.invoices||[]).find(i=>i.invoice_id===(order.lifecycle?.invoiceId||order.paymentId));
   state.paymentKind=current?.kind==='invoice'?'invoice':'intent';
   if(renew)state.renew={renew:true,previousPaymentId:order.lifecycle?.invoiceId||order.paymentId};

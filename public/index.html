@@ -175,6 +175,24 @@
   .chat-panel .chips { flex-shrink:0; max-height:82px; overflow-y:auto; margin-top:8px; }
   .chat-panel .chat-input { flex-shrink:0; margin-top:8px; }
   .chat-panel .chat-input input { min-width:0; }
+  .chat-progress { display:flex; justify-content:space-between; gap:4px; list-style:none; padding:8px 0 0; margin:0; font-size:10px; flex-shrink:0; }
+  .chat-progress li { flex:1; text-align:center; padding:4px 0; color:var(--muted); border-bottom:3px solid var(--line); }
+  .chat-progress [aria-current=step] { color:var(--pine); font-weight:700; border-color:var(--pine); }
+  .chat-progress .done { border-color:#a6cbb7; }
+  .chat-tools { display:flex; gap:5px; justify-content:space-between; flex-shrink:0; padding-top:6px; }
+  .chat-tools button { flex:1; min-height:36px; padding:4px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--pine); font-size:11px; cursor:pointer; }
+  .chat-tools button:disabled { opacity:.45; cursor:default; }
+  .chat-draft-state { margin:3px 0 0; font-size:9px; line-height:1.4; color:var(--muted); flex-shrink:0; }
+  .chat-review-card { width:100%; }
+  .chat-review-card h3 { margin:0 0 10px; font-size:16px; }
+  .chat-review-card h4 { margin:12px 0 5px; color:var(--pine); }
+  .chat-review-row { display:flex; gap:8px; align-items:center; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--line); }
+  .chat-review-row span { overflow-wrap:anywhere; }
+  .chat-review-row button { flex-shrink:0; min-height:36px; margin:0; padding:4px 8px; }
+  .chat-tracking-card p { white-space:pre-line; }
+  @media(max-height:550px) { .chat-panel .chat-links,.chat-panel .chat-draft-state { display:none; } .chat-tools { padding-top:2px; } .chat-progress { padding-top:3px; } }
+  .chat-panel.chat-short .chat-links,.chat-panel.chat-short .chat-draft-state { display:none; }
+  .chat-panel.chat-short .chips { max-height:48px; }
   .chat-location-options { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center; }
   .chat-location-options .chip { margin:0; min-height:44px; }
   .chat-location-note { margin:0; }
@@ -421,6 +439,7 @@
           <button class="nav-item active" data-admin-tab="shipments">الشحنات</button>
           <button class="nav-item" data-admin-tab="torod">ربط طرود</button>
           <button class="nav-item" data-admin-tab="moyasar">ربط ميسر</button>
+          <button class="nav-item" data-admin-tab="chat">الشات والمساعدة</button>
           <button class="nav-item" data-admin-tab="operations">المتابعة والتقارير</button>
           <button class="nav-item" data-admin-tab="authentica">ربط Authentica</button>
           <div class="nav-bottom">
@@ -435,6 +454,7 @@
             <label>كلمة المرور الجديدة</label><input id="adminNextPass" type="password" autocomplete="new-password">
             <button class="primary" id="adminChangeSubmit">حفظ كلمة المرور الجديدة</button>
           </div>
+          <section data-admin-panel="chat" class="hidden"><h3>الشات والمساعدة</h3><p class="hint">أعداد أحداث آخر 7 أيام؛ ليست أعداد مستخدمين فريدين. لا تشمل نصوص المحادثات أو بيانات البطاقات.</p><button id="refreshChatAdmin" class="secondary">تحديث</button><div id="chatAdminMetrics" class="settings-box"></div><h3>طلبات المساعدة</h3><div id="chatAdminRequests"></div></section>
           <section data-admin-panel="operations" class="hidden"><h3>المتابعة والتقارير</h3><button id="refreshOperations" class="secondary">تحديث المتابعة</button><div id="operationsSummary" class="settings-box"></div><h3>تقرير الشحنات</h3><p class="hint">الفترة بتوقيت السعودية. تكلفة الشحن ورسوم الدفع والربح تقديرية حتى المطابقة مع كشف المزود. الحقل الفارغ يعني أن المعلومة غير متوفرة.</p><form id="adminReportForm" class="settings-box"><label for="reportFrom">من تاريخ</label><input id="reportFrom" type="date"><label for="reportTo">إلى تاريخ</label><input id="reportTo" type="date"><button class="primary">تنزيل CSV</button></form><h3>صلاحيات الموظفين</h3><p class="hint">يسجل الموظف دخوله بالجوال أولًا، ثم تضيفه هنا. يدخل من صفحة حسابي إلى مساحة الموظفين دون مشاركة كلمة مرور الإدارة.</p><form id="staffForm" class="settings-box"><label for="staffName">اسم الموظف</label><input id="staffName" minlength="2" maxlength="80" required><label for="staffPhone">رقم جواله السعودي</label><input id="staffPhone" type="tel" inputmode="numeric" placeholder="05xxxxxxxx" required><label for="staffRole">الصلاحية</label><select id="staffRole"><option value="support">خدمة العملاء — قراءة الطلبات والتتبع فقط</option><option value="finance">محاسبة — قراءة الطلبات وتنزيل التقرير المالي</option></select><button class="primary">حفظ صلاحية الموظف</button></form><div id="staffList"></div><h3>آخر إجراءات الإدارة والموظفين</h3><div id="auditList"></div></section>
           <section data-admin-panel="authentica" class="hidden">
             <h2>ربط Authentica</h2><p class="hint">التحقق برسائل SMS فقط. حفظ التوكن والتحقق من الاتصال لا يرسلان رسالة.</p>
@@ -535,11 +555,11 @@
 <section id="view-chat" class="chat-panel hidden" role="dialog" aria-modal="false" aria-labelledby="chatTitle">
   <div class="chat-window">
     <div class="chat-topbar"><div class="chat-brand"><span class="chat-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg></span><h2 id="chatTitle">ShipChat · شيب شات<small>بوليصات شحن بالمحادثة</small></h2></div><div class="chat-controls"><button id="chatExpand" type="button" aria-label="تكبير المحادثة لملء الشاشة" title="تكبير المحادثة لملء الشاشة" aria-pressed="false" aria-controls="view-chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="expand-icon" d="M8 3H3v5m0-5 6 6m7-6h5v5m0-5-6 6M3 16v5h5m-5 0 6-6m12 1v5h-5m5 0-6-6"/><path class="collapse-icon" d="M3 9h6V3m0 6L3 3m18 6h-6V3m0 6 6-6M3 15h6v6m0-6-6 6m18-6h-6v6m0-6 6 6"/></svg></button><button id="chatClose" type="button" aria-label="إغلاق المحادثة" title="إغلاق المحادثة">×</button></div></div>
-    <div class="chat-links"><a href="#/new">أو عبّي النموذج</a><a href="#/orders">شحناتي</a></div>
+    <ol id="chatProgress" class="chat-progress" aria-label="مراحل الشحنة"></ol><div class="chat-tools"><button id="chatBack" type="button">رجوع</button><button id="chatReview" type="button">مراجعة</button><button id="chatHelp" type="button">مساعدة</button><button id="chatDiscard" type="button">مسودة جديدة</button></div><div class="chat-links"><a href="#/new">أو عبّي النموذج</a><a href="#/orders">شحناتي</a></div>
     <div class="chat" id="chatBox" role="log" aria-label="رسائل المحادثة" aria-live="polite"><div class="card hidden" id="chatSummaryCard"></div></div>
     <div class="chips" id="chatChips"></div>
     <div class="chat-input"><span id="chatPhonePrefix" class="phone-prefix hidden">+966</span><input id="chatInput" type="text" aria-label="رسالتك" placeholder="اكتب رسالتك…" autocomplete="off"><button id="chatSend">إرسال</button></div>
-    <div id="chatError" class="error hidden"></div>
+    <p id="chatDraftState" class="chat-draft-state"></p><div id="chatError" class="error hidden"></div>
   </div>
 </section>
 <button class="chat-launcher" id="chatLauncher" type="button" aria-label="فتح محادثة ShipChat" aria-controls="view-chat" aria-expanded="false" title="ShipChat — المحادثة">
@@ -548,6 +568,8 @@
 <dialog id="customerOtpDialog" aria-labelledby="customerOtpTitle"><form method="dialog"><button class="secondary otp-close" aria-label="إغلاق التحقق">×</button></form><h2 id="customerOtpTitle">تأكيد رقم الجوال</h2><p>نحتفظ بتسجيل دخولك على هذا الجهاز لمدة تصل إلى 90 يومًا لتقليل رسائل التحقق.</p><label for="customerOtpPhone">رقم الجوال</label><div class="phone-field"><span class="phone-prefix">+966</span><input id="customerOtpPhone" type="tel" inputmode="numeric" maxlength="9" placeholder="5xxxxxxxx" dir="ltr"></div><button id="customerOtpSend" class="primary">إرسال رمز التحقق</button><form id="customerOtpCodeBox" class="hidden" autocomplete="on"><label for="customerOtpCode">رمز التحقق</label><input id="customerOtpCode" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,8}" minlength="4" maxlength="8" enterkeyhint="done" autocapitalize="off" spellcheck="false" required dir="ltr" aria-describedby="customerOtpHint"><p id="customerOtpHint" class="hint">اضغط الرمز إذا ظهر فوق لوحة المفاتيح، أو انسخه من الرسالة والصقه هنا.</p><button id="customerOtpVerify" type="submit" class="primary">تأكيد ومتابعة</button></form><p id="customerOtpMessage" role="status"></p><div id="customerLogoutBox" class="hidden"><button id="customerLogout" class="secondary">تسجيل الخروج من هذا الجهاز</button><button id="customerLogoutAll" class="secondary">تسجيل الخروج من كل الأجهزة</button></div></dialog>
 <script src="/format.js"></script>
 <script src="/apple-pay.js"></script>
+<script src="/chat-language.js"></script>
+<script src="/shipping-chat.js"></script>
 <script src="/app.js"></script>
 <script src="/admin-ui.js"></script>
 <script src="/order-statuses.js"></script>
@@ -557,5 +579,6 @@
 <dialog id="shipmentReview"><h2>راجع بيانات الشحنة</h2><div id="shipmentReviewDetails"></div><p class="hint">لن يتم خصم أي مبلغ الآن. ستختار الشركة وتراجع السعر قبل الدفع.</p><div class="action-row"><button id="confirmShipmentReview" class="primary">تأكيد وعرض شركات الشحن</button><button id="editShipmentReview" class="secondary">تعديل البيانات</button></div></dialog>
 <script src="/account-ui.js"></script>
 <script src="/operations-ui.js"></script>
+<script src="/chat-admin.js"></script>
 </body>
 </html>
