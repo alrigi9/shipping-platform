@@ -311,10 +311,10 @@ test('admin credential indicators reveal only masked suffixes and remain authent
     delete process.env.TOROD_CLIENT_SECRET;assert.equal((await (await request('/api/admin/torod',undefined,headers)).json()).maskedClientSecret,null);
   } finally {for(const [key,value]of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}
 });
-test('retired short-address lookup never contacts a provider, including from old clients', async () => {
+test('short-address lookup validates the code before contacting a provider', async () => {
   const originalFetch=global.fetch;let providerCalls=0;
-  global.fetch=(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);providerCalls++;throw new Error('Lookup must remain disabled');};
-  try{for(const code of ['invalid','RBJA4250']){const response=await request('/api/address/lookup?shortAddress='+code);assert.equal(response.status,410);assert.match((await response.json()).error,/يدويًا/);}assert.equal(providerCalls,0);}finally{global.fetch=originalFetch;}
+  global.fetch=(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return originalFetch(url,options);providerCalls++;throw new Error('Lookup must validate first');};
+  try{for(const code of ['invalid','RBJA4250']){const response=await request('/api/address/lookup?shortAddress='+code);assert.equal(response.status,400);assert.match((await response.json()).error,/4 أحرف ثم 4 أرقام/);}assert.equal(providerCalls,0);}finally{global.fetch=originalFetch;}
 });
 test('Saudi mobiles validate both parties and payment defaults to prepaid', () => {
   const {validate}=require('../server/checkout');
