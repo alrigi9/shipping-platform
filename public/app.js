@@ -709,6 +709,11 @@ const cityLabels={search:'اكتب اسم المدينة للبحث',pick:'اخ�
 const districtLabels={search:'اكتب اسم الحي للبحث',pick:'اختر الحي من نتائج البحث.',loading:'جاري تحميل الأحياء…',failed:'تعذر تحميل الأحياء',empty:'لا يوجد حي مطابق. جرّب اسمًا آخر.',waiting:'اختر المدينة أولًا'};
 citySearches.push(setupCitySearch('senderCitySelect','senderCitySearch','senderCityResults',cityLabels));
 citySearches.push(setupCitySearch('citySelect','citySearch','cityResults',cityLabels));
+// Price calculator reuses the same city search as the form.
+const quoteSearches=[
+  setupCitySearch('quoteFromSelect','quoteFromSearch','quoteFromResults',cityLabels),
+  setupCitySearch('quoteToSelect','quoteToSearch','quoteToResults',cityLabels),
+];
 // Districts are searchable by typing, exactly like cities: type the district name, pick from the matches.
 const districtSearches={senderDistrictSelect:setupCitySearch('senderDistrictSelect','senderDistrictSearch','senderDistrictResults',districtLabels),districtSelect:setupCitySearch('districtSelect','districtSearch','districtResults',districtLabels)};
 
@@ -721,7 +726,7 @@ let formCitiesRequest=null;
 async function loadFormCities() {
   if(formCitiesRequest)return formCitiesRequest;
   formCitiesRequest=(async()=>{
-    const selects=['citySelect','senderCitySelect'].map(id=>document.getElementById(id));
+    const selects=['citySelect','senderCitySelect','quoteFromSelect','quoteToSelect'].map(id=>document.getElementById(id));
     const statuses=document.querySelectorAll('[data-city-status]'),retries=document.querySelectorAll('[data-city-retry]');
     for(const sel of selects){sel.disabled=true;fillOptions(sel,[],'جاري تحميل المدن…');}citySearches.forEach(c=>c.loading());
     statuses.forEach(el=>el.textContent='جاري تحميل المدن…');retries.forEach(hide);
@@ -729,7 +734,7 @@ async function loadFormCities() {
       const r=await api('/api/cities');
       if(!Array.isArray(r.data)||!r.data.length)throw new Error('لا توجد مدن متاحة حاليًا.');
       for(const sel of selects){fillOptions(sel,r.data,'اختر المدينة');sel.disabled=false;}
-      citySearches.forEach(c=>c.set(r.data));statuses.forEach(el=>el.textContent='');
+      citySearches.forEach(c=>c.set(r.data));quoteSearches.forEach(c=>c.set(r.data));statuses.forEach(el=>el.textContent='');
     } catch(e) {
       for(const sel of selects)fillOptions(sel,[],'تعذر تحميل المدن');citySearches.forEach(c=>c.failed());
       statuses.forEach(el=>el.textContent='تعذر تحميل المدن. أعد المحاولة.');retries.forEach(show);
@@ -758,6 +763,93 @@ document.querySelectorAll('[data-city-retry]').forEach(button=>button.addEventLi
 document.querySelectorAll('[data-district-retry]').forEach(button=>button.addEventListener('click',()=>loadFormDistricts(Number(document.getElementById(button.dataset.districtRetry==='senderDistrictSelect'?'senderCitySelect':'citySelect').value),button.dataset.districtRetry)));
 document.getElementById('citySelect').addEventListener('change', e => loadFormDistricts(Number(e.target.value)));
 document.getElementById('senderCitySelect').addEventListener('change', e => loadFormDistricts(Number(e.target.value), 'senderDistrictSelect'));
+
+// ---------- homepage price calculator (no order needed) ----------
+// Prices come from GET /api/quote — the same Admin pricing as the order
+// flow (enabled carriers only, sale prices, cheapest first). Rows are
+// built with textContent only: carrier names arrive from the provider.
+function quoteCarrierRow(c, cheapest) {
+  const row = document.createElement('div');
+  row.className = 'quote-carrier';
+  const info = document.createElement('div');
+  const name = document.createElement('span');
+  name.className = 'quote-name';
+  name.textContent = c.name || 'شركة الشحن';
+  info.append(name);
+  if (cheapest) {
+    const tag = document.createElement('span');
+    tag.className = 'quote-badge quote-cheapest';
+    tag.textContent = 'الأرخص';
+    info.append(tag);
+  }
+  const days = document.createElement('span');
+  days.className = 'quote-days';
+  days.textContent = deliveryEstimate(c);
+  info.append(days);
+  row.append(info);
+  const price = document.createElement('span');
+  price.className = 'quote-price';
+  const sale = c.pricingRule?.type === 'sale' && Number(c.basePriceSar) > Number(c.priceSar);
+  if (sale) {
+    const old = document.createElement('s');
+    old.className = 'quote-old-price';
+    old.textContent = Number(c.basePriceSar).toFixed(2);
+    price.append(old);
+    const badge = document.createElement('span');
+    badge.className = 'quote-badge';
+    badge.textContent = 'خصم ' + Math.round((1 - Number(c.priceSar) / Number(c.basePriceSar)) * 100) + '%';
+    price.append(badge);
+  }
+  price.append(document.createTextNode(Number(c.priceSar).toFixed(2) + ' ريال'));
+  row.append(price);
+  return row;
+}
+function prefillFormCity(selectId, inputId, cityId, cityName) {
+  const select = document.getElementById(selectId), input = document.getElementById(inputId);
+  select.value = String(cityId);
+  input.value = cityName;
+  input.setCustomValidity('');
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+document.getElementById('quoteForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fromId = Number(document.getElementById('quoteFromSelect').value);
+  const toId = Number(document.getElementById('quoteToSelect').value);
+  const weight = Number(document.getElementById('quoteWeight').value);
+  const status = document.getElementById('quoteStatus'), results = document.getElementById('quoteResults'), submit = document.getElementById('quoteSubmit');
+  if (!fromId || !toId) { status.textContent = 'اختر مدينتي الانطلاق والوصول من القائمة.'; return; }
+  if (!Number.isFinite(weight) || weight < 0.1 || weight > 30) { status.textContent = 'أدخل وزنًا بين 0.1 و 30 كغ.'; return; }
+  submit.disabled = true;
+  status.textContent = 'جاري حساب الأسعار…';
+  results.replaceChildren();
+  hide(results);
+  try {
+    const r = await api('/api/quote?from=' + fromId + '&to=' + toId + '&weight=' + weight);
+    if (!Array.isArray(r.carriers) || !r.carriers.length) {
+      status.textContent = r.notice || 'لا توجد شركات شحن متاحة لهذا المسار حاليًا. جرّب مسارًا آخر أو أكمل النموذج بالأسفل.';
+      return;
+    }
+    status.textContent = 'الأسعار من ' + (r.from?.name || '') + ' إلى ' + (r.to?.name || '') + ' — وزن ' + r.weight + ' كغ.';
+    r.carriers.forEach((c, i) => results.append(quoteCarrierRow(c, i === 0)));
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'primary quote-use';
+    use.textContent = 'أكمل الطلب بهذه الأسعار';
+    use.addEventListener('click', () => {
+      prefillFormCity('senderCitySelect', 'senderCitySearch', fromId, r.from?.name || '');
+      prefillFormCity('citySelect', 'citySearch', toId, r.to?.name || '');
+      document.getElementById('weightKg').value = String(weight);
+      document.getElementById('webForm').scrollIntoView({ behavior: 'smooth' });
+      document.getElementById('senderName').focus({ preventScroll: true });
+    });
+    results.append(use);
+    show(results);
+  } catch (err) {
+    status.textContent = err.message || 'تعذر حساب الأسعار. حاول مجددًا.';
+  } finally {
+    submit.disabled = false;
+  }
+});
 
 // ---------- optional National Address short-code lookup ----------
 // Empty code = no-op (manual entry stays). A valid 8-char code asks Torod
