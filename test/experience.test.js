@@ -35,3 +35,6 @@ test('initial HTML renders current escaped public prices without a client fetch 
   setSetting('courier_pricing',JSON.stringify({'17':{enabled:false,type:'sale',value:29}}));const hidden=await(await req('/')).text();assert.match(hidden,/class="promo-strip hidden"/);assert.doesNotMatch(hidden,/29\.00 ريال/);
  }finally{for(const [key,value]of Object.entries(before))if(value==null)db.prepare('DELETE FROM settings WHERE key=?').run(key);else setSetting(key,value);}
 });
+test('favicon requests resolve to a small image instead of the application HTML',async()=>{
+ const response=await req('/favicon.ico');assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/image\/svg\+xml/);const image=await response.text();assert.ok(Buffer.byteLength(image)<1024);assert.match(image,/<svg/);assert.doesNotMatch(image,/<html/);
+});

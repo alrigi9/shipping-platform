@@ -21,6 +21,7 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(require('./security').headers);
+app.use(require('./public-compression'));
 app.use('/api',require('./security').origin);
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -253,6 +254,7 @@ app.get('/.well-known/apple-developer-merchantid-domain-association', (req, res)
 });
 // Friendly entry point; the existing admin route still enforces authentication.
 app.get('/admin', (req, res) => res.redirect(302, '/#/admin'));
+app.get('/favicon.ico', (req, res) => res.redirect(302, '/favicon.svg'));
 app.get(['/', '/index.html'], require('./public-page').send);
 app.use(express.static(path.join(__dirname, '..', 'public'),{setHeaders:(res,file)=>{if(/\.(html|js|css)$/.test(file))res.set('Cache-Control','no-cache, max-age=0, must-revalidate');}}));
 app.use('/api', (req,res)=>res.status(404).json({ok:false,error:'المسار غير موجود.'}));
