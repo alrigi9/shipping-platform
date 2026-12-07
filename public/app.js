@@ -269,6 +269,8 @@ function renderCouriers() {
     div.className = 'courier';
     div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${deliveryEstimate(c)}</span></div><div class="price">${c.priceSar} ريال</div>`;
     appendServiceSummary(div.firstElementChild,c);
+    const sale = saleInfo(c);
+    if (sale) div.querySelector('.price').prepend(...saleBadgeNodes(sale));
     div.setAttribute('role','button');div.tabIndex=c.available===false?-1:0;
     div.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();div.click();}});
     div.setAttribute('aria-disabled',String(c.available===false));
@@ -301,6 +303,8 @@ function chatShowCouriers() {
     b.className = 'courier-btn';b.disabled=c.available===false;
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${deliveryEstimate(c)}</span>`;
     appendServiceSummary(b,c);
+    const sale = saleInfo(c);
+    if (sale) b.querySelector('.price').prepend(...saleBadgeNodes(sale));
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
     b.addEventListener('click', () => {
       if(courierRefreshPending||paymentStartPending||paymentSubmitting||state.orderId!==courierOrderId||state.couriers!==courierOptions)return;
@@ -768,6 +772,23 @@ document.getElementById('senderCitySelect').addEventListener('change', e => load
 // Prices come from GET /api/quote — the same Admin pricing as the order
 // flow (enabled carriers only, sale prices, cheapest first). Rows are
 // built with textContent only: carrier names arrive from the provider.
+// Sale display: the struck-through price comes from the Admin was-price
+// (regularPriceSar), never from the Torod cost (basePriceSar) — the cost
+// can sit below the sale price, which would hide the discount entirely.
+function saleInfo(c) {
+  const was = Number(c.regularPriceSar), price = Number(c.priceSar);
+  if (!Number.isFinite(was) || !Number.isFinite(price) || was <= price) return null;
+  return { was, pct: Math.round((1 - price / was) * 100) };
+}
+function saleBadgeNodes(sale) {
+  const old = document.createElement('s');
+  old.className = 'quote-old-price';
+  old.textContent = sale.was.toFixed(2);
+  const badge = document.createElement('span');
+  badge.className = 'quote-badge';
+  badge.textContent = 'خصم ' + sale.pct + '%';
+  return [old, badge];
+}
 function quoteCarrierRow(c, cheapest) {
   const row = document.createElement('div');
   row.className = 'quote-carrier';
@@ -789,17 +810,8 @@ function quoteCarrierRow(c, cheapest) {
   row.append(info);
   const price = document.createElement('span');
   price.className = 'quote-price';
-  const sale = c.pricingRule?.type === 'sale' && Number(c.basePriceSar) > Number(c.priceSar);
-  if (sale) {
-    const old = document.createElement('s');
-    old.className = 'quote-old-price';
-    old.textContent = Number(c.basePriceSar).toFixed(2);
-    price.append(old);
-    const badge = document.createElement('span');
-    badge.className = 'quote-badge';
-    badge.textContent = 'خصم ' + Math.round((1 - Number(c.priceSar) / Number(c.basePriceSar)) * 100) + '%';
-    price.append(badge);
-  }
+  const sale = saleInfo(c);
+  if (sale) price.append(...saleBadgeNodes(sale));
   price.append(document.createTextNode(Number(c.priceSar).toFixed(2) + ' ريال'));
   row.append(price);
   return row;
@@ -823,32 +835,48 @@ document.getElementById('quoteForm').addEventListener('submit', async (e) => {
   status.textContent = 'جاري حساب الأسعار…';
   results.replaceChildren();
   hide(results);
-  try {
-    const r = await api('/api/quote?from=' + fromId + '&to=' + toId + '&weight=' + weight);
-    if (!Array.isArray(r.carriers) || !r.carriers.length) {
-      status.textContent = r.notice || 'لا توجد شركات شحن متاحة لهذا المسار حاليًا. جرّب مسارًا آخر أو أكمل النموذج بالأسفل.';
-      return;
+  // A provider hiccup retries once after a second; deterministic errors
+  // (no pickup for the city, bad city) never retry. A failed quote points
+  // to the form below, which creates a fresh pickup from the sender's own
+  // address when ordering — so a route the calculator cannot price (e.g.
+  // a broken pickup) still works as a real order.
+  const noRetry = /لا يوجد عنوان استلام|اختر مدينة/;
+  let r = null, lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { r = await api('/api/quote?from=' + fromId + '&to=' + toId + '&weight=' + weight); break; }
+    catch (err) {
+      lastErr = err;
+      if (noRetry.test(err.message || '') || attempt === 1) break;
+      status.textContent = 'تعذر الوصول إلى مزود الشحن، جارٍ إعادة المحاولة…';
+      await new Promise(resolve => setTimeout(resolve, 1000));
     }
-    status.textContent = 'الأسعار من ' + (r.from?.name || '') + ' إلى ' + (r.to?.name || '') + ' — وزن ' + r.weight + ' كغ.';
-    r.carriers.forEach((c, i) => results.append(quoteCarrierRow(c, i === 0)));
-    const use = document.createElement('button');
-    use.type = 'button';
-    use.className = 'primary quote-use';
-    use.textContent = 'أكمل الطلب بهذه الأسعار';
-    use.addEventListener('click', () => {
-      prefillFormCity('senderCitySelect', 'senderCitySearch', fromId, r.from?.name || '');
-      prefillFormCity('citySelect', 'citySearch', toId, r.to?.name || '');
-      document.getElementById('weightKg').value = String(weight);
-      document.getElementById('webForm').scrollIntoView({ behavior: 'smooth' });
-      document.getElementById('senderName').focus({ preventScroll: true });
-    });
-    results.append(use);
-    show(results);
-  } catch (err) {
-    status.textContent = err.message || 'تعذر حساب الأسعار. حاول مجددًا.';
-  } finally {
-    submit.disabled = false;
   }
+  submit.disabled = false;
+  if (!r) {
+    let msg = lastErr?.message || 'تعذر حساب الأسعار. حاول مجددًا.';
+    if (!/أكمل النموذج بالأسفل/.test(msg)) msg += ' أو أكمل النموذج بالأسفل وسيظهر لك السعر الدقيق لمسارك.';
+    status.textContent = msg;
+    return;
+  }
+  if (!Array.isArray(r.carriers) || !r.carriers.length) {
+    status.textContent = r.notice || 'لا توجد شركات شحن متاحة لهذا المسار حاليًا. جرّب مسارًا آخر أو أكمل النموذج بالأسفل.';
+    return;
+  }
+  status.textContent = 'الأسعار من ' + (r.from?.name || '') + ' إلى ' + (r.to?.name || '') + ' — وزن ' + r.weight + ' كغ.' + (r.stale ? ' (أسعار محفوظة من آخر محاولة ناجحة)' : '');
+  r.carriers.forEach((c, i) => results.append(quoteCarrierRow(c, i === 0)));
+  const use = document.createElement('button');
+  use.type = 'button';
+  use.className = 'primary quote-use';
+  use.textContent = 'أكمل الطلب بهذه الأسعار';
+  use.addEventListener('click', () => {
+    prefillFormCity('senderCitySelect', 'senderCitySearch', fromId, r.from?.name || '');
+    prefillFormCity('citySelect', 'citySearch', toId, r.to?.name || '');
+    document.getElementById('weightKg').value = String(weight);
+    document.getElementById('webForm').scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('senderName').focus({ preventScroll: true });
+  });
+  results.append(use);
+  show(results);
 });
 
 // ---------- optional National Address short-code lookup ----------
