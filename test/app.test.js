@@ -51,6 +51,109 @@ test('homepage leaves offer prices to administrator configuration', async () => 
   assert.equal(offer.status, 200);
   assert.equal((await offer.json()).offer.enabled, false);
 });
+test('homepage shows the price calculator box above the shipment form', async () => {
+  const home = await request('/');
+  const html = await home.text();
+  assert.match(html, /id="priceCalculator"/);
+  assert.match(html, /id="quoteForm"/);
+  assert.match(html, /id="quoteFromSearch"/);
+  assert.match(html, /id="quoteToSearch"/);
+  assert.match(html, /id="quoteWeight"/);
+  assert.match(html, /حاسبة الأسعار/);
+  assert.match(html, /احسب السعر/);
+  // Calculator icon is inline SVG (no emoji), and the box sits inside the
+  // form view, above the shipment form card.
+  assert.match(html, /quote-icon[^>]*><svg viewBox="0 0 24 24"/);
+  assert.ok(html.indexOf('id="priceCalculator"') < html.indexOf('id="webForm"'));
+  assert.ok(html.indexOf('id="priceCalculator"') > html.indexOf('id="view-form"'));
+  const script = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.match(script, /quoteForm/);
+  assert.match(script, /\/api\/quote\?from=/);
+  assert.match(script, /setupCitySearch\('quoteFromSelect','quoteFromSearch'/);
+  assert.match(script, /setupCitySearch\('quoteToSelect','quoteToSearch'/);
+});
+test('public price quote uses existing pickups and Admin sale prices, cheapest first', async () => {
+  const torod = require('../server/torod'), pricing = require('../server/pricing');
+  const original = { warehouseForCity: torod.warehouseForCity, getCities: torod.getCities, quoteWithoutOrder: torod.quoteWithoutOrder };
+  pricing.saveRule('9', { type: 'default', value: 0, enabled: true });
+  pricing.saveRule('7', { type: 'sale', value: 16.99, enabled: true });
+  torod.warehouseForCity = async () => ({ warehouse: 'WH-RUH', city: { id: 3, name: 'الرياض' } });
+  torod.getCities = async () => [{ id: 3, name: 'الرياض', name_en: 'Riyadh' }, { id: 2108, name: 'جدة', name_en: 'Jeddah' }];
+  torod.quoteWithoutOrder = async (input) => {
+    assert.equal(input.warehouse, 'WH-RUH');
+    assert.equal(input.cityId, 2108);
+    assert.equal(input.weight, 1);
+    return [
+      { id: 9, partnerId: 9, name: 'J&T', rate: 21, days: 3, deliveryTime: '3 days' },
+      { id: 7, partnerId: 7, name: 'SMSA', rate: 21, days: 2, deliveryTime: '2 days' },
+    ];
+  };
+  try {
+    const res = await request('/api/quote?from=3&to=2108&weight=1');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.from.name, 'الرياض');
+    assert.equal(body.to.name, 'جدة');
+    assert.equal(body.weight, 1);
+    assert.equal(body.carriers.length, 2);
+    assert.equal(body.carriers[0].name, 'SMSA');
+    assert.equal(body.carriers[0].priceSar, 16.99);
+    assert.equal(body.carriers[0].basePriceSar, 21);
+    assert.equal(body.carriers[0].pricingRule.type, 'sale');
+    assert.equal(body.carriers[1].name, 'J&T');
+    assert.equal(body.carriers[1].priceSar, 21);
+    assert.equal(body.carriers[0].feePolicy, undefined);
+  } finally {
+    torod.warehouseForCity = original.warehouseForCity;
+    torod.getCities = original.getCities;
+    torod.quoteWithoutOrder = original.quoteWithoutOrder;
+    pricing.saveRule('7', { type: 'default', value: 0, enabled: true });
+    pricing.saveRule('9', { type: 'default', value: 0, enabled: false });
+  }
+});
+test('public price quote rejects bad input and a departure city without a pickup', async () => {
+  const torod = require('../server/torod');
+  const original = { warehouseForCity: torod.warehouseForCity, getCities: torod.getCities, quoteWithoutOrder: torod.quoteWithoutOrder };
+  torod.warehouseForCity = async () => null;
+  torod.getCities = async () => [{ id: 3, name: 'الرياض' }, { id: 2108, name: 'جدة' }];
+  torod.quoteWithoutOrder = async () => { throw new Error('quote must not run without a pickup'); };
+  try {
+    assert.equal((await request('/api/quote?from=3&to=2108&weight=0')).status, 400);
+    assert.equal((await request('/api/quote?from=3&to=2108&weight=31')).status, 400);
+    assert.equal((await request('/api/quote?to=2108&weight=1')).status, 400);
+    const missing = await request('/api/quote?from=3&to=2108&weight=1');
+    assert.equal(missing.status, 404);
+    assert.match((await missing.json()).error, /لا يوجد عنوان استلام/);
+  } finally {
+    torod.warehouseForCity = original.warehouseForCity;
+    torod.getCities = original.getCities;
+    torod.quoteWithoutOrder = original.quoteWithoutOrder;
+  }
+});
+test('quote pickup matches the departure city by name or catalog id', () => {
+  const script = `
+    const assert=require('node:assert/strict');
+    const json=data=>new Response(JSON.stringify({status:true,data}),{headers:{'Content-Type':'application/json'}});
+    global.fetch=async(url,opts={})=>{const u=new URL(url);
+      if(u.pathname==='/en/api/token')return json({bearer_token:'fixture'});
+      if(u.pathname==='/en/api/get-all/countries')return json([{id:5,country_name:'Saudi Arabia',country_code:'SA',country_iso_code:'SAU'}]);
+      if(u.pathname==='/en/api/get-all/regions')return json([{region_id:1,region_name_ar:'الرياض'}]);
+      if(u.pathname==='/en/api/get-all/cities')return json([{id:3,cities_id:3,city_name_ar:'الرياض',city_name:'Riyadh'},{id:2108,cities_id:2108,city_name_ar:'جدة',city_name:'Jeddah'},{id:999,cities_id:999,city_name_ar:'مدينة بلا استلام',city_name:'Nowhere'}]);
+      if(u.pathname==='/en/api/address/list')return json([{warehouse:'WH-RUH',warehouse_name:'Riyadh pickup',city:'Riyadh'},{warehouse:'WH-JED',warehouse_name:'Jeddah pickup',city:'جدة'}]);
+      throw new Error('Unexpected provider route: '+u.pathname);
+    };
+    (async()=>{const t=require('./server/torod');
+      assert.equal((await t.warehouseForCity(3)).warehouse,'WH-RUH');
+      assert.equal((await t.warehouseForCity(2108)).warehouse,'WH-JED');
+      assert.equal(await t.warehouseForCity(999),null);
+      await assert.rejects(t.warehouseForCity(12345),/اختر مدينة انطلاق/);
+      console.log('quote-pickup-pass');require('./server/db').db.close();
+    })().catch(e=>{console.error(e);process.exit(1)});
+  `;
+  const result = execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: path.join(dir, 'quote-pickup-test.db'), TOROD_CLIENT_ID: 'quote-fixture', TOROD_CLIENT_SECRET: 'quote-fixture' } });
+  assert.match(result, /quote-pickup-pass/);
+});
 test('districts are searchable by typing like cities', async () => {
   const home = await request('/');
   const html = await home.text();
