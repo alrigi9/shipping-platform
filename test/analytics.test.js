@@ -59,3 +59,12 @@ test('retention, capture limits, replay opt-out and collection switch are enforc
  await admin('/settings',{enabled:false,replay:false,sample:25});assert.equal((await send(expired,[event()])).status,410);
  assert.equal((await req('/api/analytics/sessions',{visitor:uid(),consent:'basic',device:'desktop',browser:'chrome',source:'direct'})).status,503);
 });
+test('analytics segments apply consistently to totals, sessions and the previous period',async()=>{
+ await admin('/settings',{enabled:true,replay:false,sample:25});
+ const one=await session('basic'),two=await session('basic');
+ db.prepare("UPDATE visitor_sessions SET device='tablet',source='x',stage=3,created_at=? WHERE id=?").run(Date.now()-1000,one.id);
+ db.prepare("UPDATE visitor_sessions SET device='tablet',source='x',stage=3,created_at=?,last_seen=? WHERE id=?").run(Date.now()-1.5*86400000,Date.now()-1.5*86400000,two.id);
+ const r=await(await admin('?days=1&device=tablet&source=x&stage=3')).json();assert.equal(r.totals.sessions,1);assert.equal(r.previous.sessions,1);assert.equal(r.groups.device[0].key,'tablet');
+ const list=await(await admin('/sessions?days=1&device=tablet&source=x&stage=3')).json();assert.equal(list.total,1);assert.equal(list.sessions[0].id,one.id);
+ assert.equal((await admin('?device=invalid')).status,400);assert.equal((await admin('/sessions?stage=99')).status,400);
+});

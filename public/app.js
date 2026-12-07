@@ -49,6 +49,7 @@ function fitChatPanel(){
 }
 function openChat(){
   if(document.body.classList.contains('admin-mode'))return;
+  if(window.matchMedia('(max-width:760px)').matches&&!chatPanel.dataset.expansionChosen){chatPanel.classList.add('is-expanded');document.getElementById('chatExpand').setAttribute('aria-pressed','true');document.getElementById('chatExpand').setAttribute('aria-label','تصغير المحادثة');chatPanel.setAttribute('aria-modal','true');}
   fitChatPanel();show(chatPanel);document.body.classList.add('chat-mode');chatLauncher.setAttribute('aria-expanded','true');
   document.body.classList.toggle('chat-expanded',chatPanel.classList.contains('is-expanded'));
   document.getElementById('chatClose').focus({preventScroll:true});
@@ -57,9 +58,10 @@ function closeChat(restoreFocus=true){
   const wasOpen=!chatPanel.classList.contains('hidden');
   hide(chatPanel);document.body.classList.remove('chat-mode','chat-expanded');chatLauncher.setAttribute('aria-expanded','false');
   if(location.hash==='#/chat')history.replaceState(null,'',location.pathname+location.search+'#/');
-  if(wasOpen&&restoreFocus)chatLauncher.focus({preventScroll:true});
+  if(wasOpen&&restoreFocus){const trigger=chatLauncher.getClientRects().length?chatLauncher:document.getElementById('startWithChat');trigger?.focus({preventScroll:true});}
 }
 document.getElementById('chatExpand').addEventListener('click',()=>{
+  chatPanel.dataset.expansionChosen='true';
   const expanded=chatPanel.classList.toggle('is-expanded');
   const button=document.getElementById('chatExpand');
   const label=expanded?'تصغير المحادثة':'تكبير المحادثة لملء الشاشة';
@@ -97,6 +99,7 @@ function showView(name,{navigate=true,load=true}={}) {
   if(name==='checkout'&&load)window.loadCheckoutPage?.();
   if(name==='receive'&&load)window.loadReceivePage?.();
   if (name === 'form' && document.getElementById('citySelect').options.length <= 1) loadFormCities();
+  document.dispatchEvent(new CustomEvent('customer-view',{detail:{name}}));
   window.scrollTo(0,0);
 }
 document.getElementById('chatLauncher').addEventListener('click',()=>showView('chat'));
@@ -877,7 +880,7 @@ async function adminApi(path, opts = {}) {
 }
 function route() {
   const [hashRoute] = window.location.hash.split('?');
-  const isAdmin = window.location.hash === '#/admin';
+  const isAdmin = hashRoute === '#/admin';
   if(isAdmin){window.paymentReturnActive=false;document.documentElement.classList.remove('payment-return');hide(document.getElementById('paymentReturn'));}
   if(window.paymentReturnActive){Object.keys(customerRoutes).forEach(v=>hide(document.getElementById('view-'+v)));show(document.getElementById('paymentReturn'));return;}
   document.body.classList.toggle('admin-mode', isAdmin);
@@ -1012,22 +1015,6 @@ async function loadPendingOrders() {
 // orders-ui.js loads after this script. Wait for it before restoring a
 // bookmarked order or the detail URL saved after a payment return.
 document.addEventListener('DOMContentLoaded',loadPendingOrders,{once:true});
-// Promo strip: dismissible discount announcement; a dismissed bar stays
-// hidden on later visits (localStorage).
-function initPromoStrip(){
-  const strip=document.getElementById('promo-strip');
-  if(!strip)return;
-  try{if(localStorage.getItem('shipchat-promo-hidden')==='1'){strip.remove();return;}}catch(e){}
-  const btn=document.getElementById('promo-close');
-  if(!btn)return;
-  btn.addEventListener('click',()=>{
-    try{localStorage.setItem('shipchat-promo-hidden','1');}catch(e){}
-    strip.remove();
-  });
-}
-document.addEventListener('DOMContentLoaded',initPromoStrip,{once:true});
-
-
 let catalogStatusTimer;
 async function loadCatalogStatus(){
  clearTimeout(catalogStatusTimer);
@@ -1036,7 +1023,7 @@ async function loadCatalogStatus(){
   const saved=cities?.updated_at?`${cities.count} مدينة محفوظة، وأحياء ${districts.length} مدينة. آخر تحديث للمدن: ${new Date(cities.updated_at).toLocaleString('en-GB',{timeZone:'Asia/Riyadh',calendar:'gregory',numberingSystem:'latn'})}.`:'لم تُحفظ المدن بعد. احفظ مفاتيح طرود ثم اضغط إعادة الفحص.';
   document.getElementById('catalogStatus').textContent=saved+(r.job.running?` جاري التحديث: ${r.job.completed} من ${r.job.total}.`:r.job.failed||r.catalogs.some(c=>c.failed)?(cities?.updated_at?' تعذر تحديث بعض القوائم؛ ما زالت النسخة المحفوظة متاحة.':' تعذر جلب القوائم. تحقق من الربط وأعد المحاولة.'):'');
   document.getElementById('refreshCatalogBtn').disabled=r.job.running;
-  if(r.job.running&&location.hash==='#/admin')catalogStatusTimer=setTimeout(loadCatalogStatus,2000);
+  if(r.job.running&&location.hash.startsWith('#/admin'))catalogStatusTimer=setTimeout(loadCatalogStatus,2000);
  }catch(e){document.getElementById('catalogStatus').textContent=e.message;document.getElementById('refreshCatalogBtn').disabled=false;}
 }
 document.addEventListener('admin-loaded',loadCatalogStatus);

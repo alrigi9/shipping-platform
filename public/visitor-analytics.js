@@ -43,7 +43,7 @@
  async function erase(s){if(!s)return true;try{const r=await fetch('/api/analytics/sessions/'+s.id,{method:'DELETE',signal:timeout(),headers:{Authorization:'Bearer '+s.token}});return r.ok||r.status===404;}catch{return false;}}
  async function eraseVisitor(visitor){if(!visitor)return true;try{const r=await fetch('/api/analytics/erase',{method:'POST',signal:timeout(),headers:{'Content-Type':'application/json'},body:JSON.stringify({visitor})});return r.ok;}catch{return false;}}
  const dialog=document.getElementById('analyticsConsent'),message=document.getElementById('analyticsPrivacyMessage');
- function openPreferences(){if(blocked())return;dialog.showModal();}
+ function openPreferences(){if(blocked())return;dialog.classList.add('privacy-expanded');if(dialog.open)dialog.close();dialog.showModal();}
  async function choose(mode){
   epoch++;const old=session,visitor=read(localStorage,VISITOR)?.id;session=null;queue=[];lastPage='';highestStage=-1;stopped=false;write(sessionStorage,SESSION,null);
   preference={mode,at:Date.now()};write(localStorage,CONSENT,preference);dialog.close();
@@ -77,7 +77,7 @@
   order:async orderId=>{const s=await ensure();if(!s)return;try{await fetch('/api/analytics/sessions/'+s.id+'/order',{method:'POST',signal:timeout(),headers:{'Content-Type':'application/json',Authorization:'Bearer '+s.token},body:JSON.stringify({orderId})});}catch{}},navigate
  };
  async function loadConfig(){try{const pending=read(localStorage,'shipAnalyticsDeletePending');if(pending&&await eraseVisitor(pending.visitor))write(localStorage,'shipAnalyticsDeletePending',null);const r=await fetch('/api/analytics/config',{signal:timeout()});if(!r.ok)return;config=await r.json();if(!config.enabled){queue=[];return;}if(!config.replay&&session){session.recording=false;queue=queue.filter(e=>!['click','focus','scroll'].includes(e.type)).map(({layout,x,y,...e})=>e);}
-  if(!blocked()){document.getElementById('analyticsPrivacy').classList.remove('hidden');if(!preference)openPreferences();else await navigate();}
+  if(!blocked()){document.getElementById('analyticsPrivacy').classList.remove('hidden');if(!preference){if(!dialog.open)dialog.show();}else await navigate();}
  }catch{}}
  setInterval(()=>{if(!document.hidden){navigate();flush();}},15000);setInterval(loadConfig,60000);loadConfig();
 })();

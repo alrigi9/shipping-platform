@@ -60,6 +60,7 @@ const pricing = require('./pricing');
 const { applyPricing } = pricing;
 
 // ---------- public API ----------
+app.get('/api/experience/content',(req,res)=>res.json({ok:true,offer:require('./experience').offer()}));
 app.get('/api/health', (req, res) => {
   const ready = require('./readiness').liveReady();
   res.json({ ok: true, ready, mode: gw.APP_MODE, revision: process.env.APP_REVISION || 'development' });
@@ -135,6 +136,7 @@ require('./authentica-routes')(app,asyncH);
 require('./operations').adminRoutes(app,asyncH);
 require('./chat-service').adminRoutes(app);
 require('./analytics').adminRoutes(app);
+require('./experience').adminRoutes(app);
 require('./lifecycle-routes').adminRoutes(app,asyncH);
 app.get('/api/admin/security',(req,res)=>res.json({ok:true,mfaEnabled:require('./admin-factor').enabled(),mustChangePassword:!!db.prepare('SELECT must_change_password FROM admin_auth WHERE id=1').get()?.must_change_password}));
 app.post('/api/admin/security/enroll',limit(5,15*60_000,20),asyncH(async(req,res)=>{

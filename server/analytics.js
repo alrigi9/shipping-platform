@@ -76,22 +76,24 @@ function publicRoutes(app){
 }
 const stageSql=`MAX(s.stage,CASE WHEN EXISTS(SELECT 1 FROM visitor_orders v JOIN customer_orders o ON o.id=v.order_id WHERE v.session_id=s.id AND o.result IS NOT NULL) THEN 6 WHEN EXISTS(SELECT 1 FROM visitor_orders v JOIN checkout_meta m ON m.order_id=v.order_id WHERE v.session_id=s.id AND m.payment_state IN ('paid','partially_refunded','refunded','duplicate_paid')) THEN 5 ELSE 0 END)`;
 function windowStart(req){const days=Number(req.query.days||7);if(![1,7,30].includes(days))fail('اختر فترة صحيحة.');return {days,since:Date.now()-days*DAY};}
+function segment(req){let sql='';for(const key of ['device','source']){const value=String(req.query[key]||'');if(value&&!Object.hasOwn(key==='device'?schema.devices:schema.sources,value))fail('اختر تصفية صحيحة.');if(value)sql+=` AND s.${key}='${value}'`;}const stage=req.query.stage;if(stage!==undefined&&stage!==''){const n=Number(stage);if(!integer(n,0,6))fail('اختر مرحلة صحيحة.');sql+=` AND ${stageSql}=${n}`;}return sql;}
 function adminRoutes(app){
  app.get('/api/admin/analytics',(req,res)=>{
-  cleanup();const {days,since}=windowStart(req),base=`FROM visitor_sessions s WHERE s.created_at>=?`;
+  cleanup();const {days,since}=windowStart(req),filter=segment(req),base=`FROM visitor_sessions s WHERE s.created_at>=?${filter}`;
   const totals=db.prepare(`SELECT count(*) sessions,count(DISTINCT visitor_hash) visitors,COALESCE(sum(errors),0) errors,COALESCE(sum(requests),0) requests,COALESCE(sum(duration_total),0) duration,COALESCE(sum(slow_requests),0) slow,COALESCE(sum(last_seen>?),0) live,COALESCE(sum(recording),0) recordings ${base}`).get(Date.now()-90000,since);
   const funnel=Array.from({length:7},(_,i)=>db.prepare(`SELECT count(*) n ${base} AND ${stageSql}>=?`).get(since,i).n);
   const stopped=db.prepare(`SELECT ${stageSql} stage,count(*) count ${base} AND s.last_seen<? AND ${stageSql}<5 GROUP BY 1`).all(since,Date.now()-300000);
-  const daily=db.prepare(`SELECT date(created_at/1000,'unixepoch','+3 hours') day,count(*) sessions,count(DISTINCT visitor_hash) visitors FROM visitor_sessions WHERE created_at>=? GROUP BY 1 ORDER BY 1`).all(since);
-  const groups={};for(const field of ['device','browser','source'])groups[field]=db.prepare(`SELECT ${field} key,count(*) count FROM visitor_sessions WHERE created_at>=? GROUP BY 1 ORDER BY count DESC`).all(since);
+  const daily=db.prepare(`SELECT date(created_at/1000,'unixepoch','+3 hours') day,count(*) sessions,count(DISTINCT visitor_hash) visitors FROM visitor_sessions s WHERE created_at>=?${filter} GROUP BY 1 ORDER BY 1`).all(since);
+  const groups={};for(const field of ['device','browser','source'])groups[field]=db.prepare(`SELECT ${field} key,count(*) count FROM visitor_sessions s WHERE created_at>=?${filter} GROUP BY 1 ORDER BY count DESC`).all(since);
   const returning=db.prepare(`SELECT count(DISTINCT s.visitor_hash) n ${base} AND EXISTS(SELECT 1 FROM visitor_sessions p WHERE p.visitor_hash=s.visitor_hash AND p.created_at<s.created_at)`).get(since).n;
-  const performance=db.prepare(`SELECT json_extract(payload,'$.category') category,count(*) requests,round(avg(json_extract(payload,'$.duration'))) averageMs,sum(CASE WHEN json_extract(payload,'$.status')=0 OR json_extract(payload,'$.status')>=400 THEN 1 ELSE 0 END) errors FROM visitor_events WHERE at>=? AND json_extract(payload,'$.type')='request' GROUP BY 1`).all(Math.max(since,Date.now()-7*DAY));
-  res.json({ok:true,config:config(),days,totals:{...totals,returning},funnel,stopped,daily,groups,performance,updatedAt:Date.now()});
+  const performance=db.prepare(`SELECT json_extract(payload,'$.category') category,count(*) requests,round(avg(json_extract(payload,'$.duration'))) averageMs,sum(CASE WHEN json_extract(payload,'$.status')=0 OR json_extract(payload,'$.status')>=400 THEN 1 ELSE 0 END) errors FROM visitor_events e JOIN visitor_sessions s ON s.id=e.session_id WHERE at>=?${filter} AND json_extract(payload,'$.type')='request' GROUP BY 1`).all(Math.max(since,Date.now()-7*DAY));
+  const previous=days*2<=30?db.prepare(`SELECT count(*) sessions,COALESCE(sum(CASE WHEN ${stageSql}>=5 THEN 1 ELSE 0 END),0) paid FROM visitor_sessions s WHERE s.created_at>=? AND s.created_at<?${filter}`).get(since-days*DAY,since):null;
+  res.json({ok:true,config:config(),days,previous,totals:{...totals,returning},funnel,stopped,daily,groups,performance,updatedAt:Date.now()});
  });
  app.get('/api/admin/analytics/sessions',(req,res)=>{
   const {since}=windowStart(req),page=Number(req.query.page||1),filter=req.query.filter||'all';if(!integer(page,1,10000)||!['all','live','stopped','errors','recordings'].includes(filter))fail();
   const condition={all:'1=1',live:'s.last_seen>'+Number(Date.now()-90000),stopped:'s.last_seen<'+Number(Date.now()-300000)+' AND '+stageSql+'<5',errors:'s.errors>0',recordings:'s.recording=1'}[filter];
-  const where=`FROM visitor_sessions s WHERE s.created_at>=? AND ${condition}`;
+  const where=`FROM visitor_sessions s WHERE s.created_at>=? AND ${condition}${segment(req)}`;
   const sessions=db.prepare(`SELECT s.id,s.created_at,s.last_seen,s.page,s.device,s.browser,s.source,s.recording,s.event_count,s.errors,${stageSql} stage ${where} ORDER BY s.last_seen DESC,s.id LIMIT 20 OFFSET ?`).all(since,(page-1)*20);
   res.json({ok:true,page,total:db.prepare(`SELECT count(*) n ${where}`).get(since).n,sessions});
  });

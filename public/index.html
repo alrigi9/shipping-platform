@@ -380,13 +380,10 @@
 .analytics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px;margin:16px 0}.analytics-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}.analytics-metric,.analytics-session{border:1px solid #d3dfd8;border-radius:12px;padding:16px;background:#fff;overflow-wrap:anywhere}.analytics-metric strong{display:block;font-size:1.9rem;color:#08684e;margin:8px 0}.analytics-metric small{color:#64796d;display:block}.analytics-bar{display:grid;grid-template-columns:1fr auto;gap:6px;margin:14px 0}.analytics-bar progress{grid-column:1/-1;width:100%;height:12px;accent-color:#087256}.analytics-replay-screen{position:relative;width:100%;max-width:460px;height:440px;background:#f0f4f2;border:1px solid #cad7cf;border-radius:12px;overflow:hidden;direction:ltr;margin:16px auto}.analytics-replay-block{position:absolute;background:#dbe9e0;border:1px dashed #678b78;border-radius:8px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:.85rem;color:#365f4b;overflow:hidden}.analytics-replay-cursor{position:absolute;color:#a13b1d;font-size:24px;transform:translate(-50%,-50%)}.analytics-replay-empty{direction:rtl;padding:24px;color:#53695c}.analytics-event-history{display:flex;flex-direction:column;align-items:stretch;max-height:300px;overflow:auto}.analytics-consent-actions{display:flex;flex-wrap:wrap;gap:8px}.analytics-consent-actions button{flex:1 1 150px}#analyticsConsent{max-width:min(560px,calc(100vw - 32px));border:1px solid #bdcfc3;border-radius:18px;padding:24px;line-height:1.8}#analyticsConsent::backdrop{background:#082d2366}.analytics-privacy{display:block;margin:20px auto}body.admin-mode .analytics-privacy,body.admin-mode #analyticsPrivacyMessage{display:none}#analyticsEventRange{padding:0}
 @media(max-width:600px){#analyticsTotals{grid-template-columns:repeat(2,minmax(0,1fr))}.analytics-metric{padding:12px}.analytics-metric strong{font-size:1.6rem}.analytics-metric span{font-size:.85rem}.analytics-metric small{font-size:.75rem;line-height:1.6}}
 </style>
+<link rel="stylesheet" href="/experience.css">
 </head>
 <body>
-<div class="promo-strip" id="promo-strip">
-  <span class="promo-sr">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ 16.99 ريال بدل 21 ريال</span>
-  <div class="promo-track" aria-hidden="true"><span class="promo-msg">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ <b class="promo-price">16.99 ريال</b> بدل <s>21 ريال</s></span><span class="promo-dot">•</span><span class="promo-msg">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ <b class="promo-price">16.99 ريال</b> بدل <s>21 ريال</s></span><span class="promo-dot">•</span><span class="promo-msg">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ <b class="promo-price">16.99 ريال</b> بدل <s>21 ريال</s></span><span class="promo-dot">•</span><span class="promo-msg">خصم 19% على الشحن — SMSA و J&amp;T و Aramex بـ <b class="promo-price">16.99 ريال</b> بدل <s>21 ريال</s></span><span class="promo-dot">•</span></div>
-  <button type="button" class="promo-close" id="promo-close" aria-label="إغلاق الإعلان">×</button>
-</div>
+<div class="promo-strip hidden" id="promo-strip"><div id="promoContent"></div><button type="button" class="promo-close" id="promo-close" aria-label="إغلاق الإعلان">×</button></div>
 <header>
   <a class="brand" href="#/" aria-label="ShipChat — شيب شات — الرئيسية">
     <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg></span>
@@ -396,7 +393,7 @@
 <div id="customerAccountBar" class="customer-account-bar"><button id="customerLogin" class="secondary">تسجيل الدخول</button><a id="customerOrdersLink" href="#/orders" class="hidden">طلباتي</a></div>
 </header>
 
-<main>
+<nav id="customerNav" class="customer-nav" aria-label="التنقل الرئيسي"><a href="#/new">إنشاء شحنة</a><a href="#/orders">شحناتي</a><a href="#/account">حسابي</a></nav><main>
   <section id="paymentReturn" class="card payment-return-card hidden" aria-busy="true" aria-labelledby="paymentReturnTitle">
     <div role="status" aria-live="polite"><h2 id="paymentReturnTitle">جاري تأكيد الدفع</h2>
     <p id="paymentReturnMessage">نتحقق من نتيجة الدفع ونجهّز طلبك. لا تدفع مرة أخرى ولا تنشئ طلبًا جديدًا.</p></div>
@@ -405,7 +402,7 @@
   <!-- ============ Shipment form (primary flow) ============ -->
   <section id="view-form">
     <div class="card">
-      <h2 style="margin-top:0">إنشاء شحنة جديدة</h2>
+      <div class="workspace-heading"><div><h2>إنشاء شحنة</h2><p>جهّز بياناتك، قارن الشركات، واستلم البوليصة.</p></div><div class="entry-modes"><button id="startWithChat" type="button" class="secondary">ابدأ بالمحادثة</button><button id="startWithForm" type="button" class="primary" aria-pressed="true">عبّئ النموذج</button></div></div><ol id="shipmentSteps" class="shipment-steps" aria-label="مراحل الشحنة"><li aria-current="step">العناوين</li><li>الشحنة</li><li>الشركة</li><li>الدفع</li></ol><div id="wizardMessage" role="status" class="hint"></div>
       <div id="draftNotice" class="settings-box hidden"><p>لديك بيانات شحنة لم تكملها على هذا الجهاز.</p><button id="restoreDraft" class="secondary" type="button">استكمال البيانات</button><button id="discardDraft" class="secondary" type="button">حذف المسودة</button></div><form id="webForm">
         <fieldset class="shipment-section sender-section">
         <legend>بيانات المرسل</legend>
@@ -575,7 +572,7 @@
             <div class="section-heading"><h3>الزوار ورحلة العميل</h3><button id="analyticsRefresh" class="secondary" type="button">تحديث الآن</button></div>
             <p class="hint">تعرض الزيارات التي وافقت على التحليل فقط. المتصفح المميز ليس شخصًا مؤكدًا. تحديث مباشر كل 15 ثانية؛ عدد النشطين يعتمد على آخر 90 ثانية.</p>
             <label for="analyticsDays">الفترة</label><select id="analyticsDays"><option value="1">آخر 24 ساعة</option><option value="7" selected>آخر 7 أيام</option><option value="30">آخر 30 يومًا</option></select><p id="analyticsAdminStatus" role="status" class="hint"></p>
-            <div id="analyticsTotals" class="analytics-grid"></div><div id="analyticsInsights" class="settings-box"></div>
+            <div class="analytics-segments"><div><label for="analyticsDevice">الجهاز</label><select id="analyticsDevice"><option value="">كل الأجهزة</option><option value="mobile">جوال</option><option value="tablet">جهاز لوحي</option><option value="desktop">كمبيوتر</option></select></div><div><label for="analyticsSource">المصدر</label><select id="analyticsSource"><option value="">كل المصادر</option><option value="direct">مباشر / غير معروف</option><option value="google">Google</option><option value="bing">Bing</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="tiktok">TikTok</option><option value="snapchat">Snapchat</option><option value="x">X</option><option value="referral">إحالة أخرى</option></select></div><div><label for="analyticsStage">آخر مرحلة</label><select id="analyticsStage"><option value="">كل المراحل</option><option value="0">زيارة الموقع</option><option value="1">العناوين</option><option value="2">عرض الشركات</option><option value="3">اختيار الشركة</option><option value="4">بدء الدفع</option><option value="5">دفع مؤكد</option><option value="6">البوليصة</option></select></div></div><div id="analyticsTotals" class="analytics-grid"></div><div id="analyticsInsights" class="settings-box"></div>
             <div class="analytics-columns"><section class="settings-box"><h4>مراحل رحلة الشحن</h4><p class="hint">كل زيارة تُحسب مرة في كل مرحلة وصلت إليها. الدفع وإصدار البوليصة من الطلبات المرتبطة والمؤكدة في الخادم.</p><div id="analyticsFunnel"></div></section><section class="settings-box"><h4>أين توقف النشاط؟</h4><p class="hint">جلسات لم تسجل نشاطًا منذ 5 دقائق، ولم تصل إلى دفع مؤكد. قد يعود العميل لاحقًا.</p><div id="analyticsStops"></div></section></div>
             <section class="settings-box"><h4>الزيارات عبر الأيام</h4><p class="hint">التواريخ حسب توقيت السعودية.</p><div id="analyticsDaily"></div></section><div id="analyticsGroups" class="analytics-columns"></div>
             <section class="settings-box"><h4>الأخطاء وسرعة الاستجابة</h4><p class="hint">قياسات المتصفح خلال آخر 7 أيام كحد أقصى؛ تشمل زمن الشبكة. لا تتضمن رسائل الخطأ أو محتويات الطلبات.</p><div id="analyticsPerformance" class="analytics-grid"></div></section>
@@ -726,6 +723,8 @@
 <script src="/operations-ui.js"></script>
 <script src="/chat-admin.js"></script>
 <script src="/analytics-admin.js"></script>
+<script src="/experience.js"></script>
+<script src="/admin-experience.js"></script>
 <script src="/visitor-analytics.js"></script>
 </body>
 </html>

@@ -41,13 +41,15 @@ test('health exposes the deployed revision and the homepage loads', async () => 
   assert.equal(home.status, 200);
   assert.match(await home.text(), /<title>ShipChat — شيب شات \| بوليصات شحن بالمحادثة<\/title>/);
 });
-test('homepage shows the discount promo strip', async () => {
+test('homepage leaves offer prices to administrator configuration', async () => {
   const home = await request('/');
   const html = await home.text();
   assert.match(html, /id="promo-strip"/);
   assert.match(html, /id="promo-close"/);
-  assert.match(html, /خصم 19%/);
-  assert.match(html, /16\.99/);
+  assert.doesNotMatch(html, /خصم 19%|16\.99/);
+  const offer = await request('/api/experience/content');
+  assert.equal(offer.status, 200);
+  assert.equal((await offer.json()).offer.enabled, false);
 });
 test('districts are searchable by typing like cities', async () => {
   const home = await request('/');
