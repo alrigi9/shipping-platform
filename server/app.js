@@ -107,17 +107,32 @@ app.get('/api/quote', asyncH(async (req, res) => {
   const weight = req.query.weight === undefined ? 1 : Number(req.query.weight);
   if (!Number.isInteger(fromId) || fromId <= 0 || !Number.isInteger(toId) || toId <= 0) throw new Error('اختر مدينتي الانطلاق والوصول من القائمة.');
   if (!Number.isFinite(weight) || weight < 0.1 || weight > 30) throw new Error('أدخل وزنًا بين 0.1 و 30 كغ.');
-  const from = await torod.warehouseForCity(fromId);
-  if (!from) {
-    const e = new Error('لا يوجد عنوان استلام مسجل في مدينة الانطلاق بعد. أكمل النموذج بالأسفل وسيظهر لك السعر الدقيق لمسارك.');
-    e.status = 404; throw e;
+  const quoteCache = require('./quote-cache');
+  try {
+    const from = await torod.warehouseForCity(fromId);
+    if (!from) {
+      const e = new Error('لا يوجد عنوان استلام مسجل في مدينة الانطلاق بعد. أكمل النموذج بالأسفل وسيظهر لك السعر الدقيق لمسارك.');
+      e.status = 404; throw e;
+    }
+    const cities = await torod.getCities();
+    const to = cities.find(c => Number(c.id) === toId || Number(c.cities_id) === toId);
+    if (!to) throw new Error('اختر مدينة وصول من القائمة.');
+    const rates = await torod.quoteWithoutOrder({ warehouse: from.warehouse, cityId: toId, weight, orderTotal: 100, boxes: 1 });
+    const carriers = applyPricing(rates).map(({ feePolicy, ...c }) => c);
+    const body = { ok: true, from: from.city, to: { id: Number(to.id), name: to.name }, weight, carriers, notice: carriers.length ? undefined : require('./carrier-policy').NO_ALLOWED_COURIERS_ERROR, quotedAt: new Date().toISOString() };
+    quoteCache.set(fromId, toId, weight, body);
+    res.json(body);
+  } catch (e) {
+    // Deterministic client errors keep their own message: a missing pickup
+    // (404) or a bad city (400) cannot be fixed by an old quote. Any other
+    // failure is a provider failure — serve the last good quote for this
+    // exact route when one exists, marked stale with its original time;
+    // only error when the route never quoted successfully.
+    if (e.status === 400 || e.status === 404) throw e;
+    const cached = quoteCache.get(fromId, toId, weight);
+    if (cached) return res.json({ ...cached, stale: true });
+    throw e;
   }
-  const cities = await torod.getCities();
-  const to = cities.find(c => Number(c.id) === toId || Number(c.cities_id) === toId);
-  if (!to) throw new Error('اختر مدينة وصول من القائمة.');
-  const rates = await torod.quoteWithoutOrder({ warehouse: from.warehouse, cityId: toId, weight, orderTotal: 100, boxes: 1 });
-  const carriers = applyPricing(rates).map(({ feePolicy, ...c }) => c);
-  res.json({ ok: true, from: from.city, to: { id: Number(to.id), name: to.name }, weight, carriers, notice: carriers.length ? undefined : require('./carrier-policy').NO_ALLOWED_COURIERS_ERROR, quotedAt: new Date().toISOString() });
 }));
 
 require('./customer-auth').mount(app,asyncH);

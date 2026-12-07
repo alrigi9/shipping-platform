@@ -1,5 +1,6 @@
 'use strict';
 const { db, getSetting, setSetting, getAllSettings } = require('./db');
+const quoteCache = require('./quote-cache');
 const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const parse = (key, fallback) => { try { return JSON.parse(getSetting(key) || 'null') || fallback; } catch { return fallback; } };
 function number(value, max=100000) {
@@ -9,7 +10,23 @@ function number(value, max=100000) {
 function rules() { return parse('courier_pricing', {}); }
 function defaults() { const s=getAllSettings();return {type:s.margin_type||'percent',value:Number(s.margin_value||0)}; }
 function isEnabled(c) { return rules()[String(c?.partnerId??c?.id)]?.enabled===true; }
-function invalidateQuotes() { db.prepare("UPDATE customer_orders SET quote_expires=0 WHERE state='created' AND selected_quote IS NULL").run(); }
+function invalidateQuotes() { db.prepare("UPDATE customer_orders SET quote_expires=0 WHERE state='created' AND selected_quote IS NULL").run(); quoteCache.clear(); }
+const LEGACY_SALE_WAS_PRICE = 21;
+// One-time backfill for sale rules created before the was-price field
+// existed. Their pre-discount list price was 21 SAR (confirmed by the
+// owner: the price was 21 before he set it to 16.99). Runs at server boot.
+// Rules saved afterwards without a was price keep none, so a wrong
+// strikethrough is never invented for a new rule.
+function migrateSaleWasPrices() {
+  const r = rules();
+  let changed = false;
+  for (const id of Object.keys(r)) {
+    const rule = r[id];
+    if (rule && rule.type === 'sale' && rule.wasPrice === undefined) { rule.wasPrice = LEGACY_SALE_WAS_PRICE; changed = true; }
+  }
+  if (changed) setSetting('courier_pricing', JSON.stringify(r));
+  return changed;
+}
 function fees() { return parse('moyasar_fees', { mada: null, visa: null, mastercard: null, taxIncluded: true, taxPercent: 0 }); }
 function saveFees(body) {
   const result={ taxIncluded: body.taxIncluded === true, taxPercent: number(body.taxPercent,100) };
@@ -22,7 +39,12 @@ function saveRule(id, body) {
   if(body.enabled!==undefined&&typeof body.enabled!=='boolean')throw new Error('حالة إتاحة الشركة غير صالحة.');
   const value=body.type==='default'?0:number(body.value,body.type==='percent'?1000:100000);
   if(body.type==='sale'&&value<=0)throw new Error('سعر البيع يجب أن يكون أكبر من صفر.');
-  return db.transaction(()=>{const r=rules();r[id]={type:body.type,value,enabled:body.enabled??r[id]?.enabled??true};setSetting('courier_pricing',JSON.stringify(r));invalidateQuotes();return r[id];})();
+  let wasPrice=null;
+  if(body.type==='sale'&&body.wasPrice!==undefined&&body.wasPrice!==null&&body.wasPrice!==''){
+    wasPrice=number(body.wasPrice,100000);
+    if(wasPrice<=0)throw new Error('السعر قبل الخصم يجب أن يكون أكبر من صفر.');
+  }
+  return db.transaction(()=>{const r=rules();const rule={type:body.type,value,enabled:body.enabled??r[id]?.enabled??true};if(wasPrice!=null)rule.wasPrice=wasPrice;r[id]=rule;setSetting('courier_pricing',JSON.stringify(r));invalidateQuotes();return r[id];})();
 }
 function applyPricing(couriers) {
   const s=getAllSettings(), configured=rules();
@@ -33,7 +55,12 @@ function applyPricing(couriers) {
     const cost=Number(c.rate);
     if (!Number.isFinite(cost) || cost<0) throw new Error('رد سعر شركة الشحن غير صالح.');
     const sale=rule.type==='sale'?rule.value:cost+(rule.type==='percent'?cost*rule.value/100:rule.value);
-    return {...c,basePriceSar:round(cost),priceSar:round(sale),pricingRule:rule,feePolicy};
+    const out={...c,basePriceSar:round(cost),priceSar:round(sale),pricingRule:rule,feePolicy};
+    // The struck-through "was" price comes from the Admin was-price, never
+    // from the Torod cost (basePriceSar): the cost can be below the sale
+    // price, which would otherwise hide the discount entirely.
+    if(rule.type==='sale'&&Number.isFinite(Number(rule.wasPrice))&&Number(rule.wasPrice)>round(sale))out.regularPriceSar=round(rule.wasPrice);
+    return out;
   });
   list.sort((a,b)=>s.default_sort==='fastest'?(a.days??99)-(b.days??99)||a.priceSar-b.priceSar:a.priceSar-b.priceSar);return list;
 }
@@ -49,4 +76,4 @@ function financials(q, invoice) {
   return {costSar:cost,saleSar:q.priceSar,feeSar:fee,profitSar:fee==null?null:round(q.priceSar-cost-fee),feeSource:source,network:network||'unknown',percent:rule?.percent??null,fixed:rule?.fixed??null,taxIncluded:policy.taxIncluded,taxPercent:policy.taxPercent};
 }
 function saveFinancials(orderId, f) { db.prepare('INSERT INTO shipment_financials(order_id,details) VALUES(?,?)').run(orderId,JSON.stringify(f)); }
-module.exports={round,rules,defaults,isEnabled,invalidateQuotes,fees,saveFees,saveRule,applyPricing,financials,saveFinancials};
+module.exports={round,rules,defaults,isEnabled,invalidateQuotes,fees,saveFees,saveRule,migrateSaleWasPrices,applyPricing,financials,saveFinancials};
