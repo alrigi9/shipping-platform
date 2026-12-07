@@ -12,3 +12,12 @@ body{line-height:1.65}button,a,input,select,textarea{-webkit-tap-highlight-color
 .admin-content .search-row{display:flex;flex-wrap:nowrap;align-items:center}.admin-content .search-row input{flex:1 1 250px;width:auto}.admin-content .search-row select{flex:0 1 240px;width:auto}.admin-content .search-row button{flex:0 0 auto}.admin-content [data-admin-panel=shipments]>.section-heading h3{font-size:28px;margin:0}@media(max-width:760px){.admin-content .search-row{flex-wrap:wrap}.admin-content .search-row input,.admin-content .search-row select{flex:1 1 100%;width:100%}.admin-content [data-admin-panel=shipments]>.section-heading h3{font-size:23px}}
 
 .promo-dismissed #promo-strip{display:none!important}
+/* Reserve the mobile navigation space once, after the privacy footer. */
+@media(max-width:760px){
+  body.customer-form-active:not(.admin-mode){padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+  body.customer-form-active:not(.admin-mode) main{padding-bottom:12px}
+  body.customer-form-active:not(.admin-mode) .shipment-workspace>.card{margin-bottom:0}
+  body.customer-form-active:not(.admin-mode) .analytics-privacy{margin:0 auto 8px}
+  body.customer-form-active:not(.admin-mode) #analyticsPrivacyMessage:empty{display:none}
+  body.customer-form-active:not(.admin-mode) .wizard-actions{bottom:calc(64px + env(safe-area-inset-bottom))}
+}
