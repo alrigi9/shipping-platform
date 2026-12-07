@@ -21,3 +21,11 @@ body{line-height:1.65}button,a,input,select,textarea{-webkit-tap-highlight-color
   body.customer-form-active:not(.admin-mode) #analyticsPrivacyMessage:empty{display:none}
   body.customer-form-active:not(.admin-mode) .wizard-actions{bottom:calc(64px + env(safe-area-inset-bottom))}
 }
+
+/* Make the courier-to-payment transition explicit and keep recovery compact. */
+.courier-select-hint{display:block;margin-top:10px;color:var(--brand,#0d7058);font-size:.9rem;font-weight:700}
+#paySection{scroll-margin-top:20px}
+.resume-notice{border-inline-start:4px solid #0d7058;background:#f1f8f5}
+.resume-notice h3{margin:0 0 8px}.resume-notice p{margin:0 0 12px}
+.resume-notice .order-actions{margin:0;align-items:center}.resume-notice a{padding:10px}
+.checkout-evidence{grid-column:1/-1;margin:0}

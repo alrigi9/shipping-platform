@@ -30,7 +30,24 @@
  async function notifications(){const r=await api('/api/account/notifications'),box=el('accountNotificationList');box.replaceChildren();for(const n of r.notifications){const card=item(box,n.title,shippingFormat.date(n.created_at));if(n.order_id)button(card,'عرض الطلب',()=>window.resumeShippingOrder(n.order_id));if(!n.read_at)button(card,'تمت القراءة',async()=>{await api('/api/account/notifications/'+n.id+'/read',{method:'POST',body:'{}'});await notifications();});}if(!r.notifications.length)box.textContent='لا توجد إشعارات جديدة.';}
  async function sessions(){const r=await api('/api/account/sessions'),box=el('accountSessionList');box.replaceChildren();for(const s of r.sessions){const card=item(box,s.current?'هذا الجهاز':'جلسة أخرى','آخر استخدام: '+shippingFormat.date(s.lastSeen)+' — تنتهي: '+shippingFormat.date(s.expiresAt));if(!s.current)button(card,'تسجيل خروج هذه الجلسة',async()=>{await api('/api/account/sessions/'+s.id,{method:'DELETE'});await sessions();});}}
  window.loadAccountPage=async()=>{try{const r=await api('/api/account');hide(el('accountGate'));show(el('accountContent'));el('accountName').value=r.profile.name;el('accountKind').value=r.profile.kind;el('accountPhone').textContent=r.profile.phone;el('teamEntry').classList.toggle('hidden',!r.staffRole);text(el('accountMessage'),'');const results=await Promise.allSettled([loadAddresses(),loadCarriers(),links(),notifications(),sessions()]);for(const r of results)if(r.status==='rejected')text(el('accountMessage'),r.reason.message,true);}catch(e){hide(el('accountContent'));show(el('accountGate'));text(el('accountMessage'),e.message,true);}};
- window.resumeShippingOrder=async id=>{const order=await api('/api/orders/'+encodeURIComponent(id));if(order.state!=='created'){history.replaceState(null,'',location.pathname+'#/orders?order='+encodeURIComponent(id));showView('shipments',{navigate:false});return;}adoptOrder(order);const r=await api('/api/couriers',{method:'POST',body:JSON.stringify({orderId:id})});state.couriers=r.couriers;showView('checkout',{load:false});renderCouriers();show(el('flowCard'));el('flowCard').scrollIntoView({behavior:'smooth'});};
+ let resumePending=false;
+ window.resumeShippingOrder=async id=>{
+  if(resumePending||courierRefreshPending||paymentStartPending||paymentSubmitting)return;
+  resumePending=true;
+  try{
+   const order=await api('/api/orders/'+encodeURIComponent(id));
+   if(order.state!=='created'){history.replaceState(null,'',location.pathname+'#/orders?order='+encodeURIComponent(id));showView('shipments',{navigate:false});return;}
+   resetFlow();adoptOrder(order);trackCheckout('resumed',{},id);
+   showView('checkout',{load:false});show(el('flowCard'));el('courierList').textContent='جاري تحديث أسعار طلبك…';
+   courierRefreshPending=true;
+   const r=await api('/api/couriers',{method:'POST',body:JSON.stringify({orderId:id})});
+   if(state.orderId!==id)return;
+   state.couriers=r.couriers;saveFlow();renderCouriers();
+   if(!r.couriers.length)throw new Error('لا توجد شركات متاحة حاليًا. حدّث الشركات أو تواصل مع الدعم.');
+   el('flowCard').scrollIntoView({behavior:'smooth'});
+  }catch(e){trackCheckout('checkout_error',{phase:'resume'},id);if(state.orderId===id)showError(el('flowError'),e.message);throw e;}
+  finally{resumePending=false;courierRefreshPending=false;}
+ };
  window.loadCheckoutPage=()=>{if(state.orderId)return window.resumeShippingOrder(state.orderId).catch(e=>{text(el('flowError'),e.message,true);show(el('flowCard'));});showView('form');};
  const receiveCity=setupCitySearch('receiveCity','receiveCitySearch','receiveCityResults',cityLabels),receiveDistrict=setupCitySearch('receiveDistrict','receiveDistrictSearch','receiveDistrictResults',districtLabels);wireMobile(el('receivePhone'));
  el('receiveCity').addEventListener('change',async()=>{const city=Number(el('receiveCity').value);receiveDistrict.waiting();fillOptions(el('receiveDistrict'),[],'اختر الحي');if(!city)return;receiveDistrict.loading();try{const r=await api('/api/districts?city_id='+city);if(Number(el('receiveCity').value)!==city)return;fillOptions(el('receiveDistrict'),r.data,'اختر الحي');receiveDistrict.set(r.data);}catch(e){receiveDistrict.failed();text(el('receiveMessage'),e.message,true);}});

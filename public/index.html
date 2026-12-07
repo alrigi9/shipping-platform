@@ -423,6 +423,7 @@
   </section>
   <!-- ============ Shipment form (primary flow) ============ -->
   <section id="view-form">
+    <section id="pendingOrderNotice" class="card resume-notice hidden" aria-label="استكمال طلب سابق"></section>
     <!-- Price calculator: check shipping prices without creating an order. -->
     <section id="priceCalculator" class="card quote-calculator" aria-labelledby="quoteTitle">
       <div class="quote-heading">
@@ -553,7 +554,7 @@
   <!-- ============ Courier / payment / waybill (used by the form flow) ============ -->
   <section id="flowCard" class="card hidden">
     <h2 style="margin-top:0">اختر شركة الشحن</h2>
-    <p class="small">مرتبة من الأرخص للأغلى — الأسعار النهائية بالريال السعودي.</p>
+    <p class="small">مرتبة من الأرخص للأغلى — الأسعار النهائية بالريال السعودي. اختر الشركة لعرض طريقة التسليم وخيارات الدفع.</p>
     <button type="button" class="secondary refresh-couriers" id="refreshCouriers">تحديث شركات الشحن</button>
     <div id="courierList"></div>
     <div id="paySection" class="hidden">
@@ -755,7 +756,7 @@
 </button>
 <dialog id="customerOtpDialog" aria-labelledby="customerOtpTitle"><form method="dialog"><button class="secondary otp-close" aria-label="إغلاق التحقق">×</button></form><h2 id="customerOtpTitle">تأكيد رقم الجوال</h2><p>نحتفظ بتسجيل دخولك على هذا الجهاز لمدة تصل إلى 90 يومًا لتقليل رسائل التحقق.</p><label for="customerOtpPhone">رقم الجوال</label><div class="phone-field"><span class="phone-prefix">+966</span><input id="customerOtpPhone" type="tel" inputmode="numeric" maxlength="9" placeholder="5xxxxxxxx" dir="ltr"></div><button id="customerOtpSend" class="primary">إرسال رمز التحقق</button><form id="customerOtpCodeBox" class="hidden" autocomplete="on"><label for="customerOtpCode">رمز التحقق</label><input id="customerOtpCode" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,8}" minlength="4" maxlength="8" enterkeyhint="done" autocapitalize="off" spellcheck="false" required dir="ltr" aria-describedby="customerOtpHint"><p id="customerOtpHint" class="hint">اضغط الرمز إذا ظهر فوق لوحة المفاتيح، أو انسخه من الرسالة والصقه هنا.</p><button id="customerOtpVerify" type="submit" class="primary">تأكيد ومتابعة</button></form><p id="customerOtpMessage" role="status"></p><div id="customerLogoutBox" class="hidden"><button id="customerLogout" class="secondary">تسجيل الخروج من هذا الجهاز</button><button id="customerLogoutAll" class="secondary">تسجيل الخروج من كل الأجهزة</button></div></dialog>
 <button id="analyticsPrivacy" type="button" class="view-link analytics-privacy hidden">خصوصية الزيارة</button><p id="analyticsPrivacyMessage" class="hint" role="status"></p>
-<dialog id="analyticsConsent" aria-labelledby="analyticsConsentTitle"><h3 id="analyticsConsentTitle">ساعدنا نحسّن تجربة الشحن</h3><p>بموافقتك نحلل الصفحات والمراحل والأخطاء بمعرّف عشوائي لهذا المتصفح. ويمكنك اختيار تسجيل مبسط للنقرات والتمرير والتنقل بين الحقول؛ لا نسجل نصوص الصفحة أو بيانات الحقول أو المحادثات أو الدفع ورموز التحقق.</p><p class="hint">تُحفظ الزيارات 30 يومًا، وأحداث التفاعل 7 أيام داخل المنصة. يمكنك تغيير اختيارك وحذف سجل هذا المتصفح من «خصوصية الزيارة».</p><div class="analytics-consent-actions"><button type="button" class="secondary" data-analytics-consent="none">بدون تتبع</button><button type="button" class="secondary" data-analytics-consent="basic">إحصاءات الزيارة فقط</button><button type="button" class="secondary" data-analytics-consent="replay">إحصاءات وتسجيل التفاعل</button></div><button type="button" class="view-link" id="analyticsDelete">إيقاف التتبع وحذف سجل هذا المتصفح</button></dialog>
+<dialog id="analyticsConsent" aria-labelledby="analyticsConsentTitle"><h3 id="analyticsConsentTitle">ساعدنا نحسّن تجربة الشحن</h3><p>بموافقتك نحلل الصفحات والمراحل والأخطاء بمعرّف عشوائي لهذا المتصفح. ويمكنك اختيار تسجيل مبسط للنقرات والتمرير والتنقل بين الحقول؛ لا نسجل نصوص الصفحة أو بيانات الحقول أو المحادثات أو الدفع ورموز التحقق.</p><p class="hint">تُحفظ الزيارات 30 يومًا، وأحداث التفاعل 7 أيام داخل المنصة. يمكنك تغيير اختيارك وحذف سجل هذا المتصفح من «خصوصية الزيارة».</p><p>بشكل مستقل عن إحصاءات الزيارة، نحفظ حالة طلبك وخطوات إكماله لمساعدتك على الاستكمال وحل الأخطاء، دون بيانات البطاقة أو محتوى الحقول.</p><div class="analytics-consent-actions"><button type="button" class="secondary" data-analytics-consent="none">بدون تتبع</button><button type="button" class="secondary" data-analytics-consent="basic">إحصاءات الزيارة فقط</button><button type="button" class="secondary" data-analytics-consent="replay">إحصاءات وتسجيل التفاعل</button></div><button type="button" class="view-link" id="analyticsDelete">إيقاف التتبع وحذف سجل هذا المتصفح</button></dialog>
 <script src="/analytics-schema.js"></script>
 <script src="/format.js"></script>
 <script src="/apple-pay.js"></script>

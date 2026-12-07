@@ -1,7 +1,7 @@
 'use strict';
 const orderLabels={order_creating:'جاري تجهيز الطلب',order_creation_failed:'فشل تجهيز الطلب',order_creation_unknown:'نتيجة التجهيز غير مؤكدة',order_review:'تجهيز يحتاج مراجعة',created:'بانتظار اختيار الشركة والدفع',payment_creating:'جاري إنشاء فاتورة الدفع',awaiting_payment:'بانتظار الدفع',payment_failed:'فشلت محاولة الدفع',payment_expired:'انتهت فاتورة الدفع',payment_review:'الدفع يحتاج مراجعة',paid:'تم الدفع — بانتظار إصدار الشحنة',shipping:'جاري إصدار الشحنة',shipping_failed:'تم الدفع وتعذر إصدار الشحنة',shipping_unknown:'تم الدفع — إصدار الشحنة غير مؤكد',shipping_price_changed:'تم الدفع — تغيرت تكلفة الشحن',shipped:'تم إصدار الشحنة',cancellation_pending:'الإلغاء قيد التحقق',cancelled:'الطلب ملغى',refund_requested:'طلب استرداد / إلغاء',refund_processing:'الاسترداد قيد المعالجة',refund_unknown:'نتيجة الاسترداد غير مؤكدة',partially_refunded:'استرداد جزئي',refunded:'تم الاسترداد'};
 const payLabels={unpaid:'غير مدفوع',pending:'قيد الانتظار',initiated:'بانتظار إكمال الدفع',paid:'مدفوع',captured:'تم التحصيل',failed:'فشل',expired:'منتهي',canceled:'ملغى',voided:'أُلغي الحجز',authorized:'محجوز ولم يُحصّل',verified:'تم التحقق دون تحصيل',review:'يحتاج مراجعة',mismatch:'عدم تطابق مبلغ / عملة',duplicate_paid:'أكثر من عملية ناجحة',refunded:'مسترد',partially_refunded:'مسترد جزئيًا',creating:'جاري الإنشاء',unknown:'نتيجة غير مؤكدة',rejected:'رفض مؤكد',processing:'جاري المعالجة',completed:'مكتمل'};
-const eventLabels={...orderLabels,invoice_created:'أُنشئت فاتورة',invoice_status:'تحديث الفاتورة',payment_intent_created:'أُنشئت جلسة دفع مضمّنة',payment_attached:'رُبطت عملية الدفع',payment_status:'تحديث عملية ميسر',payment_summary:'تحديث حالة الدفع',shipping_error:'تعذر إصدار الشحنة',shipment_status:'تحديث حالة النقل',order_creation_error:'تعذر تجهيز الطلب',payment_creation_error:'تعذر إنشاء الفاتورة',sync_error:'تعذر تحديث الحالة',shipping_quote_error:'تعذر تأكيد تكلفة الشحن',shipping_price_changed:'تغيرت تكلفة الشحن',shipping_cost_confirmed:'اعتماد تكلفة الشحن',cancellation_requested:'سُجل طلب إلغاء',cancellation_error:'تعذر تأكيد الإلغاء',refund_completed:'تأكد الاسترداد',refund_error:'تعذر تأكيد الاسترداد',shipment_cancellation_requested:'طلب إلغاء لدى الناقل',post_shipment_payment:'تغيير الدفع بعد الإصدار'};
+const eventLabels={...orderLabels,checkout_quotes_ready:'جُلبت عروض الشحن',checkout_quotes_viewed:'ظهرت خيارات الشركات',checkout_courier_selected:'اختار شركة شحن',checkout_payment_clicked:'ضغط زر الدفع',checkout_card_ready:'ظهر نموذج البطاقة',checkout_checkout_error:'تعذر إكمال خطوة في الواجهة',checkout_resumed:'استكمل الطلب',invoice_created:'أُنشئت فاتورة',invoice_status:'تحديث الفاتورة',payment_intent_created:'أُنشئت جلسة دفع مضمّنة',payment_attached:'رُبطت عملية الدفع',payment_status:'تحديث عملية ميسر',payment_summary:'تحديث حالة الدفع',shipping_error:'تعذر إصدار الشحنة',shipment_status:'تحديث حالة النقل',order_creation_error:'تعذر تجهيز الطلب',payment_creation_error:'تعذر إنشاء الفاتورة',sync_error:'تعذر تحديث الحالة',shipping_quote_error:'تعذر تأكيد تكلفة الشحن',shipping_price_changed:'تغيرت تكلفة الشحن',shipping_cost_confirmed:'اعتماد تكلفة الشحن',cancellation_requested:'سُجل طلب إلغاء',cancellation_error:'تعذر تأكيد الإلغاء',refund_completed:'تأكد الاسترداد',refund_error:'تعذر تأكيد الاسترداد',shipment_cancellation_requested:'طلب إلغاء لدى الناقل',post_shipment_payment:'تغيير الدفع بعد الإصدار'};
 const shippingLabels={funding_wait:'بانتظار توفر خدمة الإصدار — لا تدفع مجددًا',not_created:'لم تصدر',issuing:'جاري الإصدار',issued:'صدرت',failed:'فشل الإصدار',unknown:'الإصدار غير مؤكد',unexpected:'إصدار غير متوقع يحتاج مراجعة',price_changed:'تغيرت التكلفة'};
 const customerAmount=value=>value==null?'—':Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
 function customerTrackingStatus(value){
@@ -39,7 +39,7 @@ function renderOrderHistory(parent,events){
   const hint=document.createElement('p');hint.className='small';hint.textContent='الأحدث أولًا — التوقيت المحلي للسعودية. هذه أحداث سابقة؛ الحالة الحالية معروضة أعلى الطلب.';section.append(hint);
   const list=document.createElement('ol');list.className='order-timeline';section.append(list);parent.append(section);
   if(!events.length){const empty=document.createElement('p');empty.className='small';empty.textContent='لا توجد أحداث مسجلة بعد.';section.append(empty);return;}
-  const labels={status:'الحالة',paymentId:'رقم عملية ميسر',invoiceId:'رقم فاتورة ميسر',requestId:'مرجع الطلب',attemptId:'مرجع المحاولة',shipmentId:'رقم شحنة الناقل',trackingId:'رقم التتبع',localShipmentId:'رقم الشحنة في المنصة',amountSar:'المبلغ بالريال',refundedSar:'المبلغ المسترد بالريال',reason:'السبب',message:'الرسالة الأصلية',previousCost:'التكلفة السابقة',newCost:'التكلفة الجديدة',previousInvoiceId:'الفاتورة السابقة'};
+  const labels={carrier:'الشركة',courierId:'معرف الشركة',method:'طريقة الدفع',phase:'الخطوة',count:'عدد العروض',status:'الحالة',paymentId:'رقم عملية ميسر',invoiceId:'رقم فاتورة ميسر',requestId:'مرجع الطلب',attemptId:'مرجع المحاولة',shipmentId:'رقم شحنة الناقل',trackingId:'رقم التتبع',localShipmentId:'رقم الشحنة في المنصة',amountSar:'المبلغ بالريال',refundedSar:'المبلغ المسترد بالريال',reason:'السبب',message:'الرسالة الأصلية',previousCost:'التكلفة السابقة',newCost:'التكلفة الجديدة',previousInvoiceId:'الفاتورة السابقة'};
   const actors={admin:'الإدارة',customer:'العميل',worker:'المتابعة الآلية',webhook:'إشعار المزود',system:'النظام'};
   let shown=0;
   function addPage(){
@@ -49,7 +49,8 @@ function renderOrderHistory(parent,events){
       const time=document.createElement('span');time.className='order-event-time';time.dir='ltr';time.textContent=shippingFormat.date(event.created_at);head.append(title,time);li.append(head);
       const error=event.type.endsWith('_error'),success=['paid','shipped','refund_completed','refunded'].includes(event.type);li.dataset.tone=error?'warning':success?'success':'neutral';
       const description=document.createElement('p');description.className='order-event-description';
-      if(error)description.textContent=orderErrorSummary(detail.message);
+      if(event.type==='checkout_checkout_error')description.textContent='تعذر إكمال '+({quotes:'عرض الشركات',payment:'فتح أو متابعة الدفع',resume:'استكمال الطلب'}[detail.phase]||'الخطوة')+'. راجع الحالة الحالية قبل إعادة المحاولة.';
+      else if(error)description.textContent=orderErrorSummary(detail.message);
       else if(event.type==='refund_completed')description.textContent=detail.amountSar!=null?'تأكد استرداد '+money(detail.amountSar)+' ريال لدى بوابة الدفع.':'تأكد الاسترداد لدى بوابة الدفع.';
       else if(event.type==='post_shipment_payment')description.textContent='تغيرت حالة الدفع بعد إصدار الشحنة. استرداد المبلغ لا يعني إلغاء الشحنة لدى الناقل.';
       else if(detail.status)description.textContent='الحالة المسجلة: '+(payLabels[detail.status]||detail.status);
@@ -93,6 +94,16 @@ function orderCard(order,isAdmin=false){
   if(isAdmin){
   grid.classList.add('order-overview');
   dataItem(grid,'حالة الطلب',orderLabels[order.state]||order.state);
+  const progress=order.checkoutProgress;
+  if(progress){
+    dataItem(grid,'آخر خطوة مسجّلة',progress.label);
+    dataItem(grid,'وقت الخطوة',progress.at?shippingFormat.date(progress.at):'غير مسجّل للطلبات السابقة');
+    dataItem(grid,'الشركة التي اختارها العميل',progress.carrier||'لم يُسجّل اختيار');
+    dataItem(grid,'ضغط زر الدفع',progress.paymentClickedAt?shippingFormat.date(progress.paymentClickedAt):'لم يُسجّل');
+    dataItem(grid,'محاولات الدفع المنشأة',progress.paymentAttempts);
+    dataItem(grid,'عروض الشحن',progress.quoteCount);
+    const note=document.createElement('p');note.className='small checkout-evidence';note.textContent='خطوات الواجهة تصف التفاعل المسجّل فقط؛ لا تثبت إتمام الدفع أو سبب مغادرة العميل. قد لا تصل عند انقطاع الاتصال.';grid.append(note);
+  }
   dataItem(grid,'الدفع',payLabels[info.paymentState]||info.paymentState);dataItem(grid,'إصدار الشحنة',shippingLabels[info.shippingState]||info.shippingState);
   dataItem(grid,'شركة الشحن',order.selected?.name);dataItem(grid,'حالة النقل',info.trackingStatus?customerTrackingStatus(info.trackingStatus):'—');
   dataItem(grid,'آخر تحديث',shippingFormat.date(info.lastSync));
@@ -127,6 +138,13 @@ function orderCard(order,isAdmin=false){
   }
   const actions=document.createElement('div');actions.className='order-actions';if(isAdmin)card.insertBefore(actions,grid.nextSibling);else card.appendChild(actions);
   const prefix=isAdmin?'/api/admin/orders/':'/api/orders/',refresh=isAdmin?()=>window.refreshAdminOrder?window.refreshAdminOrder(order.id):loadAllAdminOrders():renderCustomerOrders;
+  if(isAdmin&&['created','awaiting_payment','payment_failed','payment_expired'].includes(order.state)){
+    action(actions,'نسخ رابط استكمال الطلب',async()=>{
+      const link=location.origin+'/#/orders?order='+encodeURIComponent(order.id);
+      try{await navigator.clipboard.writeText(link);}catch{orderReference(card,'رابط الاستكمال',link);}
+      const note=document.createElement('p');note.className='small';note.setAttribute('role','status');note.textContent='رابط الاستكمال مخصص لصاحب الطلب؛ يفتحه من جلسته الأصلية أو بعد تسجيل الدخول بحسابه. لم يتم إرساله تلقائيًا.';actions.after(note);
+    });
+  }
   action(actions,isAdmin?'تحديث الحالة من المزود':'تحديث حالة الطلب',async()=>{await (isAdmin?adminApi:api)(prefix+encodeURIComponent(order.id)+'/sync',{method:'POST',body:'{}'});await refresh();});
   if(info.actions.canShip)action(actions,'إصدار / إعادة محاولة الشحنة بدون دفع جديد',async()=>{
     if(isAdmin)await adminApi(prefix+encodeURIComponent(order.id)+'/ship',{method:'POST',body:'{}'});
@@ -159,7 +177,7 @@ function orderCard(order,isAdmin=false){
   return card;
 }
 let customerOrdersPage=1;
-async function renderCustomerOrders(){const box=document.getElementById('shipmentsList'),opened=new Set([...box.querySelectorAll('.order-card[open]')].map(e=>e.dataset.orderId));try{const selected=(new URLSearchParams(location.hash.split('?')[1]||'').get('order')||new URLSearchParams(location.search).get('order'));if(selected){const order=await api('/api/orders/'+encodeURIComponent(selected));const card=orderCard(order);card.open=true;box.replaceChildren(card);return;}const r=await api('/api/orders?page='+customerOrdersPage+'&search='+encodeURIComponent(document.getElementById('customerOrderQuery').value)+'&status='+encodeURIComponent(document.getElementById('customerOrderStatus').value));box.replaceChildren();if(!r.orders.length){box.replaceChildren();const empty=document.createElement('div');empty.className='empty-state';const title=document.createElement('h3');title.textContent='لا توجد شحنات مطابقة';const note=document.createElement('p');note.textContent='ابدأ شحنة جديدة، أو عدّل البحث لعرض طلباتك.';const link=document.createElement('a');link.href='#/new';link.className='primary';link.textContent='إنشاء شحنة';empty.append(title,note,link);box.append(empty);return;}for(const o of r.orders){const card=orderCard(o);card.open=opened.has(o.id)||(new URLSearchParams(location.hash.split('?')[1]||'').get('order')||new URLSearchParams(location.search).get('order'))===o.id;box.appendChild(card);}const pager=document.createElement('div');pager.className='pagination';action(pager,'السابق',async()=>{customerOrdersPage--;await renderCustomerOrders();}).disabled=r.page<=1;const label=document.createElement('span');label.textContent='صفحة '+r.page+' — '+r.total+' طلب';pager.appendChild(label);action(pager,'التالي',async()=>{customerOrdersPage++;await renderCustomerOrders();}).disabled=r.page*50>=r.total;box.appendChild(pager);}catch(e){box.textContent=e.message;}}
+async function renderCustomerOrders(){const box=document.getElementById('shipmentsList'),opened=new Set([...box.querySelectorAll('.order-card[open]')].map(e=>e.dataset.orderId));try{const selected=(new URLSearchParams(location.hash.split('?')[1]||'').get('order')||new URLSearchParams(location.search).get('order'));if(selected){const order=await api('/api/orders/'+encodeURIComponent(selected));const card=orderCard(order);card.open=true;box.replaceChildren(card);return;}const r=await api('/api/orders?page='+customerOrdersPage+'&search='+encodeURIComponent(document.getElementById('customerOrderQuery').value)+'&status='+encodeURIComponent(document.getElementById('customerOrderStatus').value));box.replaceChildren();if(!r.orders.length){box.replaceChildren();const empty=document.createElement('div');empty.className='empty-state';const title=document.createElement('h3');title.textContent='لا توجد شحنات مطابقة';const note=document.createElement('p');note.textContent='ابدأ شحنة جديدة، أو عدّل البحث لعرض طلباتك.';const link=document.createElement('a');link.href='#/new';link.className='primary';link.textContent='إنشاء شحنة';empty.append(title,note,link);box.append(empty);return;}for(const o of r.orders){const card=orderCard(o);card.open=opened.has(o.id)||(new URLSearchParams(location.hash.split('?')[1]||'').get('order')||new URLSearchParams(location.search).get('order'))===o.id;box.appendChild(card);}const pager=document.createElement('div');pager.className='pagination';action(pager,'السابق',async()=>{customerOrdersPage--;await renderCustomerOrders();}).disabled=r.page<=1;const label=document.createElement('span');label.textContent='صفحة '+r.page+' — '+r.total+' طلب';pager.appendChild(label);action(pager,'التالي',async()=>{customerOrdersPage++;await renderCustomerOrders();}).disabled=r.page*50>=r.total;box.appendChild(pager);}catch(e){box.textContent=e.message;const hint=document.createElement('p');hint.textContent='إذا وصلك رابط استكمال، سجّل الدخول بحساب صاحب الطلب أو افتحه في المتصفح الذي أنشأت منه الطلب.';box.append(hint);action(box,'تسجيل الدخول',()=>window.openCustomerLogin());}}
 let allOrdersPage=1;
 async function loadAllAdminOrders(){
   const box=document.getElementById('allOrdersList'),opened=new Set([...box.querySelectorAll('.order-card[open]')].map(e=>e.dataset.orderId));
@@ -181,3 +199,27 @@ document.addEventListener('admin-loaded',adminTask(async()=>{const results=await
 window.addEventListener('focus',()=>{if(!document.getElementById('view-shipments').classList.contains('hidden'))renderCustomerOrders();});
 
 document.getElementById('customerOrderSearch').addEventListener('submit',e=>{e.preventDefault();customerOrdersPage=1;history.replaceState(null,'',location.pathname+'#/orders');renderCustomerOrders();});
+
+// Discover saved server orders, including after a tab is closed. No addresses in localStorage.
+let pendingNoticeRequest=0;
+async function refreshPendingNotice(){
+  const ticket=++pendingNoticeRequest,box=document.getElementById('pendingOrderNotice');
+  box.replaceChildren();hide(box);
+  if(location.hash.startsWith('#/admin')||window.paymentReturnActive)return;
+  try{
+    await sessionReady;
+    const r=await api('/api/orders?status=payment');
+    if(ticket!==pendingNoticeRequest)return;
+    const order=r.orders.find(o=>!o.recipientOnly&&!o.lifecycle?.cancelRequested&&(o.state==='created'||o.lifecycle?.actions?.canPay||o.lifecycle?.actions?.canRenew));
+    if(!order)return;
+    const title=document.createElement('h3');title.textContent='عندك طلب غير مكتمل';
+    const note=document.createElement('p');note.textContent='طلب '+(order.orderNumber||order.id)+' محفوظ. '+(order.state==='created'?'كمّله بدون إعادة البيانات؛ نحدّث أسعار الشحن قبل اختيار الشركة.':'راجع حالة الدفع وأكمل الطلب من تفاصيله.');
+    const actions=document.createElement('div');actions.className='order-actions';
+    box.append(title,note,actions);
+    action(actions,'كمّل طلبك',async()=>{await window.resumeShippingOrder(order.id);hide(box);}).className='primary';
+    const link=document.createElement('a');link.href='#/orders';link.textContent='عرض جميع طلباتي';actions.append(link);show(box);
+  }catch{ /* The form remains usable if discovery is unavailable. */ }
+}
+document.addEventListener('DOMContentLoaded',refreshPendingNotice,{once:true});
+document.addEventListener('customer-session',()=>{refreshPendingNotice();if(!document.getElementById('view-shipments').classList.contains('hidden'))renderCustomerOrders();});
+document.addEventListener('customer-view',e=>{if(e.detail?.name==='form')refreshPendingNotice();});

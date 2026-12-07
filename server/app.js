@@ -302,6 +302,7 @@ app.get('*', require('./public-page').send);
 
 // ---------- error handler ----------
 app.use((err, req, res, next) => {
+  if(req.checkoutProgress){try{require('./checkout-progress').record(req.checkoutProgress.id,'checkout_error',{phase:req.checkoutProgress.phase},'system');}catch{ /* Preserve the original API error. */ }}
   // eslint-disable-next-line no-console
   console.error('[error]',require('./security').redact(err.message));
   const message = !req.path.startsWith('/api/admin') && /torod|طرود|https?:\/\//i.test(errMsg(err)) ? 'تعذر إكمال الطلب لدى مزود الشحن. حاول لاحقًا أو تواصل مع إدارة المنصة.' : require('./security').redact(errMsg(err));

@@ -31,7 +31,7 @@ function publicRoutes(app,asyncH){
 }
 function adminRoutes(app,asyncH){
   const order=id=>{const row=life.rowFor(String(id));if(!row){const e=new Error('الطلب غير موجود.');e.status=404;throw e;}return row;};
-  const view=row=>({id:row.id,orderNumber:life.number(row),state:row.state,createdAt:row.created_at,order:JSON.parse(row.details),selected:JSON.parse(row.selected_quote||'null'),...life.details(row,{admin:true})});
+  const view=row=>({id:row.id,orderNumber:life.number(row),state:row.state,createdAt:row.created_at,order:JSON.parse(row.details),selected:JSON.parse(row.selected_quote||'null'),...life.details(row,{admin:true}),checkoutProgress:require('./checkout-progress').summary(row)});
   app.get('/api/admin/orders',(req,res)=>{
     const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),search='%'+String(req.query.search||'').slice(0,100)+'%',status=String(req.query.state||'');
     const group=status.startsWith('group:')?statusGroups.find(g=>g.id===status.slice(6)):null;
