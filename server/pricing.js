@@ -12,17 +12,27 @@ function defaults() { const s=getAllSettings();return {type:s.margin_type||'perc
 function isEnabled(c) { return rules()[String(c?.partnerId??c?.id)]?.enabled===true; }
 function invalidateQuotes() { db.prepare("UPDATE customer_orders SET quote_expires=0 WHERE state='created' AND selected_quote IS NULL").run(); quoteCache.clear(); }
 const LEGACY_SALE_WAS_PRICE = 21;
+// RedBox (partner 69) is the exception: the owner confirmed its
+// pre-discount price was 16.99, lowered to 13.99 with the offer
+// (2026-12-07), so its was-price is 16.99, not 21.
 // One-time backfill for sale rules created before the was-price field
 // existed. Their pre-discount list price was 21 SAR (confirmed by the
 // owner: the price was 21 before he set it to 16.99). Runs at server boot.
 // Rules saved afterwards without a was price keep none, so a wrong
 // strikethrough is never invented for a new rule.
+const LEGACY_SALE_WAS_PRICE_BY_PARTNER = { '69': 16.99 };
 function migrateSaleWasPrices() {
   const r = rules();
   let changed = false;
   for (const id of Object.keys(r)) {
     const rule = r[id];
-    if (rule && rule.type === 'sale' && rule.wasPrice === undefined) { rule.wasPrice = LEGACY_SALE_WAS_PRICE; changed = true; }
+    if (!rule || rule.type !== 'sale') continue;
+    const was = LEGACY_SALE_WAS_PRICE_BY_PARTNER[String(id)] ?? LEGACY_SALE_WAS_PRICE;
+    if (rule.wasPrice === undefined) { rule.wasPrice = was; changed = true; }
+    // Correct the first seed, which gave RedBox 21 as well: no was-price
+    // ever came from the owner (the Admin field did not exist yet), so a
+    // RedBox was-price of 21 can only be that seed — fix it to 16.99.
+    else if (String(id) === '69' && Number(rule.wasPrice) === LEGACY_SALE_WAS_PRICE) { rule.wasPrice = was; changed = true; }
   }
   if (changed) setSetting('courier_pricing', JSON.stringify(r));
   return changed;
