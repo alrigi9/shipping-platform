@@ -71,6 +71,11 @@ test('homepage shows the price calculator box above the shipment form', async ()
   assert.match(script, /\/api\/quote\?from=/);
   assert.match(script, /setupCitySearch\('quoteFromSelect','quoteFromSearch'/);
   assert.match(script, /setupCitySearch\('quoteToSelect','quoteToSearch'/);
+  // Discount display reads the Admin was-price, and a failed quote retries
+  // once and then points at the form below.
+  assert.match(script, /regularPriceSar/);
+  assert.match(script, /جارٍ إعادة المحاولة/);
+  assert.match(script, /أو أكمل النموذج بالأسفل وسيظهر لك السعر الدقيق لمسارك/);
 });
 test('public price quote uses existing pickups and Admin sale prices, cheapest first', async () => {
   const torod = require('../server/torod'), pricing = require('../server/pricing');
@@ -110,6 +115,51 @@ test('public price quote uses existing pickups and Admin sale prices, cheapest f
     torod.quoteWithoutOrder = original.quoteWithoutOrder;
     pricing.saveRule('7', { type: 'default', value: 0, enabled: true });
     pricing.saveRule('9', { type: 'default', value: 0, enabled: false });
+  }
+});
+test('public price quote returns the was-price and serves a stale quote when the provider fails', async () => {
+  const torod = require('../server/torod'), pricing = require('../server/pricing'), quoteCache = require('../server/quote-cache');
+  const original = { warehouseForCity: torod.warehouseForCity, getCities: torod.getCities, quoteWithoutOrder: torod.quoteWithoutOrder };
+  pricing.saveRule('7', { type: 'sale', value: 16.99, wasPrice: 21, enabled: true });
+  pricing.saveRule('9', { type: 'default', value: 0, enabled: true });
+  torod.warehouseForCity = async () => ({ warehouse: 'WH-RUH', city: { id: 3, name: 'الرياض' } });
+  torod.getCities = async () => [{ id: 3, name: 'الرياض', name_en: 'Riyadh' }, { id: 2108, name: 'جدة', name_en: 'Jeddah' }];
+  torod.quoteWithoutOrder = async () => [
+    { id: 7, partnerId: 7, name: 'SMSA', rate: 14.95, days: 2, deliveryTime: '2 days' },
+    { id: 9, partnerId: 9, name: 'J&T', rate: 21, days: 3, deliveryTime: '3 days' },
+  ];
+  quoteCache.clear();
+  try {
+    const first = await (await request('/api/quote?from=3&to=2108&weight=1')).json();
+    assert.equal(first.carriers[0].name, 'SMSA');
+    assert.equal(first.carriers[0].priceSar, 16.99);
+    assert.equal(first.carriers[0].regularPriceSar, 21);
+    assert.equal(first.stale, undefined);
+    // Provider failure on a route that quoted before serves the stale quote.
+    torod.quoteWithoutOrder = async () => { throw new Error('Torod unavailable'); };
+    const stale = await (await request('/api/quote?from=3&to=2108&weight=1')).json();
+    assert.equal(stale.stale, true);
+    assert.equal(stale.quotedAt, first.quotedAt);
+    assert.equal(stale.carriers[0].priceSar, 16.99);
+    assert.equal(stale.carriers[0].regularPriceSar, 21);
+    // A route with no cached quote still errors; errors are never cached.
+    const missing = await request('/api/quote?from=3&to=2108&weight=2');
+    assert.equal(missing.status, 400);
+    assert.match((await missing.json()).error, /تعذر إكمال الطلب لدى مزود الشحن/);
+    // After the TTL expires the stale quote is gone and the failure surfaces.
+    const realNow = Date.now;
+    Date.now = () => realNow() + 6 * 60 * 1000;
+    try {
+      const expired = await request('/api/quote?from=3&to=2108&weight=1');
+      assert.equal(expired.status, 400);
+    } finally { Date.now = realNow; }
+  } finally {
+    torod.warehouseForCity = original.warehouseForCity;
+    torod.getCities = original.getCities;
+    torod.quoteWithoutOrder = original.quoteWithoutOrder;
+    pricing.saveRule('7', { type: 'default', value: 0, enabled: true });
+    pricing.saveRule('9', { type: 'default', value: 0, enabled: false });
+    quoteCache.clear();
   }
 });
 test('public price quote rejects bad input and a departure city without a pickup', async () => {

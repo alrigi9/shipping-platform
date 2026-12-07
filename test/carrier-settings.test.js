@@ -36,6 +36,46 @@ test('saved pricing remains visible during provider failure and new catalog entr
  torod.allCouriers=async()=>[{id:1,name:'Renamed'},{id:3,name:'Brand new'}];const fresh=await (await req('/api/admin/couriers?refresh=1')).json();assert.equal(fresh.couriers.find(c=>c.id==='1').name,'Renamed');assert.equal(fresh.rules['3'],undefined);assert.equal(policy.isAllowedCarrier({id:3}),false);assert.ok(fresh.couriers.some(c=>c.id==='2'&&c.missingFromCatalog));
  }finally{torod.allCouriers=original;}
 });
+test('sale rules store an optional was-price and applyPricing exposes it only above the sale price',async()=>{
+ const saved=await (await req('/api/admin/couriers/90/pricing',{type:'sale',value:16.99,wasPrice:21,enabled:true})).json();
+ assert.deepEqual(saved.rule,{type:'sale',value:16.99,wasPrice:21,enabled:true});
+ const priced=pricing.applyPricing([{partnerId:90,rate:14.95}])[0];
+ assert.equal(priced.priceSar,16.99);assert.equal(priced.basePriceSar,14.95);assert.equal(priced.regularPriceSar,21);
+ // A was-price at or below the sale price never surfaces as a discount.
+ await req('/api/admin/couriers/91/pricing',{type:'sale',value:16.99,wasPrice:16.99,enabled:true});
+ assert.equal(pricing.applyPricing([{partnerId:91,rate:14.95}])[0].regularPriceSar,undefined);
+ // Invalid was-prices are rejected; switching away from sale drops it.
+ assert.equal((await req('/api/admin/couriers/92/pricing',{type:'sale',value:16.99,wasPrice:0,enabled:true})).status,400);
+ assert.equal((await req('/api/admin/couriers/92/pricing',{type:'sale',value:16.99,wasPrice:-5,enabled:true})).status,400);
+ const fixed=await (await req('/api/admin/couriers/90/pricing',{type:'fixed',value:2,wasPrice:21,enabled:true})).json();
+ assert.equal(fixed.rule.wasPrice,undefined);
+ assert.equal(pricing.applyPricing([{partnerId:90,rate:14.95}])[0].regularPriceSar,undefined);
+});
+test('legacy sale rules are seeded with the pre-discount price 21, once',()=>{
+ // Rules written before the was-price field existed carry no wasPrice key.
+ setSetting('courier_pricing', JSON.stringify({...pricing.rules(),'93':{type:'sale',value:16.99,enabled:true},'94':{type:'sale',value:16.99,wasPrice:25,enabled:true},'95':{type:'fixed',value:2,enabled:true}}));
+ assert.equal(pricing.migrateSaleWasPrices(),true);
+ assert.equal(pricing.rules()['93'].wasPrice,21);
+ assert.equal(pricing.rules()['94'].wasPrice,25);
+ assert.equal(pricing.rules()['95'].wasPrice,undefined);
+ assert.equal(pricing.migrateSaleWasPrices(),false);
+ assert.equal(pricing.applyPricing([{partnerId:93,rate:14.95}])[0].regularPriceSar,21);
+});
+test('RedBox seeds and corrects to its own pre-discount price 16.99, not 21',()=>{
+ // Owner: RedBox was 16.99 before he lowered it to 13.99 with the offer.
+ setSetting('courier_pricing', JSON.stringify({...pricing.rules(),'69':{type:'sale',value:13.99,enabled:true}}));
+ assert.equal(pricing.migrateSaleWasPrices(),true);
+ assert.equal(pricing.rules()['69'].wasPrice,16.99);
+ assert.equal(pricing.applyPricing([{partnerId:69,rate:10.35}])[0].regularPriceSar,16.99);
+ // The first seed wrongly gave RedBox 21 — correct it, but never touch
+ // a was-price the owner set himself.
+ setSetting('courier_pricing', JSON.stringify({...pricing.rules(),'69':{type:'sale',value:13.99,wasPrice:21,enabled:true}}));
+ assert.equal(pricing.migrateSaleWasPrices(),true);
+ assert.equal(pricing.rules()['69'].wasPrice,16.99);
+ setSetting('courier_pricing', JSON.stringify({...pricing.rules(),'69':{type:'sale',value:13.99,wasPrice:18,enabled:true}}));
+ assert.equal(pricing.migrateSaleWasPrices(),false);
+ assert.equal(pricing.rules()['69'].wasPrice,18);
+});
 test('pickup address pagination deduplicates overlaps and terminates on a repeated page',async()=>{
  const original=global.fetch;let pages=0;process.env.TOROD_CLIENT_ID='fixture';process.env.TOROD_CLIENT_SECRET='fixture';
  global.fetch=async url=>{const u=new URL(url);if(u.pathname.endsWith('/token'))return Response.json({data:{bearer_token:'fixture'}});assert.match(u.pathname,/address\/list$/);pages++;const page=Number(u.searchParams.get('page'));return Response.json({data:Array.from({length:10},(_,i)=>({warehouse:'WH'+(page===1?i:i+5),warehouse_name:'Test pickup',city:'Test city'}))});};
