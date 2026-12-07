@@ -82,7 +82,7 @@ document.getElementById('feesForm').addEventListener('submit',adminTask(async()=
 function renderCourierPricing(){
   const box=document.getElementById('courierPricingRows');box.replaceChildren();
   const fallback=adminState.defaults||{type:'percent',value:0};
-  const describe=rule=>rule.type==='sale'?`سعر بيع ثابت ${money(rule.value)} ريال`:rule.type==='fixed'?`تكلفة طرود + ${money(rule.value)} ريال`:`تكلفة طرود + ${money(rule.value)}%`;
+  const describe=rule=>rule.type==='sale'?`سعر بيع ثابت ${money(rule.value)} ريال`+(rule.wasPrice!=null?` (قبل الخصم ${money(rule.wasPrice)} ريال)`:''):rule.type==='fixed'?`تكلفة طرود + ${money(rule.value)} ريال`:`تكلفة طرود + ${money(rule.value)}%`;
   for(const c of adminState.couriers){
     const id=String(c.id),rule=adminState.rules[id],rate=adminState.rates.get(id),card=document.createElement('article');card.className='courier-setting';card.dataset.courierId=id;
     const title=document.createElement('h4');title.textContent=c.name;card.append(title);
@@ -92,15 +92,17 @@ function renderCourierPricing(){
     const fields=document.createElement('div');fields.className='courier-fields';
     const method=document.createElement('label');method.textContent='طريقة البيع';const select=document.createElement('select');select.setAttribute('aria-label','طريقة تسعير '+c.name);
     for(const [value,label] of [['default','التسعير الافتراضي'],['percent','زيادة بنسبة %'],['fixed','زيادة بمبلغ ريال'],['sale','سعر بيع ثابت ريال']])select.add(new Option(label,value));select.value=rule?.type||'default';method.append(select);
-    const amount=document.createElement('label');amount.textContent='القيمة';const input=document.createElement('input');input.type='number';input.min='0';input.step='0.01';input.value=rule?.value??0;input.setAttribute('aria-label','قيمة تسعير '+c.name);amount.append(input);fields.append(method,amount);card.append(fields);
+    const amount=document.createElement('label');amount.textContent='القيمة';const input=document.createElement('input');input.type='number';input.min='0';input.step='0.01';input.value=rule?.value??0;input.setAttribute('aria-label','قيمة تسعير '+c.name);amount.append(input);
+    const wasLabel=document.createElement('label');wasLabel.textContent='السعر قبل الخصم (ريال)';const wasInput=document.createElement('input');wasInput.type='number';wasInput.min='0';wasInput.step='0.01';wasInput.value=rule?.wasPrice??'';wasInput.placeholder='اختياري';wasInput.setAttribute('aria-label','السعر قبل الخصم '+c.name);wasLabel.append(wasInput);
+    fields.append(method,amount,wasLabel);card.append(fields);
     const cost=document.createElement('p');cost.className='hint';cost.textContent=rate?'تكلفة طرود للمسار: '+money(rate.rate)+' ريال':'تكلفة طرود: استعلم عن مسار محدد بالأسفل.';card.append(cost);
     const sale=document.createElement('p'),result=document.createElement('p');result.setAttribute('role','status');result.className='small';
-    const preview=()=>{input.disabled=select.value==='default';const effective=select.value==='default'?fallback:{type:select.value,value:Number(input.value)};let price=null;if(effective.type==='sale'&&input.value!=='')price=effective.value;else if(rate&&(input.value!==''||select.value==='default'))price=Number(rate.rate)+(effective.type==='percent'?Number(rate.rate)*effective.value/100:effective.value);sale.textContent=price!=null&&Number.isFinite(price)?'معاينة سعر البيع: '+money(price)+' ريال':'سعر البيع يُحسب عند توفر تكلفة المسار.';};
-    const dirty=()=>{preview();result.textContent='تعديلات غير محفوظة.';};select.addEventListener('change',dirty);input.addEventListener('input',dirty);enabled.addEventListener('change',dirty);preview();card.append(sale);
+    const preview=()=>{input.disabled=select.value==='default';wasInput.disabled=select.value!=='sale';wasLabel.style.display=select.value==='sale'?'':'none';const effective=select.value==='default'?fallback:{type:select.value,value:Number(input.value)};let price=null;if(effective.type==='sale'&&input.value!=='')price=effective.value;else if(rate&&(input.value!==''||select.value==='default'))price=Number(rate.rate)+(effective.type==='percent'?Number(rate.rate)*effective.value/100:effective.value);const was=Number(wasInput.value);sale.textContent=price!=null&&Number.isFinite(price)?'معاينة سعر البيع: '+money(price)+' ريال'+(effective.type==='sale'&&wasInput.value!==''&&Number.isFinite(was)&&was>price?` (قبل الخصم ${money(was)} ريال — خصم ${Math.round((1-price/was)*100)}%)`:''):'سعر البيع يُحسب عند توفر تكلفة المسار.';};
+    const dirty=()=>{preview();result.textContent='تعديلات غير محفوظة.';};select.addEventListener('change',dirty);input.addEventListener('input',dirty);wasInput.addEventListener('input',dirty);enabled.addEventListener('change',dirty);preview();card.append(sale);
     const save=document.createElement('button');save.className='primary courier-save';save.textContent='حفظ إعدادات '+c.name;
     save.addEventListener('click',async()=>{
       if(select.value!=='default'&&input.value===''){result.textContent='أدخل قيمة التسعير.';return;}
-      const body={type:select.value,value:Number(input.value),enabled:enabled.checked};save.disabled=true;select.disabled=true;input.disabled=true;enabled.disabled=true;result.textContent='جاري الحفظ…';
+      const body={type:select.value,value:Number(input.value),enabled:enabled.checked,wasPrice:select.value==='sale'&&wasInput.value!==''?Number(wasInput.value):null};save.disabled=true;select.disabled=true;input.disabled=true;wasInput.disabled=true;enabled.disabled=true;result.textContent='جاري الحفظ…';
       try{const r=await adminApi('/api/admin/couriers/'+encodeURIComponent(id)+'/pricing',{method:'POST',body:JSON.stringify(body)});adminState.rules[id]=r.rule;updateSaved();result.textContent='تم حفظ الإعدادات. تُطبق عند تحديث عروض الشحن؛ الدفعات القائمة تحتفظ بسعرها.';}
       catch(e){result.textContent=e.message;}
       finally{save.disabled=false;select.disabled=false;enabled.disabled=false;preview();}
