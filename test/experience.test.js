@@ -25,3 +25,13 @@ test('customer search and addresses require administrator and return no session 
  const detail=await(await req('/api/admin/experience/customers/customer-fixture',null,true)).json();assert.deepEqual(detail.addresses,[]);assert.deepEqual(detail.orders,[]);
  assert.equal((await req('/api/admin/experience/customers/missing',null,true)).status,404);
 });
+test('initial HTML renders current escaped public prices without a client fetch or stale page cache',async()=>{
+ const {getSetting}=require('../server/db');const before=Object.fromEntries(['experience_content','courier_catalog','courier_pricing'].map(k=>[k,getSetting(k)]));
+ try{
+  setSetting('courier_catalog',JSON.stringify({couriers:[{id:'17',name:'<img src=x onerror=alert(1)>'}]}));setSetting('courier_pricing',JSON.stringify({'17':{enabled:true,type:'sale',value:23}}));
+  experience.save({enabled:true,title:'<script>alert(1)</script>',terms:'"Terms" & conditions',courierIds:['17'],startsAt:null,endsAt:null});
+  const response=await req('/'),html=await response.text();assert.equal(response.headers.get('cache-control'),'no-store');assert.match(html,/id="promo-strip" data-rendered="true"/);assert.match(html,/23\.00 ريال/);assert.match(html,/&lt;script&gt;/);assert.match(html,/&lt;img src=x onerror=alert\(1\)&gt;/);assert.doesNotMatch(html,/<img src=x/);assert.doesNotMatch(html,/<script>alert\(1\)/);
+  setSetting('courier_pricing',JSON.stringify({'17':{enabled:true,type:'sale',value:29}}));const next=await(await req('/index.html')).text();assert.match(next,/29\.00 ريال/);assert.doesNotMatch(next,/23\.00 ريال/);
+  setSetting('courier_pricing',JSON.stringify({'17':{enabled:false,type:'sale',value:29}}));const hidden=await(await req('/')).text();assert.match(hidden,/class="promo-strip hidden"/);assert.doesNotMatch(hidden,/29\.00 ريال/);
+ }finally{for(const [key,value]of Object.entries(before))if(value==null)db.prepare('DELETE FROM settings WHERE key=?').run(key);else setSetting(key,value);}
+});

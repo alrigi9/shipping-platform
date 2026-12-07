@@ -1,4 +1,6 @@
 'use strict';
+// Apply a dismissed announcement before the body is parsed, avoiding a flash.
+try{if(sessionStorage.getItem('shipPromoDismissed'))document.documentElement.classList.add('promo-dismissed');}catch{}
 // Runs in <head> so the new-shipment form never flashes on a payment return.
 window.paymentReturnActive=!!new URLSearchParams(location.search).get('order')&&!location.hash.startsWith('#/admin');
 if(window.paymentReturnActive)document.documentElement.classList.add('payment-return');
