@@ -31,7 +31,7 @@ app.use('/api', (req, res, next) => {
 });
 const limit = require('./limits');
 app.use(['/api/admin/login', '/api/admin/setup'], limit(10, 15 * 60_000, 60));
-app.use(['/api/orders', '/api/couriers', '/api/invoices', '/api/payments', '/api/charges', '/api/ship', '/api/address'], limit(60, 60_000, 600));
+app.use(['/api/orders', '/api/couriers', '/api/invoices', '/api/payments', '/api/charges', '/api/ship', '/api/address', '/api/quote'], limit(60, 60_000, 600));
 app.use(['/api/cities','/api/districts'],limit(120,60_000,2000));
 app.use('/api/analytics',express.json({limit:'32kb'}));
 app.use(express.json({ limit: '1mb' }));
@@ -93,6 +93,31 @@ app.get('/api/districts', asyncH(async (req, res) => {
 // /api/address routes (see the limit() call above).
 app.get('/api/address/lookup', asyncH(async (req, res) => {
   res.json({ ok: true, ...(await torod.lookupShortAddress(req.query.code)) });
+}));
+
+// Public price check (no order): departure city -> destination city +
+// weight. Uses Torod "Carrier Partners List 2" (rates without an order)
+// through the account's existing pickup address in the departure city,
+// then the same Admin pricing as the order flow (enabled carriers only,
+// sale prices, cheapest first). order_total/boxes are fixed here — the
+// calculator asks for weight only; value and box count belong to the
+// real order, not to this rate check.
+app.get('/api/quote', asyncH(async (req, res) => {
+  const fromId = Number(req.query.from), toId = Number(req.query.to);
+  const weight = req.query.weight === undefined ? 1 : Number(req.query.weight);
+  if (!Number.isInteger(fromId) || fromId <= 0 || !Number.isInteger(toId) || toId <= 0) throw new Error('اختر مدينتي الانطلاق والوصول من القائمة.');
+  if (!Number.isFinite(weight) || weight < 0.1 || weight > 30) throw new Error('أدخل وزنًا بين 0.1 و 30 كغ.');
+  const from = await torod.warehouseForCity(fromId);
+  if (!from) {
+    const e = new Error('لا يوجد عنوان استلام مسجل في مدينة الانطلاق بعد. أكمل النموذج بالأسفل وسيظهر لك السعر الدقيق لمسارك.');
+    e.status = 404; throw e;
+  }
+  const cities = await torod.getCities();
+  const to = cities.find(c => Number(c.id) === toId || Number(c.cities_id) === toId);
+  if (!to) throw new Error('اختر مدينة وصول من القائمة.');
+  const rates = await torod.quoteWithoutOrder({ warehouse: from.warehouse, cityId: toId, weight, orderTotal: 100, boxes: 1 });
+  const carriers = applyPricing(rates).map(({ feePolicy, ...c }) => c);
+  res.json({ ok: true, from: from.city, to: { id: Number(to.id), name: to.name }, weight, carriers, notice: carriers.length ? undefined : require('./carrier-policy').NO_ALLOWED_COURIERS_ERROR, quotedAt: new Date().toISOString() });
 }));
 
 require('./customer-auth').mount(app,asyncH);

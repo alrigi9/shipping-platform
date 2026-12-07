@@ -584,6 +584,39 @@ async function quoteWithoutOrder(input) {
   return list.map(mapCourier);
 }
 
+// A public price quote needs a pickup address (warehouse) in the
+// departure city, but Torod only lists the addresses this account
+// already created (one per sender/order). Match an existing pickup to
+// the departure city by name (Arabic or English) or by catalog id.
+// Returns {warehouse, city} or null when no pickup exists for the city
+// — the quote endpoint then tells the visitor to use the form, which
+// creates the pickup from their own address. Never invent a warehouse:
+// a wrong-city pickup would quote wrong prices.
+async function warehouseForCity(cityId) {
+  const n = Number(cityId);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    const e = new Error('اختر مدينة انطلاق من القائمة.');
+    e.status = 400; throw e;
+  }
+  const cities = await getCities();
+  const city = cities.find(c => Number(c.id) === n || Number(c.cities_id) === n);
+  if (!city) {
+    const e = new Error('اختر مدينة انطلاق من القائمة.');
+    e.status = 400; throw e;
+  }
+  const pickups = await pickupLocations();
+  const names = [city.name, city.name_en, city.city_name_ar, city.city_name, city.name_ar]
+    .map(normalizeCityName).filter(Boolean);
+  const ids = new Set([Number(city.id), Number(city.cities_id)].filter(v => Number.isSafeInteger(v) && v > 0));
+  const match = pickups.find(p => {
+    const pc = String(p?.city || '').trim();
+    if (!pc) return false;
+    if (ids.has(Number(pc))) return true;
+    return names.includes(normalizeCityName(pc));
+  });
+  return match ? { warehouse: match.warehouse, city: { id: Number(city.id), name: city.name } } : null;
+}
+
 // A missing record is not proof that an ambiguous write failed.
 async function findOrder(providerId, reference, {shared=false}={}) {
   const seen=new Set();
@@ -638,6 +671,7 @@ module.exports = {
   pickupLocations,
   allCouriers,
   quoteWithoutOrder,
+  warehouseForCity,
   getWalletBalance,
   getOverview,
 };
