@@ -532,7 +532,7 @@ async function renderEmbeddedPayment(container, context, verifyBtn) {
         try { await callbacks.on_completed(payment); }
         finally { paymentSubmitting = false; }
       },
-      on_failure: async () => { paymentSubmitting = false; },
+      on_failure: async () => { paymentSubmitting = false; trackCheckout('checkout_error',{phase:'payment'},orderId); },
     });
   } catch (error) { clearCardPayment(); throw error; }
 }
