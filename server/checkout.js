@@ -157,6 +157,7 @@ function mount(app, asyncH, applyPricing) {
     res.set({'Content-Type':'application/pdf','Content-Disposition':'inline; filename=waybill.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"});res.send(pdf);
   }));
   app.get('/api/orders/:id', (req, res) => res.json({ ok: true, ...responseView(req,res,owned(req, res, req.params.id)) }));
+  app.post('/api/orders/:id/progress',(req,res)=>{const row=owned(req,res,req.params.id);require('./checkout-progress').clientEvent(row,req.body);res.json({ok:true});});
   app.post('/api/orders', asyncH(async (req,res)=>{const input=require('./accounts').resolveSender(req,req.body||{});const details=validate(input);require('./customer-auth').assertSender(req,details.sender.phone);res.json(await createOrderFor(details,owner(req,res,true),req.get('Idempotency-Key')||'',{allowedCouriers:require('./customer-auth').session(req)?require('./accounts').profile(require('./customer-auth').session(req)).allowedCouriers:[]}));}));
   app.post('/api/orders/:id/retry-creation',asyncH(async(req,res)=>{
     const row=owned(req,res,req.params.id);if(row.state!=='order_creation_failed')fail('لا يمكن تكرار إنشاء طلب غير محسوم.',409);
@@ -168,6 +169,7 @@ function mount(app, asyncH, applyPricing) {
   app.post('/api/orders/:id/cancel',(req,res)=>{owned(req,res,req.params.id);res.status(403).json({ok:false,error:'إلغاء الشحنة والاسترداد يتمان عن طريق إدارة المنصة.'});});
   app.post('/api/couriers', asyncH(async (req, res) => {
     const row = owned(req, res, req.body?.orderId);
+    req.checkoutProgress={id:row.id,phase:'quotes'};
     if (row.state !== 'created' && !row.selected_quote) fail('الطلب غير جاهز لعرض شركات الشحن؛ حدّث حالته.',409);
     if (row.state !== 'created') {
       const stored = row.selected_quote ? [JSON.parse(row.selected_quote)] : JSON.parse(row.quotes || '[]');
@@ -183,11 +185,13 @@ function mount(app, asyncH, applyPricing) {
 
     const result = db.prepare("UPDATE customer_orders SET quotes=?,quote_expires=? WHERE id=? AND state='created'").run(JSON.stringify(list), Date.now() + 15 * 60_000, row.id);
     if (!result.changes) fail('تغيّرت حالة الطلب، حدّث الصفحة.', 409);
+    require('./checkout-progress').record(row.id,'quotes_ready',{count:list.length},'system');
     const capacity=await wallet.available(row.id);
     res.json({ ok: true, couriers: list.map(q=>publicQuote({...q,available:wallet.cents(q.basePriceSar)<=capacity})) });
   }));
   app.post('/api/invoices/moyasar',asyncH(async(req,res)=>{
     const row=owned(req,res,req.body?.orderId);
+    req.checkoutProgress={id:row.id,phase:'payment'};
     const result=await life.startPayment(row.id,req.body?.courierPartnerId,{renew:req.body?.renew===true,previousInvoiceId:req.body?.previousInvoiceId});
     res.json({ok:true,...result,...(result.alreadyShipped?{result:responseResult(req,res,life.rowFor(row.id))}:{})});
   }));
@@ -197,6 +201,7 @@ function mount(app, asyncH, applyPricing) {
   app.get('/api/payments/moyasar/config',(req,res)=>{const key=gw.moyasarConfig().publishableKey;if(!key)fail('بوابة الدفع غير جاهزة؛ حاول لاحقًا.',503);res.json({ok:true,publishableKey:key});});
   app.post('/api/payments/moyasar/intent',asyncH(async(req,res)=>{
     const row=owned(req,res,req.body?.orderId);
+    req.checkoutProgress={id:row.id,phase:'payment'};
     const result=await life.startIntentPayment(row.id,req.body?.courierPartnerId,{renew:req.body?.renew===true,previousPaymentId:req.body?.previousPaymentId});
     res.json({ok:true,...result,...(result.alreadyShipped?{result:responseResult(req,res,life.rowFor(row.id))}:{})});
   }));
