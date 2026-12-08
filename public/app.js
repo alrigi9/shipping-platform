@@ -237,10 +237,18 @@ function appendServiceSummary(parent, courier) {
   line.className='courier-method';line.textContent=service.label;parent.append(line);
   if(service.warning){const note=document.createElement('span');note.className='courier-notice';note.textContent='تنبيهات الشركة قبل الدفع';parent.append(note);}
 }
+function appendWeightPrice(parent,courier,compact=false){
+  const w=courier?.weightPricing;if(!w)return;
+  const note=document.createElement('p');note.className='weight-price-breakdown';
+  const sar=n=>Number(n).toFixed(2);
+  if(compact){note.textContent='أساسي '+sar(w.baseSaleSar)+' ريال حتى '+w.includedKg+' كغ؛ زيادة الوزن '+sar(w.surchargeSar)+' ريال.';parent.append(note);return;}
+  note.textContent='السعر الأساسي '+sar(w.baseSaleSar)+' ريال حتى '+w.includedKg+' كغ'+(w.extraKg>0?' + وزن إضافي '+w.extraKg+' كغ × '+w.extraKgSar+' = '+sar(w.surchargeSar)+' ريال':' — بدون رسوم وزن إضافي')+'؛ الإجمالي '+sar(courier.priceSar)+' ريال.';
+  parent.append(note);
+}
 function servicePanel(courier) {
   const service=courierService(courier),panel=document.createElement('section');
   panel.className='service-details';panel.setAttribute('aria-label','طريقة تسليم الشحنة وتنبيهات الشركة');
-  const heading=document.createElement('h3');heading.textContent='قبل الدفع — '+(courier?.name||'شركة الشحن');panel.append(heading);
+  const heading=document.createElement('h3');heading.textContent='قبل الدفع — '+(courier?.name||'شركة الشحن');panel.append(heading);appendWeightPrice(panel,courier);
   const label=document.createElement('strong');label.textContent=service.label;panel.append(label);
   const description=document.createElement('p');description.textContent=service.description;panel.append(description);
   if(service.notices?.length){const list=document.createElement('ul');for(const notice of service.notices){const item=document.createElement('li');item.textContent=notice;list.append(item);}panel.append(list);}
@@ -280,7 +288,7 @@ function renderCouriers() {
     const div = document.createElement('div');
     div.className = 'courier';
     div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${deliveryEstimate(c)}</span></div><div class="price">${c.priceSar} ريال</div>`;
-    appendServiceSummary(div.firstElementChild,c);
+    appendServiceSummary(div.firstElementChild,c);appendWeightPrice(div.firstElementChild,c,true);
     const sale = saleInfo(c);
     if (sale) div.querySelector('.price').prepend(...saleBadgeNodes(sale));
     div.setAttribute('aria-pressed','false');div.setAttribute('aria-label',c.name+'، '+c.priceSar+' ريال — اختيار ومتابعة الدفع');
@@ -320,7 +328,7 @@ function chatShowCouriers() {
     const b = document.createElement('button');
     b.className = 'courier-btn';b.disabled=c.available===false;
     b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${deliveryEstimate(c)}</span>`;
-    appendServiceSummary(b,c);
+    appendServiceSummary(b,c);appendWeightPrice(b,c,true);
     const sale = saleInfo(c);
     if (sale) b.querySelector('.price').prepend(...saleBadgeNodes(sale));
     if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
@@ -829,7 +837,7 @@ function quoteCarrierRow(c, cheapest) {
   days.className = 'quote-days';
   days.textContent = deliveryEstimate(c);
   info.append(days);
-  row.append(info);
+  appendWeightPrice(info,c,true);row.append(info);
   const price = document.createElement('span');
   price.className = 'quote-price';
   const sale = saleInfo(c);
