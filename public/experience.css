@@ -29,3 +29,7 @@ body{line-height:1.65}button,a,input,select,textarea{-webkit-tap-highlight-color
 .resume-notice h3{margin:0 0 8px}.resume-notice p{margin:0 0 12px}
 .resume-notice .order-actions{margin:0;align-items:center}.resume-notice a{padding:10px}
 .checkout-evidence{grid-column:1/-1;margin:0}
+
+.weight-price-breakdown{font-size:.85rem;line-height:1.8;color:#285c4e;background:#edf6f1;border-radius:8px;padding:8px 10px;margin:8px 0;overflow-wrap:anywhere;font-weight:400}
+.courier-weight-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.courier-weight-fields[hidden]{display:none}.courier-weight-fields .hint{grid-column:1/-1}.courier-weight-fields input{width:100%;min-width:0}
+@media(max-width:480px){.courier-weight-fields{grid-template-columns:1fr}}

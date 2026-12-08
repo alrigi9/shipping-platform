@@ -98,7 +98,7 @@ function publicResult(row,result){
   if(!result)return null;
   return {orderNumber:orderNumber(row),trackingId:result.trackingId,status:result.status,priceSar:result.priceSar,awsLabel:result.awsLabel?`/api/orders/${encodeURIComponent(row.id)}/label`:'',trackingUrl:'',labelPending:false};
 }
-function publicQuote(q) { return q ? { partnerId:q.partnerId,id:q.id,name:String(q.name || 'شركة الشحن').replace(/torod|طرود/ig,'شركة الشحن'),priceSar:q.priceSar,regularPriceSar:q.regularPriceSar,days:q.days,deliveryTime:q.deliveryTime,available:q.available!==false,service:require('./carrier-service').serviceDetails(q) } : null; }
+function publicQuote(q) { return q ? { partnerId:q.partnerId,id:q.id,name:String(q.name || 'شركة الشحن').replace(/torod|طرود/ig,'شركة الشحن'),priceSar:q.priceSar,regularPriceSar:q.regularPriceSar,weightPricing:q.weightPricing,days:q.days,deliveryTime:q.deliveryTime,available:q.available!==false,service:require('./carrier-service').serviceDetails(q) } : null; }
 function customerView(row){
   const info=life.details(row),{paymentState,shippingState,lastSync,cancelRequested,invoiceId,trackingId,trackingStatus}=info;
   const lastError=info.lastError?(paymentState==='paid'?'تم الدفع. نراجع إصدار أو تحديث الشحنة؛ لا تدفع مرة أخرى.':'تعذر إكمال الطلب. حدّث الحالة أو تواصل مع الدعم.'):null;
@@ -180,7 +180,7 @@ function mount(app, asyncH, applyPricing) {
     const restriction=db.prepare('SELECT allowed FROM order_courier_rules WHERE order_id=?').get(row.id);
     const allowed=restriction?JSON.parse(restriction.allowed):[];
     const type=life.shipmentType(row);
-    const list = onlyAllowedCouriers(applyPricing(await torod.courierPartners(life.meta(row).provider_order_id, row.warehouse, type))).filter(q=>!allowed.length||allowed.includes(String(q.partnerId)));
+    const list = onlyAllowedCouriers(applyPricing(await torod.courierPartners(life.meta(row).provider_order_id, row.warehouse, type),{weightKg:Number(JSON.parse(row.details).weightKg)})).filter(q=>!allowed.length||allowed.includes(String(q.partnerId)));
     if (!list.length) fail(type==='cold'?'لا توجد شركة مبردة تخدم هذا المسار حاليًا. جرّب النوع العادي أو تواصل مع الدعم.':type==='quick'?'لا توجد شركة توصيل سريع تخدم هذا المسار حاليًا. جرّب النوع العادي أو تواصل مع الدعم.':NO_ALLOWED_COURIERS_ERROR);
 
     const result = db.prepare("UPDATE customer_orders SET quotes=?,quote_expires=? WHERE id=? AND state='created'").run(JSON.stringify(list), Date.now() + 15 * 60_000, row.id);

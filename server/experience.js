@@ -6,7 +6,7 @@ function content(){return read('experience_content',{enabled:false,title:'عرو
 function offer(value=content(),now=Date.now()){
  const rules=require('./pricing').rules(),catalog=read('courier_catalog',{}).couriers||[];
  const available=value.enabled&&(!value.startsAt||now>=value.startsAt)&&(!value.endsAt||now<value.endsAt);
- const couriers=available?value.courierIds.flatMap(id=>{const rule=rules[id],c=catalog.find(c=>String(c.id??c.partnerId)===id);return rule?.enabled&&rule.type==='sale'&&Number.isFinite(rule.value)&&rule.value>0&&c?[{id,name:c.name,priceSar:rule.value}]:[];}):[];
+ const couriers=available?value.courierIds.flatMap(id=>{const rule=rules[id],c=catalog.find(c=>String(c.id??c.partnerId)===id);return rule?.enabled&&rule.type==='sale'&&Number.isFinite(rule.value)&&rule.value>0&&c?[{id,name:c.name,priceSar:rule.value,includedKg:rule.weightPricing?.includedKg}]:[];}):[];
  return {enabled:couriers.length>0,title:value.title,terms:value.terms,couriers,startsAt:value.startsAt,endsAt:value.endsAt,updatedAt:value.updatedAt};
 }
 function save(body){

@@ -90,6 +90,7 @@ async function customerPay(order,renew=false,sameTab=false){
 function orderCard(order,isAdmin=false){
   const info=isAdmin?order:order.lifecycle,d=order.order||{},card=document.createElement('details');card.className='order-card'+(isAdmin?' admin-order-card':'');card.dataset.orderId=order.id;
   const summary=document.createElement('summary'),title=document.createElement('span'),status=document.createElement('span');title.textContent=order.orderNumber||order.id;status.className='order-status';const group=isAdmin&&orderStatusGroups.find(g=>g.states.includes(order.state));status.textContent=group?group.label:(orderLabels[order.state]||order.state);if(group)status.dataset.group=group.id;summary.append(title,status);if(isAdmin){title.className='order-number';title.dir='ltr';const hint=document.createElement('span');hint.className='order-open-hint';hint.textContent='عرض التفاصيل';summary.append(hint);card.addEventListener('toggle',event=>{if(event.target===card)hint.textContent=card.open?'إخفاء التفاصيل':'عرض التفاصيل';});}const preview=document.createElement('span');preview.className='order-list-preview';preview.textContent=[d.recipientName,d.sender?.city||d.senderCity,d.city,order.selected?.name].filter(Boolean).join(' · ');summary.append(preview);card.appendChild(summary);
+  if(order.selected)appendWeightPrice(card,order.selected);
   const grid=document.createElement('div');grid.className='order-data';
   if(isAdmin){
   grid.classList.add('order-overview');

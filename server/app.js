@@ -118,7 +118,7 @@ app.get('/api/quote', asyncH(async (req, res) => {
     const to = cities.find(c => Number(c.id) === toId || Number(c.cities_id) === toId);
     if (!to) throw new Error('اختر مدينة وصول من القائمة.');
     const rates = await torod.quoteWithoutOrder({ warehouse: from.warehouse, cityId: toId, weight, orderTotal: 100, boxes: 1 });
-    const carriers = applyPricing(rates).map(({ feePolicy, ...c }) => c);
+    const carriers = applyPricing(rates,{weightKg:weight}).map(({ feePolicy, ...c }) => c);
     const body = { ok: true, from: from.city, to: { id: Number(to.id), name: to.name }, weight, carriers, notice: carriers.length ? undefined : require('./carrier-policy').NO_ALLOWED_COURIERS_ERROR, quotedAt: new Date().toISOString() };
     quoteCache.set(fromId, toId, weight, body);
     res.json(body);
@@ -242,7 +242,7 @@ app.post('/api/admin/rates',asyncH(async(req,res)=>{
   for(const [key,max] of [['cityId',1000000],['weight',30],['orderTotal',1000000],['boxes',100]]) if(!Number.isFinite(Number(b[key]))||Number(b[key])<=0||Number(b[key])>max) throw new Error('أكمل بيانات استعلام الأسعار.');
   if(!Number.isInteger(Number(b.cityId))||!Number.isInteger(Number(b.boxes))) throw new Error('المدينة وعدد الصناديق غير صالحين.');
   const rates=await torod.quoteWithoutOrder({warehouse:b.warehouse,cityId:Number(b.cityId),weight:Number(b.weight),orderTotal:Number(b.orderTotal),boxes:Number(b.boxes)});
-  res.json({ok:true,rates:rates.map(rate=>({...rate,priced:pricing.applyPricing([rate])[0]||null})),quotedAt:new Date().toISOString()});
+  res.json({ok:true,weightKg:Number(b.weight),rates:rates.map(rate=>({...rate,priced:pricing.applyPricing([rate],{weightKg:Number(b.weight)})[0]||null})),quotedAt:new Date().toISOString()});
 }));
 app.get('/api/admin/shipments',(req,res)=>{
   const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1)));

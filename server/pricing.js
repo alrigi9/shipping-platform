@@ -43,6 +43,14 @@ function saveFees(body) {
   for (const network of ['mada','visa','mastercard']) result[network] = body[network] == null ? null : { percent: number(body[network].percent,100), fixed: number(body[network].fixed,1000) };
   setSetting('moyasar_fees', JSON.stringify(result));return result;
 }
+function weightRule(value) {
+  if(value===null)return null;
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!['includedKg','extraKgSar'].includes(k)))throw new Error('أدخل الوزن المشمول ورسوم الكيلو الإضافي.');
+  for(const key of ['includedKg','extraKgSar'])if(!['number','string'].includes(typeof value[key])||String(value[key]).trim()==='')throw new Error('أدخل قيم الوزن والرسوم بشكل صحيح.');
+  const includedKg=number(value.includedKg,30),extraKgSar=number(value.extraKgSar,1000);
+  if(includedKg<=0||Math.abs(extraKgSar*1000-Math.round(extraKgSar*1000))>1e-7)throw new Error('الوزن المشمول أكبر من صفر، ورسوم الكيلو حتى ثلاث خانات عشرية.');
+  return {includedKg,extraKgSar};
+}
 function saveRule(id, body) {
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('معرف شركة الشحن غير صالح.');
   if (!['default','percent','fixed','sale'].includes(body.type)) throw new Error('اختر طريقة تسعير صحيحة.');
@@ -54,9 +62,10 @@ function saveRule(id, body) {
     wasPrice=number(body.wasPrice,100000);
     if(wasPrice<=0)throw new Error('السعر قبل الخصم يجب أن يكون أكبر من صفر.');
   }
-  return db.transaction(()=>{const r=rules();const rule={type:body.type,value,enabled:body.enabled??r[id]?.enabled??true};if(wasPrice!=null)rule.wasPrice=wasPrice;r[id]=rule;setSetting('courier_pricing',JSON.stringify(r));invalidateQuotes();return r[id];})();
+  const weightPricing=body.weightPricing===undefined?rules()[id]?.weightPricing:weightRule(body.weightPricing);
+  return db.transaction(()=>{const r=rules();const rule={type:body.type,value,enabled:body.enabled??r[id]?.enabled??true};if(wasPrice!=null)rule.wasPrice=wasPrice;if(weightPricing)rule.weightPricing=weightPricing;r[id]=rule;setSetting('courier_pricing',JSON.stringify(r));invalidateQuotes();return r[id];})();
 }
-function applyPricing(couriers) {
+function applyPricing(couriers, {weightKg}={}) {
   const s=getAllSettings(), configured=rules();
   const feePolicy=fees();
   const list=couriers.filter(c=>configured[String(c.partnerId??c.id)]?.enabled===true).map(c=>{
@@ -64,12 +73,22 @@ function applyPricing(couriers) {
     const rule=saved.type==='default'?defaults():saved;
     const cost=Number(c.rate);
     if (!Number.isFinite(cost) || cost<0) throw new Error('رد سعر شركة الشحن غير صالح.');
-    const sale=rule.type==='sale'?rule.value:cost+(rule.type==='percent'?cost*rule.value/100:rule.value);
-    const out={...c,basePriceSar:round(cost),priceSar:round(sale),pricingRule:rule,feePolicy};
+    let surchargeSar=0,breakdown=null;
+    // Provider-cost-plus pricing already includes the submitted weight. Add the
+    // independent weight tariff only to a fixed selling price, never twice.
+    if(rule.type==='sale'&&saved.weightPricing){
+      const w=weightRule(saved.weightPricing);
+      if(!Number.isFinite(weightKg)||weightKg<=0||weightKg>30)throw new Error('وزن الشحنة مطلوب لحساب السعر النهائي.');
+      const extraKg=Math.max(0,Math.round((weightKg-w.includedKg)*1e6)/1e6);
+      surchargeSar=round(extraKg*w.extraKgSar);
+      breakdown={weightKg,includedKg:w.includedKg,extraKg,extraKgSar:w.extraKgSar,surchargeSar,baseSaleSar:round(rule.value)};
+    }
+    const sale=rule.type==='sale'?rule.value+surchargeSar:cost+(rule.type==='percent'?cost*rule.value/100:rule.value);
+    const out={...c,basePriceSar:round(cost),priceSar:round(sale),pricingRule:rule,feePolicy,...(breakdown?{weightPricing:breakdown}:{})};
     // The struck-through "was" price comes from the Admin was-price, never
     // from the Torod cost (basePriceSar): the cost can be below the sale
     // price, which would otherwise hide the discount entirely.
-    if(rule.type==='sale'&&Number.isFinite(Number(rule.wasPrice))&&Number(rule.wasPrice)>round(sale))out.regularPriceSar=round(rule.wasPrice);
+    if(rule.type==='sale'&&Number.isFinite(Number(rule.wasPrice))&&Number(rule.wasPrice)>Number(rule.value))out.regularPriceSar=round(Number(rule.wasPrice)+surchargeSar);
     return out;
   });
   list.sort((a,b)=>s.default_sort==='fastest'?(a.days??99)-(b.days??99)||a.priceSar-b.priceSar:a.priceSar-b.priceSar);return list;
