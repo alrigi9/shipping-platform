@@ -19,9 +19,31 @@ in a Telegram Mini App, and delivers the Torod waybill PDF + tracking number in 
   matching for district boundaries. Clear rows do not require a model call.
 - `session.js` — per-chat conversation state machine.
 - `agent.js` — Gemini agent (field extraction + Saudi-Arabic replies).
+- `extraction.js` — deterministic extraction, lenient JSON parsing,
+  missing-field questions, reply guard (backs up the model).
+- `SYSTEM_PROMPT.md` — the full agent guide, loaded by `agent.js` at
+  startup (embedded fallback if the file is missing).
+- `pendingPayments.js` — durable record of payments being watched, so
+  a restart does not strand a paid customer; the bot resumes the watch
+  on start. Runtime file `pending-payments.json` (mode 0600, created
+  on first use) must NOT be committed.
 - `config.js` — environment configuration (secrets from env only).
 - `ENDPOINTS.md` — every ShipChat endpoint the bot calls, mapped from
   the server code.
+- `SERVER-FINDINGS.md` — server-side findings for the programmer
+  (payment-confirmation path review).
+
+## Behaviour notes
+
+- Payment: once the server moves an order out of `awaiting_payment`
+  without a tracking ID yet, the bot tells the customer once that the
+  payment was received and the waybill is being issued. After the
+  watch expires, a "🔄 تحديث حالة الدفع" button re-syncs and restarts
+  the watch — the bot never goes silent on a paid order.
+- OTP: the verification message and the wrong-code message both carry
+  a "🔄 إعادة إرسال الرمز" button (server limits: 1/min, 3/day).
+- Replies during collection are built from the real stored fields,
+  never from the model's free-form text; the model only extracts.
 
 ## Run
 

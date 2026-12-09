@@ -100,6 +100,9 @@ class Session {
     this.verificationPurpose = 'order';
     this.paymentPolls = 0;
     this.paymentWatchTimer = null;
+    // True once the bot told the customer their payment was received
+    // and the waybill is being issued (sent once per order).
+    this.paymentAcked = false;
     this.updatedAt = Date.now();
     this.history = [];
   }
@@ -137,6 +140,16 @@ class Session {
 
   isComplete() {
     return this.missingFields().length === 0;
+  }
+
+  // True when nothing has happened in this conversation yet: fresh
+  // fields, no history, no order. The restart-resume path only ever
+  // touches such sessions — a live conversation is never clobbered.
+  isUntouched() {
+    if (this.stage !== STAGES.COLLECTING || this.orderId) return false;
+    if ((this.history || []).length > 0 || this.pendingChoice) return false;
+    const fresh = new Session(this.chatId);
+    return JSON.stringify(this.fields) === JSON.stringify(fresh.fields);
   }
 
   // Plain-text summary for the review step. Prices are NOT here — the

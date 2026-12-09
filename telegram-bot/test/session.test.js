@@ -77,3 +77,20 @@ test('resetForNewOrder clears everything but keeps the chat id', () => {
   assert.equal(s.fields.senderName, '');
   assert.equal(s.orderId, null);
 });
+
+test('isUntouched is true only for a session nothing has happened in', () => {
+  const fresh = new Session(123);
+  assert.equal(fresh.isUntouched(), true);
+  const typed = new Session(124);
+  typed.fields.senderName = 'محمد';
+  assert.equal(typed.isUntouched(), false);
+  const withHistory = new Session(125);
+  withHistory.history.push({ role: 'user', text: 'مرحبا' });
+  assert.equal(withHistory.isUntouched(), false);
+  const withOrder = new Session(126);
+  withOrder.orderId = 'sh1';
+  assert.equal(withOrder.isUntouched(), false);
+  const reviewing = new Session(127);
+  reviewing.stage = STAGES.REVIEW;
+  assert.equal(reviewing.isUntouched(), false);
+});

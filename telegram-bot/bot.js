@@ -11,11 +11,13 @@
 // Note: this module does not load config.js (which requires secrets).
 // main() loads it; tests construct Bot with explicit options instead.
 
+const path = require('path');
 const { TelegramClient } = require('./telegram');
 const { ShipChatClient, ShipChatError } = require('./shipchat');
 const { Catalog } = require('./catalog');
 const { Session, STAGES, FIELD_LABELS, SHIPMENT_TYPE_LABELS } = require('./session');
 const { GeminiAgent, sanitizeFields, normalizeDigits } = require('./agent');
+const { loadPendingPayments, savePendingPayments } = require('./pendingPayments');
 const { LocationPicker, menu, editable } = require('./location-picker');
 const {parseContact, isCompoundContact} = require('./input-parser');
 
@@ -76,7 +78,7 @@ function paymentButtons(session) {
 }
 
 class Bot {
-  constructor({ telegram, agent, shipchatBaseUrl, catalogTtlMs, paymentPollIntervalMs, paymentPollMaxAttempts, shipchatClientFactory }) {
+  constructor({ telegram, agent, shipchatBaseUrl, catalogTtlMs, paymentPollIntervalMs, paymentPollMaxAttempts, shipchatClientFactory, pendingPaymentsPath }) {
     this.telegram = telegram;
     this.agent = agent;
     this.shipchatBaseUrl = shipchatBaseUrl;
@@ -84,6 +86,9 @@ class Bot {
     this.catalogTtlMs = catalogTtlMs;
     this.paymentPollIntervalMs = paymentPollIntervalMs;
     this.paymentPollMaxAttempts = paymentPollMaxAttempts;
+    // Durable record of payments being watched (see pendingPayments.js).
+    // Defaults to a file next to the bot; tests pass a temp path.
+    this.pendingPaymentsPath = pendingPaymentsPath || path.join(__dirname, 'pending-payments.json');
     this.sessions = new Map(); // chatId -> Session
     this.clients = new Map(); // chatId -> ShipChatClient
     this.catalogs = new Map(); // chatId -> Catalog
@@ -123,6 +128,9 @@ class Bot {
     this.running = true;
     // eslint-disable-next-line no-console
     console.log('[bot] ShipChat Telegram bot started (polling).');
+    // Resume any payment watch that was in flight when the process
+    // stopped, so a paid customer still gets their waybill.
+    await this.resumePendingPayments();
     while (this.running) {
       try {
         const updates = await this.telegram.getUpdates(this.offset, 30);
@@ -143,6 +151,76 @@ class Bot {
   stop() {
     this.running = false;
     for (const session of this.sessions.values()) session.stopPaymentWatch();
+  }
+
+  // ---------- pending-payment persistence ----------
+
+  // Records the chat's payment watch durably (see pendingPayments.js).
+  // Called when the payment link is sent; the record is removed once
+  // the payment resolves (delivered, failed, cancelled, new /start).
+  rememberPendingPayment(chatId, session) {
+    try {
+      const client = this.clients.get(chatId);
+      const jar = client && client.jar ? client.jar : null;
+      const records = loadPendingPayments(this.pendingPaymentsPath)
+        .filter((r) => String(r.chatId) !== String(chatId));
+      records.push({
+        chatId,
+        orderId: session.orderId,
+        orderNumber: session.orderNumber,
+        invoiceId: session.invoiceId || null,
+        paymentUrl: session.paymentUrl || null,
+        courierName: session.selectedCourier?.name || '',
+        courierPriceSar: session.selectedCourier?.priceSar ?? null,
+        paymentPolls: session.paymentPolls || 0,
+        cookies: jar ? Object.fromEntries(jar.cookies.entries()) : {},
+        updatedAt: Date.now(),
+      });
+      savePendingPayments(this.pendingPaymentsPath, records);
+    } catch (e) {
+      // Persistence must never break the order flow; the in-memory
+      // watch still works for this process lifetime.
+      // eslint-disable-next-line no-console
+      console.error('[bot] rememberPendingPayment failed:', e.message);
+    }
+  }
+
+  forgetPendingPayment(chatId) {
+    try {
+      const records = loadPendingPayments(this.pendingPaymentsPath)
+        .filter((r) => String(r.chatId) !== String(chatId));
+      savePendingPayments(this.pendingPaymentsPath, records);
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error('[bot] forgetPendingPayment failed:', e.message);
+    }
+  }
+
+  // Resumes watches recorded before a restart. Only a fresh session is
+  // resumed into — a live conversation is never clobbered.
+  async resumePendingPayments() {
+    const records = loadPendingPayments(this.pendingPaymentsPath);
+    for (const record of records) {
+      const chatId = record.chatId;
+      const session = this.sessionFor(chatId);
+      if (!session.isUntouched()) continue;
+      session.stage = STAGES.AWAITING_PAYMENT;
+      session.orderId = record.orderId;
+      session.orderNumber = record.orderNumber;
+      session.invoiceId = record.invoiceId || null;
+      session.paymentUrl = record.paymentUrl || null;
+      session.selectedCourier = record.courierName
+        ? { name: record.courierName, priceSar: record.courierPriceSar }
+        : null;
+      session.paymentPolls = Math.min(record.paymentPolls || 0, this.paymentPollMaxAttempts || 40);
+      const client = this.clientFor(chatId);
+      if (client.jar && record.cookies) {
+        for (const [name, value] of Object.entries(record.cookies)) client.jar.cookies.set(name, value);
+      }
+      this.startPaymentWatch(chatId, session);
+      // eslint-disable-next-line no-console
+      console.log('[bot] resumed payment watch for order', record.orderNumber);
+    }
   }
 
   async handleUpdate(update) {
@@ -199,7 +277,9 @@ class Bot {
         return;
       }
       if (session.stage === STAGES.AWAITING_PAYMENT) {
-        await this.send(chatId, `طلبك ${session.orderNumber} بانتظار الدفع.\n${paymentNotice(session.selectedCourier)}`.trim(), paymentButtons(session));
+        const buttons = paymentButtons(session);
+        buttons.reply_markup.inline_keyboard.push([{ text: '🔄 تحديث حالة الدفع', callback_data: 'refresh_payment' }]);
+        await this.send(chatId, `طلبك ${session.orderNumber} بانتظار الدفع.\n${paymentNotice(session.selectedCourier)}`.trim(), buttons);
         return;
       }
       if (session.stage === STAGES.DONE) {
@@ -225,6 +305,7 @@ class Bot {
 
   async handleStart(chatId, session) {
     session.resetForNewOrder();
+    this.forgetPendingPayment(chatId);
     session.stopPaymentWatch();
     const client = this.clientFor(chatId);
     try {
@@ -242,6 +323,7 @@ class Bot {
 
   async handleCancel(chatId, session) {
     session.stopPaymentWatch();
+    this.forgetPendingPayment(chatId);
     session.resetForNewOrder();
     await this.send(chatId, 'تم إلغاء الطلب الحالي. أرسل /start لبدء طلب جديد 🙂');
   }
@@ -433,7 +515,9 @@ class Bot {
       try {
         const sent = await client.sendOtp(session.otpPhone);
         session.challengeId = sent.challengeId;
-        await this.send(chatId, `أرسلنا رمز تحقق برسالة نصية إلى ${session.otpPhone}. اكتب الرمز هنا (4-8 أرقام) للمتابعة. الرمز صالح 5 دقائق.`);
+        await this.send(chatId, `أرسلنا رمز تحقق برسالة نصية إلى ${session.otpPhone}. اكتب الرمز هنا (4-8 أرقام) للمتابعة. الرمز صالح 5 دقائق.`, {
+          reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
+        });
       } catch (e) {
         session.stage = STAGES.REVIEW;
         await this.send(chatId, `تعذر إرسال رمز التحقق: ${e.message} حاول التأكيد مرة أخرى.`);
@@ -453,7 +537,9 @@ class Bot {
     try {
       await client.verifyOtp(session.challengeId, code);
     } catch (e) {
-      await this.send(chatId, `رمز التحقق غير صحيح أو انتهت صلاحيته: ${e.message} أعد كتابة الرمز، أو أرسل /start لبدء طلب جديد.`);
+      await this.send(chatId, `رمز التحقق غير صحيح أو انتهت صلاحيته: ${e.message} أعد كتابة الرمز، أو اضغط زر إعادة الإرسال لرمز جديد.`, {
+        reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
+      });
       return;
     }
     await this.send(chatId, 'تم تأكيد جوالك ✅');
@@ -554,11 +640,13 @@ class Bot {
     }
     if (invoice.alreadyPaid) {
       await this.send(chatId, 'تم الدفع مسبقًا لهذا الطلب. جاري متابعة إصدار البوليصة…');
+      this.rememberPendingPayment(chatId, session);
       this.startPaymentWatch(chatId, session);
       return;
     }
     if (invoice.alreadyShipped) {
       await this.send(chatId, 'البوليصة صدرت مسبقًا لهذا الطلب. جاري جلبها…');
+      this.rememberPendingPayment(chatId, session);
       this.startPaymentWatch(chatId, session);
       return;
     }
@@ -573,6 +661,7 @@ class Bot {
     session.paymentPolls = 0;
     const text=[`${courier.name} — ${courier.priceSar} ريال`,deliveryLabel(courier),paymentNotice(courier),'',`رقم الطلب: ${session.orderNumber}`,'رابط الدفع صالح 30 دقيقة.'].filter(line=>line!==undefined).join('\n');
     await this.send(chatId, text, paymentButtons(session));
+    this.rememberPendingPayment(chatId, session);
     this.startPaymentWatch(chatId, session);
   }
 
@@ -620,20 +709,33 @@ class Bot {
     }
     if (['payment_failed', 'payment_expired'].includes(order.state)) {
       session.stopPaymentWatch();
+      this.forgetPendingPayment(chatId);
       session.stage = STAGES.CHOOSING_CARRIER;
       await this.send(chatId, 'انتهت صلاحية رابط الدفع أو فشلت المحاولة ولم يتم خصم أي مبلغ. اضغط الزر لإنشاء رابط دفع جديد.', {
         reply_markup: { inline_keyboard: [[{ text: '🔄 رابط دفع جديد', callback_data: 'newinvoice' }]] },
       });
       return;
     }
+    // The server moved the order out of awaiting_payment, but the
+    // waybill is not issued yet: the payment is confirmed and the
+    // shipment is being prepared. Tell the customer once, so they do
+    // not panic (or pay twice) while the page/watcher catches up —
+    // this is the live 2026-12-09 sh0000000028 case.
+    if (order.state && order.state !== 'awaiting_payment' && !session.paymentAcked) {
+      session.paymentAcked = true;
+      await this.send(chatId, 'تم استلام الدفع ✅ جاري إصدار البوليصة… بتصلك هنا خلال لحظات مع رقم التتبع. لا تدفع مرة ثانية.');
+    }
     if (session.paymentPolls >= this.paymentPollMaxAttempts) {
       session.stopPaymentWatch();
-      await this.send(chatId, 'ما زال الدفع قيد التأكيد. إذا دفعت بالفعل فستصلك البوليصة هنا فور إصدارها — وإذا لم تدفع بعد، الرابط أعلاه صالح 30 دقيقة من إنشائه.');
+      await this.send(chatId, 'ما زال الدفع قيد التأكيد. إذا دفعت بالفعل فستصلك البوليصة هنا فور إصدارها — وإذا لم تدفع بعد، الرابط أعلاه صالح 30 دقيقة من إنشائه. اضغط زر التحديث للتحقق مرة أخرى.', {
+        reply_markup: { inline_keyboard: [[{ text: '🔄 تحديث حالة الدفع', callback_data: 'refresh_payment' }]] },
+      });
     }
   }
 
   async deliverWaybill(chatId, session, result) {
     session.stage = STAGES.DONE;
+    this.forgetPendingPayment(chatId);
     const client = this.clientFor(chatId);
     try {
       const pdf = await client.downloadLabel(session.orderId);
@@ -720,6 +822,14 @@ class Bot {
         await this.retryCreation(chatId, session);
         return;
       }
+      if (kind === 'resend_otp') {
+        await this.handleResendOtp(chatId, session, query.id);
+        return;
+      }
+      if (kind === 'refresh_payment') {
+        await this.handleRefreshPayment(chatId, session, query.id);
+        return;
+      }
       await this.telegram.answerCallbackQuery(query.id, 'خيار غير معروف.');
     } catch (e) {
       // eslint-disable-next-line no-console
@@ -742,6 +852,7 @@ class Bot {
       return;
     }
     if (invoice.alreadyPaid || invoice.alreadyShipped) {
+      this.rememberPendingPayment(chatId, session);
       this.startPaymentWatch(chatId, session);
       return;
     }
@@ -755,6 +866,7 @@ class Bot {
     session.stage = STAGES.AWAITING_PAYMENT;
     session.paymentPolls = 0;
     await this.send(chatId, `رابط دفع جديد — ${session.selectedCourier.priceSar} ريال (صالح 30 دقيقة).\n${paymentNotice(session.selectedCourier)}`.trim(), paymentButtons(session));
+    this.rememberPendingPayment(chatId, session);
     this.startPaymentWatch(chatId, session);
   }
 
@@ -772,6 +884,46 @@ class Bot {
     }
     await this.send(chatId, 'جاري إعادة إنشاء الطلب…');
     await this.createOrderAndShowCouriers(chatId, session);
+  }
+
+  // OTP resend: the SMS may never arrive, and without this the customer
+  // is stuck in VERIFYING with no way forward except /start (which
+  // drops the whole order). The server rate-limits sends (1/min,
+  // 3/day per phone); its error is shown as-is when the limit hits.
+  async handleResendOtp(chatId, session, callbackQueryId) {
+    if (session.stage !== STAGES.VERIFYING || !session.otpPhone) {
+      await this.telegram.answerCallbackQuery(callbackQueryId, 'لا يوجد تحقق جارٍ حاليًا.');
+      return;
+    }
+    await this.telegram.answerCallbackQuery(callbackQueryId, 'جاري إرسال رمز جديد…');
+    const client = this.clientFor(chatId);
+    try {
+      const sent = await client.sendOtp(session.otpPhone);
+      session.challengeId = sent.challengeId;
+      await this.send(chatId, `أرسلنا رمز تحقق جديدًا برسالة نصية إلى ${session.otpPhone}. اكتب الرمز هنا (4-8 أرقام) للمتابعة. الرمز صالح 5 دقائق.`, {
+        reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
+      });
+    } catch (e) {
+      await this.send(chatId, `تعذر إرسال رمز جديد: ${e.message} حاول بعد قليل، أو أرسل /start لبدء طلب جديد.`);
+    }
+  }
+
+  // Manual payment-status refresh: the watch stops after
+  // paymentPollMaxAttempts, so without this a customer whose payment
+  // confirms late has no way to get the waybill delivered. Re-syncs
+  // once now; if the payment is still pending, the watch restarts for
+  // another full round instead of going silent.
+  async handleRefreshPayment(chatId, session, callbackQueryId) {
+    if (session.stage !== STAGES.AWAITING_PAYMENT || !session.orderId) {
+      await this.telegram.answerCallbackQuery(callbackQueryId, 'لا يوجد دفع قيد الانتظار حاليًا.');
+      return;
+    }
+    await this.telegram.answerCallbackQuery(callbackQueryId, 'تم التحقق من حالة الدفع.');
+    session.paymentPolls = 0;
+    await this.checkPayment(chatId, session);
+    if (session.stage === STAGES.AWAITING_PAYMENT) {
+      this.startPaymentWatch(chatId, session);
+    }
   }
 }
 

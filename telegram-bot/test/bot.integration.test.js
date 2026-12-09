@@ -6,7 +6,11 @@
 // sale prices SMSA/J&T/Aramex 16.99, RedBox 13.99.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { Bot, carrierListText } = require('../bot');
+const { loadPendingPayments, savePendingPayments } = require('../pendingPayments');
 
 // ---------- stubs ----------
 
@@ -180,6 +184,10 @@ function makeBot({ otpEnabled = false } = {}) {
   const telegram = new StubTelegram();
   const agent = new StubAgent();
   const shipchat = new StubShipChat({ otpEnabled });
+  // Each test bot gets its own temp pending-payments file, so tests
+  // never touch the real pending-payments.json next to the bot.
+  const pendingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shipchat-pending-'));
+  const pendingPaymentsPath = path.join(pendingDir, 'pending.json');
   const bot = new Bot({
     telegram,
     agent,
@@ -188,8 +196,9 @@ function makeBot({ otpEnabled = false } = {}) {
     paymentPollIntervalMs: 3_600_000, // never fires during the test
     paymentPollMaxAttempts: 40,
     shipchatClientFactory: () => shipchat,
+    pendingPaymentsPath,
   });
-  return { bot, telegram, agent, shipchat };
+  return { bot, telegram, agent, shipchat, pendingPaymentsPath };
 }
 
 const update = (chatId, text, messageId = 1) => ({
@@ -683,4 +692,185 @@ test('renewed invoice receives a fresh embedded link bound to its invoice',async
   assert.deepEqual(shipchat.checkoutRequested,{orderId:'fixture',invoiceId:'new'});
   assert.ok(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].web_app);
   assert.equal(shipchat.syncCalls,0);
+});
+
+// Live 2026-12-09 (order sh0000000028): the payment was deducted but the
+// waybill was not issued yet, and the bot said nothing — the customer
+// only saw the website's "تعذر تأكيد الدفع الآن" page. Once the server
+// moves the order out of awaiting_payment, the bot must say the payment
+// was received and the waybill is being issued, exactly once.
+test('payment received but waybill not yet issued: the bot says so once and never asks to pay again', async (t) => {
+  const { bot, telegram, shipchat } = makeBot();
+  t.after(() => bot.stop());
+  const chatId = 606;
+  const session = bot.sessionFor(chatId);
+  session.stage = 'awaiting_payment';
+  session.orderId = 'sh0000000099';
+  session.orderNumber = 'sh0000000099';
+  session.paymentUrl = 'https://pay.moyasar.test/inv-1';
+  session.selectedCourier = { name: 'سمسا', priceSar: 16.99 };
+  session.paymentPolls = 0;
+  shipchat.syncOrder = async () => ({ ok: true, id: session.orderId, state: 'paid', result: null });
+  await bot.checkPayment(chatId, session);
+  await bot.checkPayment(chatId, session);
+  const acks = telegram.sent.filter((m) => /تم استلام الدفع/.test(m.text));
+  assert.equal(acks.length, 1, 'acknowledged exactly once');
+  assert.match(acks[0].text, /جاري إصدار البوليصة/);
+  assert.match(acks[0].text, /لا تدفع مرة ثانية/);
+  assert.equal(session.stage, 'awaiting_payment');
+  // A later sync with tracking delivers the waybill as usual.
+  shipchat.syncOrder = async () => ({
+    ok: true, id: session.orderId, state: 'shipped',
+    result: { orderNumber: session.orderId, trackingId: '291758770148', status: 'Ready For Pickup', priceSar: 16.99, awsLabel: `/api/orders/${session.orderId}/label` },
+  });
+  await bot.checkPayment(chatId, session);
+  assert.equal(telegram.documents.length, 1);
+  assert.equal(session.stage, 'done');
+});
+
+// The watch stops after paymentPollMaxAttempts, but the payment may
+// confirm later. The refresh button must re-sync and restart the watch
+// instead of leaving the customer silent.
+test('after the payment watch expires, the refresh button re-syncs and restarts the watch', async (t) => {
+  const { bot, telegram, shipchat } = makeBot();
+  t.after(() => bot.stop());
+  const chatId = 607;
+  const session = bot.sessionFor(chatId);
+  session.stage = 'awaiting_payment';
+  session.orderId = 'sh0000000099';
+  session.orderNumber = 'sh0000000099';
+  session.paymentUrl = 'https://pay.moyasar.test/inv-1';
+  session.selectedCourier = { name: 'سمسا', priceSar: 16.99 };
+  session.paymentPolls = 39;
+  shipchat.syncOrder = async () => ({ ok: true, id: session.orderId, state: 'awaiting_payment', result: null });
+  await bot.checkPayment(chatId, session);
+  assert.equal(session.paymentPolls, 40);
+  assert.equal(session.paymentWatchTimer, null);
+  const maxMsg = telegram.sent.at(-1);
+  assert.match(maxMsg.text, /ما زال الدفع قيد التأكيد/);
+  assert.equal(maxMsg.extra.reply_markup.inline_keyboard[0][0].callback_data, 'refresh_payment');
+  await bot.handleUpdate(callback(chatId, 'refresh_payment'));
+  assert.equal(telegram.answers.at(-1).text, 'تم التحقق من حالة الدفع.');
+  assert.equal(session.stage, 'awaiting_payment');
+  assert.notEqual(session.paymentWatchTimer, null, 'watch restarted');
+  assert.equal(session.paymentPolls, 1, 'poll counter reset, then one sync ran');
+});
+
+// OTP: if the SMS never arrives, the customer was stuck in VERIFYING
+// with no way forward except /start (which drops the order). The
+// resend button sends a new code for the same phone.
+test('OTP resend sends a new code and updates the challenge; it does nothing outside verification', async (t) => {
+  const { bot, telegram, shipchat } = makeBot({ otpEnabled: true });
+  t.after(() => bot.stop());
+  const chatId = 608;
+  const session = bot.sessionFor(chatId);
+  session.stage = 'verifying';
+  session.otpPhone = '0550000000';
+  session.challengeId = 'challenge-0';
+  await bot.handleUpdate(callback(chatId, 'resend_otp'));
+  assert.deepEqual(shipchat.otpSent, ['0550000000']);
+  assert.equal(session.challengeId, 'challenge-1');
+  const sent = telegram.sent.at(-1);
+  assert.match(sent.text, /رمز تحقق جديدًا/);
+  assert.match(sent.text, /0550000000/);
+  assert.equal(sent.extra.reply_markup.inline_keyboard[0][0].callback_data, 'resend_otp');
+  // Outside VERIFYING the button is a no-op (stale message).
+  session.stage = 'collecting';
+  const sentCount = shipchat.otpSent.length;
+  await bot.handleUpdate(callback(chatId, 'resend_otp'));
+  assert.equal(shipchat.otpSent.length, sentCount);
+  assert.equal(telegram.answers.at(-1).text, 'لا يوجد تحقق جارٍ حاليًا.');
+});
+
+test('a wrong OTP code offers the resend button instead of only /start', async (t) => {
+  const { bot, telegram } = makeBot({ otpEnabled: true });
+  t.after(() => bot.stop());
+  const chatId = 609;
+  const session = bot.sessionFor(chatId);
+  session.stage = 'verifying';
+  session.otpPhone = '0550000000';
+  session.challengeId = 'challenge-1';
+  await bot.handleUpdate(update(chatId, '000000'));
+  const msg = telegram.sent.at(-1);
+  assert.match(msg.text, /غير صحيح/);
+  assert.equal(msg.extra.reply_markup.inline_keyboard[0][0].callback_data, 'resend_otp');
+  assert.equal(session.stage, 'verifying', 'still waiting for the code');
+});
+
+// A payment in flight is recorded durably, survives a process restart,
+// and is still delivered after the new process resumes the watch.
+test('a payment in flight is recorded, survives a restart, and is delivered after resume', async (t) => {
+  const { bot, telegram, shipchat, pendingPaymentsPath } = makeBot();
+  t.after(() => bot.stop());
+  const chatId = 610;
+
+  await bot.handleUpdate(update(chatId, '/start'));
+  await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
+  // Guided flow (#15) asks recipient first: one picker confirmation after
+  // each message, recipient details before sender details.
+  await choosePending(bot, chatId);
+  await bot.handleUpdate(update(chatId, 'المستلم سارة جوالها 0551111111 وعنوانها شارع التحلية 5', 3));
+  await choosePending(bot, chatId);
+  await bot.handleUpdate(update(chatId, 'اسمي محمد جوالي 0550000000 وعنواني شارع الملك فهد 10', 4));
+  await choosePending(bot, chatId);
+  await bot.handleUpdate(callback(chatId, 'confirm'));
+  await bot.handleUpdate(callback(chatId, 'carrier:1', 51));
+  assert.equal(bot.sessionFor(chatId).stage, 'awaiting_payment');
+
+  // The record is on disk before any restart happens.
+  const records = loadPendingPayments(pendingPaymentsPath);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].orderId, 'sh0000000099');
+  assert.equal(records[0].chatId, chatId);
+  assert.equal(records[0].courierName, 'سمسا');
+
+  // Simulate a restart: a fresh Bot on the same file, same backend.
+  const telegram2 = new StubTelegram();
+  const bot2 = new Bot({
+    telegram: telegram2,
+    agent: new StubAgent(),
+    shipchatBaseUrl: 'http://127.0.0.1:3000',
+    catalogTtlMs: 60_000,
+    paymentPollIntervalMs: 3_600_000,
+    paymentPollMaxAttempts: 40,
+    shipchatClientFactory: () => shipchat,
+    pendingPaymentsPath,
+  });
+  t.after(() => bot2.stop());
+  await bot2.resumePendingPayments();
+  const resumed = bot2.sessionFor(chatId);
+  assert.equal(resumed.stage, 'awaiting_payment');
+  assert.equal(resumed.orderId, 'sh0000000099');
+  assert.equal(resumed.selectedCourier.name, 'سمسا');
+  assert.notEqual(resumed.paymentWatchTimer, null, 'watch resumed');
+
+  // The resumed watch polls the same backend and delivers the waybill.
+  await bot2.checkPayment(chatId, resumed);
+  assert.equal(telegram2.documents.length, 0, 'first sync still unpaid');
+  await bot2.checkPayment(chatId, resumed);
+  assert.equal(telegram2.documents.length, 1);
+  assert.match(telegram2.documents[0].filename, /291758770148/);
+  assert.equal(resumed.stage, 'done');
+  // Delivery forgets the record: a later restart has nothing to resume.
+  assert.deepEqual(loadPendingPayments(pendingPaymentsPath), []);
+});
+
+// Resume must ignore stale records and must never clobber a live
+// conversation that already has an order in progress.
+test('resume ignores stale records and never clobbers a live session', async (t) => {
+  const { bot, pendingPaymentsPath } = makeBot();
+  t.after(() => bot.stop());
+  const now = Date.now();
+  savePendingPayments(pendingPaymentsPath, [
+    { chatId: 611, orderId: 'sh-stale', orderNumber: 'sh-stale', updatedAt: now - 3 * 60 * 60 * 1000 },
+    { chatId: 612, orderId: 'sh-live', orderNumber: 'sh-live', updatedAt: now },
+  ]);
+  // Chat 612 already has a live session mid-collection.
+  const live = bot.sessionFor(612);
+  live.fields.senderName = 'محمد';
+  await bot.resumePendingPayments();
+  assert.equal(bot.sessions.has(611), false, 'stale record not resumed');
+  assert.equal(bot.sessionFor(612).stage, 'collecting', 'live session untouched');
+  assert.equal(bot.sessionFor(612).fields.senderName, 'محمد');
+  assert.equal(bot.sessionFor(612).orderId, null);
 });
