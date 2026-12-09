@@ -14,6 +14,9 @@ link, and delivers the Torod waybill PDF + tracking number in the chat.
 - `catalog.js` — Saudi city/district cache + Arabic name matching.
 - `location-picker.js` — API-backed location search, eight-result pages,
   stale-button protection, back/edit navigation and verified saved addresses.
+- `input-parser.js` — contextual contact-row parsing for single-line and
+  multiline input; names/phones/places are collected together, with catalog
+  matching for district boundaries. Clear rows do not require a model call.
 - `session.js` — per-chat conversation state machine.
 - `agent.js` — Gemini agent (field extraction + Saudi-Arabic replies).
 - `config.js` — environment configuration (secrets from env only).
@@ -55,3 +58,9 @@ opens the address list; it never creates an order. A chosen address is fetched
 again before applying it, without changing the stored address. Bot checkout
 and account details are available in private chats only. SMS, order creation
 and payment otherwise retain the backend's existing controls.
+
+Collection prompts only ask for the missing fields in one short message.
+Verification expectations are shown once in the review, not after each reply.
+A contact row pasted during location search returns to collection instead of
+searching for the entire row as a city or district name. Ambiguous prose and
+mixed shipment details continue through model extraction with explicit context.

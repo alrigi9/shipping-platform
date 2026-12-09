@@ -17,6 +17,7 @@ const { Catalog } = require('./catalog');
 const { Session, STAGES, FIELD_LABELS, SHIPMENT_TYPE_LABELS } = require('./session');
 const { GeminiAgent, sanitizeFields, normalizeDigits } = require('./agent');
 const { LocationPicker, menu, editable } = require('./location-picker');
+const {parseContact, isCompoundContact} = require('./input-parser');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -173,6 +174,12 @@ class Bot {
       if (session.stage === STAGES.VERIFYING) return this.handleOtpCode(chatId, session, text);
       if (session.pendingChoice) {
         if (session.pendingChoice.saved) return this.locations.render(chatId,session);
+        if (isCompoundContact(text)) {
+          const group=session.pendingChoice.field.startsWith('sender') ? 'sender' : 'recipient';
+          session.pendingChoice=null;
+          session.stage=STAGES.COLLECTING;
+          return this.handleCollecting(chatId,session,text,group);
+        }
         return this.locations.open(chatId,session,session.pendingChoice.field,text);
       }
       if (session.stage === STAGES.REVIEW) return this.handleReviewText(chatId, session, text);
@@ -243,10 +250,21 @@ class Bot {
 
   // ---------- collecting ----------
 
-  async handleCollecting(chatId, session, text) {
+  async handleCollecting(chatId, session, text, groupOverride) {
     await this.telegram.sendChatAction(chatId, 'typing');
     const history = session.history || (session.history = []);
-    const { fields, wantsCancel } = await this.agent.respond(text, history, session.fields);
+    const local=await parseContact(text,session,this.catalogFor(chatId),groupOverride);
+    const extracted=local.complete ? {fields:{},wantsCancel:false} : await this.agent.respond(text, history, session.fields,local.group);
+    const fields={...sanitizeFields(extracted.fields),...local.fields};
+    const wantsCancel=extracted.wantsCancel;
+    // A clear contact row belongs to the requested participant, even if
+    // the model repeats the other participant's data from earlier history.
+    if (Object.keys(local.fields).length && !/المرسل.*المستلم|المستلم.*المرسل/s.test(text)) {
+      for (const key of Object.keys(fields)) {
+        if (local.group==='recipient' && key.startsWith('sender')) delete fields[key];
+        if (local.group==='sender' && ['recipientName','recipientPhone','city','district','address','shortCode'].includes(key)) delete fields[key];
+      }
+    }
     history.push({ role: 'user', text });
     if (history.length > 20) history.splice(0, history.length - 20);
 
@@ -290,11 +308,11 @@ class Bot {
     // Model text is never an authority for completion or backend actions.
     // Ask from the actual stored fields and record the message the user saw.
     session.stage = STAGES.COLLECTING;
-    const extra = menu();
     const missing = session.missingFields();
     const group = session.nextMissingGroup();
+    const extra = menu(group?.key);
     const labels = (group?.fields || []).filter(field => missing.includes(field)).map(field => FIELD_LABELS[field]);
-    const reply = `باقي ${group?.label || 'بيانات الشحنة'}: ${labels.join('، ')}.\nأرسلها هنا، وبعد اكتمال البيانات أعرض لك ملخص التأكيد، ثم شركات الشحن وأسعارها وأزرار الدفع داخل هذه المحادثة. قد يُطلب تحقق الجوال قبل إنشاء الطلب.`;
+    const reply = labels.length===1 ? `باقي ${labels[0]} فقط.` : `أرسل ${labels.join('، ')}. تقدر تجمعها برسالة واحدة.`;
     await this.send(chatId, reply, extra);
   }
 
@@ -342,7 +360,7 @@ class Bot {
 
   async showReview(chatId, session) {
     session.stage = STAGES.REVIEW;
-    await this.send(chatId, session.summary(), {
+    await this.send(chatId, `${session.summary()}\n\nبعد التأكيد قد يُطلب تحقق الجوال قبل عرض الشركات.`, {
       reply_markup: {
         inline_keyboard: [
           [{ text: '✅ تأكيد وإظهار شركات الشحن', callback_data: 'confirm' }],

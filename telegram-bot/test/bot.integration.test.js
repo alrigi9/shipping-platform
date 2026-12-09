@@ -214,7 +214,7 @@ test('a hallucinated confirmation cannot hide missing fields or invent an order'
   bot.agent.respond = async () => ({ fields: {}, reply: 'تم اعتماد طلبك وتجهيز الشحنة. تلقى رابط الدفع برسالة نصية.', wantsCancel: false });
   for (const text of ['كمل', 'وين شركات الشحن؟', 'عطني رابط عشان ادفع']) {
     await bot.handleUpdate(update(42, text));
-    assert.match(telegram.sent.at(-1).text, /باقي تفاصيل الشحنة: قيمة الشحنة/);
+    assert.match(telegram.sent.at(-1).text, /باقي قيمة الشحنة فقط/);
     assert.doesNotMatch(telegram.sent.at(-1).text, /تم اعتماد|تلقى رابط الدفع/);
     assert.equal(shipchat.lastOrderBody, undefined);
     assert.equal(bot.sessionFor(42).stage, 'collecting');
@@ -258,7 +258,7 @@ test('old confirmation buttons cannot bypass missing fields or restart payment',
   assert.match(telegram.sent.at(-1).text, /خطوة سابقة/);
   bot.sessionFor(44).stage = 'review';
   await bot.handleUpdate(callback(44, 'confirm'));
-  assert.match(telegram.sent.at(-1).text, /باقي بيانات المرسل/);
+  assert.match(telegram.sent.at(-1).text, /أرسل اسم المرسل/);
   assert.equal(shipchat.lastOrderBody, undefined);
 });
 
@@ -279,7 +279,7 @@ test('a corrected district gets its catalog ID refreshed and the next actual mis
   await bot.handleUpdate(update(46, 'حي المستلم الحمراء'));
   await choosePending(bot,46);
   assert.equal(bot.sessionFor(46).fields.districtId, 202);
-  assert.match(telegram.sent.at(-1).text, /باقي تفاصيل الشحنة: الوزن/);
+  assert.match(telegram.sent.at(-1).text, /باقي الوزن فقط/);
   assert.equal(bot.sessionFor(46).history.at(-1).text, telegram.sent.at(-1).text);
 });
 
@@ -301,6 +301,43 @@ async function choosePending(bot, chatId) {
   }
   assert.equal(bot.sessionFor(chatId).pendingChoice, null);
 }
+
+test('combined contact rows work without Gemini and preserve the other participant',async(t)=>{
+  for (const [index,row] of ['سالم 0551111111 الروضة شارع التحلية','سالم\n0551111111\nالروضة\nشارع التحلية'].entries()) {
+    const {bot,telegram}=makeBot();t.after(()=>bot.stop());
+    const chatId=80+index;seedDetails(bot,chatId);
+    Object.assign(bot.sessionFor(chatId).fields,{recipientName:'',recipientPhone:'',district:'',districtId:null,address:'',weightKg:null});
+    bot.agent.respond=async()=>{throw new Error('structured row must work without Gemini');};
+    await bot.handleUpdate(update(chatId,row));
+    const f=bot.sessionFor(chatId).fields;
+    assert.equal(f.recipientName,'سالم');assert.equal(f.recipientPhone,'0551111111');
+    assert.equal(f.address,'شارع التحلية');assert.equal(f.senderName,'محمد');
+    assert.equal(bot.sessionFor(chatId).pendingChoice.field,'district');
+    await choosePending(bot,chatId);
+    assert.equal(telegram.sent.at(-1).text,'باقي الوزن فقط.');
+    assert.ok(telegram.sent.at(-1).text.length<100);
+    assert.doesNotMatch(telegram.sent.at(-1).text,/بعد اكتمال|تحقق الجوال|إنشاء الطلب/);
+  }
+});
+test('a contact row pasted while district search is open is collected rather than searched as a place name',async(t)=>{
+  const {bot,telegram}=makeBot();t.after(()=>bot.stop());seedDetails(bot,82);
+  Object.assign(bot.sessionFor(82).fields,{recipientName:'',recipientPhone:'',district:'',districtId:null,address:''});
+  await bot.handleUpdate(callback(82,'loc:district'));
+  bot.agent.respond=async()=>{throw new Error('must not call Gemini for this row');};
+  await bot.handleUpdate(update(82,'سالم 0551111111 الروضة شارع التحلية'));
+  await choosePending(bot,82);
+  assert.equal(bot.sessionFor(82).stage,'review');
+  assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data,'confirm');
+});
+test('collection prompts stay compact and only show controls for the current participant',async(t)=>{
+  const {bot,telegram}=makeBot();t.after(()=>bot.stop());seedDetails(bot,83);
+  Object.assign(bot.sessionFor(83).fields,{recipientName:'',recipientPhone:'',address:''});
+  await bot.promptMissing(83,bot.sessionFor(83));
+  const message=telegram.sent.at(-1);
+  assert.ok(message.text.length<150);
+  assert.doesNotMatch(message.text,/بعد اكتمال|تحقق الجوال|أزرار الدفع/);
+  assert.ok(message.extra.reply_markup.inline_keyboard.flat().every(b=>!b.callback_data.includes('sender') && b.callback_data!=='saved:s'));
+});
 
 test('city search uses API choices for Arabic variants and English aliases, including a single match', async (t) => {
   const {bot,telegram}=makeBot(); t.after(()=>bot.stop());
@@ -457,7 +494,7 @@ test('full order: collect -> review -> carriers -> payment link -> waybill', asy
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
   await choosePending(bot,chatId);
   assert.ok(noPriceYet(), 'no price before the carrier list');
-  assert.match(telegram.sent.at(-1).text, /باقي/);
+  assert.match(telegram.sent.at(-1).text, /أرسل اسم المرسل/);
 
   await bot.handleUpdate(update(chatId, 'اسمي محمد جوالي 0550000000 وعنواني شارع الملك فهد 10', 3));
   assert.ok(noPriceYet());

@@ -45,6 +45,7 @@ const SYSTEM_PROMPT = `أنت مساعد شيب شات (ShipChat) في تيلج�
 9. ردك دائمًا بصيغة JSON فقط، بدون أي نص خارج JSON.
 10. أنت تستخرج البيانات فقط؛ لا تنشئ طلبًا ولا تعتمد شحنة ولا ترسل رابط دفع. لا تقل إن أي إجراء تم؛ البرنامج يعرض التأكيد والشركات والدفع بعد التحقق من الحقول.
 11. حوّل الأرقام العربية مثل ١٠٠ و٥ إلى أرقام JSON مثل 100 و5. لا تعتبر سؤال العميل اسمًا أو عنوانًا.
+12. افهم البيانات المجمعة سواء كانت في سطر واحد أو أسطر متعددة. عند طلب بيانات المستلم، «سالم 0551111111 الملقا شارع الملك خالد» تعني recipientName=سالم وrecipientPhone=0551111111 وdistrict=الملقا وaddress=شارع الملك خالد، ولا تعدّل بيانات المرسل. لا تضع أرقام مزود الشحن في أي حقل.
 
 صيغة الرد (JSON فقط):
 {"fields": {"senderName": "...", "weightKg": 2}, "reply": "نص ردك القصير باللهجة السعودية", "wantsCancel": false}
@@ -54,8 +55,8 @@ const SYSTEM_PROMPT = `أنت مساعد شيب شات (ShipChat) في تيلج�
 - إذا لم يذكر العميل أي حقل جديد، اجعل fields كائنًا فارغًا {}.
 `;
 
-function buildContents(history, messageText, currentFields) {
-  const context = `البيانات المجمعة حتى الآن (لا تسأل عنها مجددًا): ${JSON.stringify(currentFields)}`;
+function buildContents(history, messageText, currentFields, group) {
+  const context = `المجموعة المطلوبة الآن: ${group || 'استخرج التعديلات الصريحة فقط'}.\nالبيانات المجمعة حتى الآن (لا تسأل عنها مجددًا): ${JSON.stringify(currentFields)}`;
   const parts = [{ text: `${SYSTEM_PROMPT}\n\n${context}` }];
   for (const turn of history.slice(-10)) {
     parts.push({ text: `${turn.role === 'user' ? 'العميل' : 'المساعد'}: ${turn.text}` });
@@ -144,7 +145,7 @@ class GeminiAgent {
   // One agent turn. Returns {fields, reply, wantsCancel}. On any model
   // failure it returns no fields and a safe fallback reply so the
   // conversation continues instead of dying.
-  async respond(messageText, history, currentFields) {
+  async respond(messageText, history, currentFields, group) {
     const url = `${GEMINI_API_BASE}/v1beta/models/${this.model}:generateContent`;
     let res;
     try {
@@ -152,7 +153,7 @@ class GeminiAgent {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
         body: JSON.stringify({
-          contents: buildContents(history, normalizeDigits(messageText), currentFields),
+          contents: buildContents(history, normalizeDigits(messageText), currentFields, group),
           generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
         }),
         signal: AbortSignal.timeout(30_000),
