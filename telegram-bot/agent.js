@@ -79,8 +79,9 @@ const SYSTEM_PROMPT = loadSystemPrompt();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function buildContents(history, messageText, currentFields, group) {
-  const context = `المجموعة المطلوبة الآن: ${group || 'استخرج التعديلات الصريحة فقط'}.\nالبيانات المجمعة حتى الآن (لا تسأل عنها مجددًا): ${JSON.stringify(currentFields)}`;
+function buildContents(history, messageText, currentFields, group, creatorRole) {
+  const creator = creatorRole==='sender' ? 'المرسل' : creatorRole==='recipient' ? 'المستلم' : 'غير محدد';
+  const context = `صاحب الطلب هو: ${creator}. عبارات اسمي وجوالي وعنواني تخص صاحب الطلب، ولا تغيّر جهة استلام الطرد من المرسل.\nالمجموعة المطلوبة الآن: ${group || 'استخرج التعديلات الصريحة فقط'}.\nالبيانات المجمعة حتى الآن (لا تسأل عنها مجددًا): ${JSON.stringify(currentFields)}`;
   const parts = [{ text: `${SYSTEM_PROMPT}\n\n${context}` }];
   for (const turn of history.slice(-10)) {
     parts.push({ text: `${turn.role === 'user' ? 'العميل' : 'المساعد'}: ${turn.text}` });
@@ -155,7 +156,7 @@ class GeminiAgent {
   // the deterministic fallback covers extraction. Returns the parsed
   // model reply ({fields, reply, wantsCancel}) or null when the model
   // is unreachable.
-  async callModel(messageText, history, currentFields, group) {
+  async callModel(messageText, history, currentFields, group, creatorRole) {
     const url = `${GEMINI_API_BASE}/v1beta/models/${this.model}:generateContent`;
     for (let attempt = 0; attempt < 2; attempt++) {
       let res;
@@ -164,7 +165,7 @@ class GeminiAgent {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
           body: JSON.stringify({
-            contents: buildContents(history, normalizeDigits(messageText), currentFields, group),
+            contents: buildContents(history, normalizeDigits(messageText), currentFields, group, creatorRole),
             generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
           }),
           signal: AbortSignal.timeout(30_000),
@@ -198,9 +199,10 @@ class GeminiAgent {
   // real stored fields — so the conversation continues with a specific
   // missing-field question even when the model is down or its reply is
   // unparseable.
-  async respond(messageText, history, currentFields, group) {
-    const model = await this.callModel(messageText, history, currentFields, group);
-    const fallback = extractFieldsFromText(messageText);
+  async respond(messageText, history, currentFields, group, creatorRole) {
+    const model = await this.callModel(messageText, history, currentFields, group, creatorRole);
+    const extractionText=creatorRole==='recipient' ? messageText.replace(/اسمي/g,'اسم المستلم').replace(/و?جوالي/g,'جوال المستلم').replace(/و?عنواني/g,'عنوان المستلم') : messageText;
+    const fallback = extractFieldsFromText(extractionText);
     const contextual = extractFromQuestionContext(messageText, history, currentFields || {});
     // Model wins; deterministic extraction fills what the model missed.
     // sanitizeFields converts the deterministic string values (weight,

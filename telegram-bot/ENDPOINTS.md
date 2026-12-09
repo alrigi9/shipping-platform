@@ -27,7 +27,11 @@ sends none, so server-to-server calls pass). POSTs send
   digits). On success sets the `shipping-customer` session cookie.
   `POST /api/orders` refuses with 401 while OTP is enabled and the
   jar has no customer session (`assertSender` only checks that *a*
-  session exists, not that its phone matches the sender).
+  session exists, not that its phone matches the sender). The bot verifies
+  the selected order creator (sender or recipient), reuses an existing session
+  only when its phone matches, and checks the verification response phone.
+  Backend order ownership follows this authenticated account; pickup fields
+  always describe the sender.
 
 ## Catalog
 

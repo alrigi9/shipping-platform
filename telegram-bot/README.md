@@ -67,10 +67,18 @@ ShipChat backend). No network, no credentials.
 
 ## Guided collection
 
-A new `/start` clears the in-memory draft and asks for the recipient name and
-phone. The next steps are recipient city, district and street address, then
-sender name/phone, city, district and street address. Shipment contents, weight
-and contents value follow, then review and confirmation.
+A new `/start` clears the draft and offers “I am the sender” / “I am the recipient”.
+The selected creator supplies their name/phone, city, district and street address
+first; the other participant follows in the same order. Shipment contents,
+weight and contents value precede review and confirmation. Old role buttons
+cannot switch a live draft or carry into another order.
+
+OTP goes to the selected creator's phone. A remembered account is reused only
+when its normalized phone matches that creator. After verification the bot
+checks the authenticated phone before order creation. The backend owns the order
+under that authenticated account. Sender fields always remain pickup details,
+recipient fields remain delivery details; choosing recipient never swaps them.
+No saved-address writes or verification bypass are introduced.
 
 Only the current location step exposes its button. City selection opens that
 city's districts. `/locations` resumes the current step; old global location

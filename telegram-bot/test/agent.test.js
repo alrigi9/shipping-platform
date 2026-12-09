@@ -171,3 +171,16 @@ test('the agent loads SYSTEM_PROMPT.md and never answers a complete message with
   assert.ok(Object.keys(res.fields).length >= 10, 'most fields extracted without the model');
   assert.doesNotMatch(res.reply, /ما فهمت|وضح أكثر/);
 });
+
+test('recipient creator context maps personal name and phone to recipient fields',async()=>{
+  const agent=new GeminiAgent('fake-key','fake-model',async(_url,options)=>{
+    const content=JSON.parse(options.body).contents[0].parts[0].text;
+    assert.match(content,/صاحب الطلب هو: المستلم/);
+    return {ok:true,json:async()=>({candidates:[{content:{parts:[{text:'{"fields":{},"reply":""}'}]}}]})};
+  });
+  const result=await agent.respond('اسمي سارة وجوالي 0551111111',[],{},'recipient','recipient');
+  assert.equal(result.fields.recipientName,'سارة');
+  assert.equal(result.fields.recipientPhone,'0551111111');
+  assert.equal(result.fields.senderPhone,undefined);
+  assert.equal(result.fields.senderName,undefined);
+});
