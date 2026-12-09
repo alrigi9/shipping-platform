@@ -118,7 +118,7 @@ app.get('/api/quote', asyncH(async (req, res) => {
     const to = cities.find(c => Number(c.id) === toId || Number(c.cities_id) === toId);
     if (!to) throw new Error('اختر مدينة وصول من القائمة.');
     const rates = await torod.quoteWithoutOrder({ warehouse: from.warehouse, cityId: toId, weight, orderTotal: 100, boxes: 1 });
-    const carriers = applyPricing(rates,{weightKg:weight}).map(({ feePolicy, ...c }) => c);
+    const carriers = applyPricing(rates,{weightKg:weight}).map(({ feePolicy, ...c }) => ({...c,service:require('./carrier-service').serviceDetails(c)}));
     const body = { ok: true, from: from.city, to: { id: Number(to.id), name: to.name }, weight, carriers, notice: carriers.length ? undefined : require('./carrier-policy').NO_ALLOWED_COURIERS_ERROR, quotedAt: new Date().toISOString() };
     quoteCache.set(fromId, toId, weight, body);
     res.json(body);

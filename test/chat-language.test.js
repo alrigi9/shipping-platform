@@ -12,3 +12,9 @@ test('payment fields and card numbers are rejected before transcript/draft stora
 test('numeric edits preserve decimals and reject negative or ambiguous quantities',()=>{assert.equal(l.command('عدل الوزن إلى 1.5').value,'1.5');assert.equal(l.number(l.command('عدل الوزن إلى -2').value,'weightKg'),null);assert.equal(l.number('2 أو 3','weightKg'),null);assert.equal(l.number('1,000','orderTotal'),1000);assert.equal(l.number('1,5','weightKg'),1.5);assert.equal(l.number('.5','weightKg'),.5);assert.equal(l.extract('ملابس -2 كغ').weightKg,null);assert.equal(l.extract('ملابس 2 كيلو ونص').weightKg,2.5);});
 
 test('numeric input does not reinterpret unsupported units or uncertain phrases',()=>{for(const value of ['500 غرام','2g','- .5','1e3','يمكن 2','2 أو ثلاثة'])assert.equal(l.number(value,'weightKg'),null);assert.equal(l.number('1.5 kg','weightKg'),1.5);assert.equal(l.number('١٠٠ ريال سعودي','orderTotal'),100);assert.equal(l.number('2 صناديق','noOfBox'),2);assert.equal(l.placeKey('Al-Khobar'),l.placeKey('الخبر'));});
+
+test('shipping questions remain questions rather than names or compound shipment data',()=>{
+ for(const text of ['قبل أكمل، هل المندوب يستلم الطرد من بيتي؟','هل المندوب يجي البيت','أودّي الطرد لفرع أو خزانة؟'])assert.equal(l.question(text),'pickup');
+ assert.equal(l.question('متى أقدر أختار الشركة؟'),'steps');assert.equal(l.question('ليش تطلبون رمز التحقق؟'),'verification');assert.equal(l.question('وش قيمة المحتويات؟'),'value');assert.equal(l.question('كيف حالك؟'),'general');
+ for(const text of ['محمد عبدالله','Ahmed Alrigi','حي السلام','شارع الأمير محمد 25','كتاب','1 كيلو','عدل الوزن إلى كيلوين','أبغى أشحن كتاب من جدة إلى الرياض'])assert.equal(l.question(text),null,text);
+});

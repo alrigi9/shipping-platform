@@ -33,3 +33,7 @@ body{line-height:1.65}button,a,input,select,textarea{-webkit-tap-highlight-color
 .weight-price-breakdown{font-size:.85rem;line-height:1.8;color:#285c4e;background:#edf6f1;border-radius:8px;padding:8px 10px;margin:8px 0;overflow-wrap:anywhere;font-weight:400}
 .courier-weight-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.courier-weight-fields[hidden]{display:none}.courier-weight-fields .hint{grid-column:1/-1}.courier-weight-fields input{width:100%;min-width:0}
 @media(max-width:480px){.courier-weight-fields{grid-template-columns:1fr}}
+
+/* Quote cards make the handoff method visible before collecting addresses. */
+.quote-carrier{align-items:flex-start}.quote-carrier>div:first-child{min-width:0;flex:1}.quote-actions{display:flex;flex-direction:column;gap:12px;align-items:stretch;flex:0 0 auto}.quote-actions .primary{padding:10px 16px;white-space:nowrap}.quote-service-description{font-size:.88rem;line-height:1.7;margin:6px 0;color:var(--muted,#53695c)}.quote-conditions{font-size:.85rem;overflow-wrap:anywhere;margin-top:8px}.quote-conditions summary{cursor:pointer;font-weight:600}.checkout-roadmap{padding:14px;border:1px solid var(--line-strong);border-radius:12px;line-height:1.8;background:var(--sage-light,#edf4ef)}
+@media(max-width:480px){.quote-carrier{flex-direction:column}.quote-actions{width:100%;flex-direction:row;justify-content:space-between;align-items:center;gap:10px}.quote-actions .quote-price{white-space:normal}.quote-actions .primary{min-height:44px}.quote-carrier .weight-price-breakdown{margin-bottom:0}}

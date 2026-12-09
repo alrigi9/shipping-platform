@@ -33,5 +33,16 @@
     return out;
   }
   function sensitive(text){const s=digits(text);if(/\b(?:cvc|cvv|pi_secret_|sk_live_|sk_test_)|رقم البطاق[هة]|رمز البطاق[هة]/i.test(s))return true;return (s.match(/(?:\d[ -]?){13,19}/g)||[]).some(v=>{const n=v.replace(/\D/g,'');if(n.length<13||n.length>19||/^(\d)\1+$/.test(n))return false;let sum=0,alternate=false;for(let i=n.length-1;i>=0;i--){let d=+n[i];if(alternate){d*=2;if(d>9)d-=9;}sum+=d;alternate=!alternate;}return sum%10===0;});}
-  return {digits,normalize,placeKey,rank,phone,number,command,extract,sensitive};
+  function question(text){
+    const s=normalize(text);
+    const asking=/[?؟]/.test(text)||/(?:^|\s)(?:هل|كيف|ليش|ليه|متي|وين|وش|ايش|كم|ممكن|اقدر|why|how|when|where|can i|do you)(?:\s|$)/i.test(s)||/(?:المندوب|مندوب).*(?:يجي|يستلم)|(?:اودي|اوديه|اسلم).*(?:فرع|خزانه)/.test(s);
+    if(!asking&&!/^(?:ابي|ابغي|اريد)\s+(?:اعرف|افهم|اسال)/.test(s))return null;
+    if(/مندوب|يستلم|استلام|بيتي|البيت|فرع|فروع|خزانه|خزائن|pickup|drop.off/.test(s))return 'pickup';
+    if(/تحقق|رمز|جوال|otp/.test(s))return 'verification';
+    if(/قيمه|محتويات/.test(s))return 'value';
+    if(/سعر|اسعار|تكلف|ريال/.test(s))return 'price';
+    if(/شركه|شركات|اختار|اكمل|دفع/.test(s))return 'steps';
+    return 'general';
+  }
+  return {digits,normalize,placeKey,rank,phone,number,command,extract,sensitive,question};
 });

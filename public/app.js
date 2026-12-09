@@ -173,6 +173,7 @@ function resetSelection() {
 
 function resetFlow() {
   resetSelection();
+  calculatorChoice=null;hide(document.getElementById('calculatorChoiceNotice'));
   state.requestId = null; state.requestHash = null;
   hide(document.getElementById('flowError')); hide(document.getElementById('flowOk'));
 }
@@ -286,11 +287,14 @@ function renderCouriers() {
   clearFormPayment();
   const box = document.getElementById('courierList');
   box.innerHTML = '';
+  const preferred=matchingCalculatorChoice(state.order);
+  if(preferred){const note=document.createElement('p');note.className='hint';note.textContent=state.couriers.some(c=>String(c.partnerId)===preferred.partnerId)?'اختيارك المبدئي: '+preferred.name+' — راجع السعر وطريقة التسليم المحدثين، ثم أكد اختيار الشركة أدناه.':'الشركة التي اخترتها مبدئيًا غير متاحة لهذه التفاصيل؛ اختر شركة أخرى من العروض الحالية.';box.append(note);}
   state.couriers.forEach((c) => {
     const div = document.createElement('div');
     div.className = 'courier';
     div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${deliveryEstimate(c)}</span></div><div class="price">${c.priceSar} ريال</div>`;
     appendServiceSummary(div.firstElementChild,c);appendWeightPrice(div.firstElementChild,c,true);
+    if(preferred?.partnerId===String(c.partnerId)){const badge=document.createElement('span');badge.className='quote-badge';badge.textContent='اختيارك المبدئي';div.firstElementChild.prepend(badge);}
     const sale = saleInfo(c);
     if (sale) div.querySelector('.price').prepend(...saleBadgeNodes(sale));
     div.setAttribute('aria-pressed','false');div.setAttribute('aria-label',c.name+'، '+c.priceSar+' ريال — اختيار ومتابعة الدفع');
@@ -821,7 +825,27 @@ function saleBadgeNodes(sale) {
   badge.textContent = 'خصم ' + sale.pct + '%';
   return [old, badge];
 }
-function quoteCarrierRow(c, cheapest) {
+let calculatorChoice=null;
+function matchingCalculatorChoice(order){return calculatorChoice&&order&&Number(order.senderCityId)===calculatorChoice.fromId&&Number(order.cityId)===calculatorChoice.toId&&Number(order.weightKg)===calculatorChoice.weight&&(order.shipmentType||'normal')==='normal'&&Number(order.noOfBox||1)===1?calculatorChoice:null;}
+window.getCalculatorChoice=()=>calculatorChoice;
+function chooseCalculatorCarrier(c,route){
+  if(paymentStartPending||paymentSubmitting)return;
+  if(state.paymentId&&!confirm('بدأ الدفع لطلب سابق. متابعة نموذج شحنة جديدة دون إلغاء الطلب السابق؟'))return;
+  resetSelection();showView('form');window.refreshShipmentWorkspace?.();
+  prefillFormCity('senderCitySelect','senderCitySearch',route.fromId,route.fromName);
+  prefillFormCity('citySelect','citySearch',route.toId,route.toName);
+  document.getElementById('weightKg').value=String(route.weight);
+  calculatorChoice={partnerId:String(c.partnerId??c.id),name:c.name,priceSar:c.priceSar,service:c.service,...route};
+  const note=document.getElementById('calculatorChoiceNotice');note.textContent='اختيارك المبدئي: '+c.name+' — '+Number(c.priceSar).toFixed(2)+' ريال. '+courierService(c).label+'. أكمل البيانات؛ بعد التحقق من الجوال عند الحاجة نحدّث العرض وتؤكد الشركة والسعر قبل الدفع.';show(note);
+  document.getElementById('webForm').dispatchEvent(new Event('input',{bubbles:true}));
+  note.scrollIntoView({behavior:'smooth',block:'center'});document.getElementById('senderName').focus({preventScroll:true});
+}
+document.getElementById('webForm').addEventListener('change',()=>{
+  if(!calculatorChoice)return;
+  const form=document.getElementById('webForm'),d=Object.fromEntries(new FormData(form));
+  if(!matchingCalculatorChoice(d)){calculatorChoice=null;const note=document.getElementById('calculatorChoiceNotice');note.textContent='تغيّرت تفاصيل الشحنة؛ سنعرض الشركات والأسعار المناسبة للبيانات الجديدة بعد المراجعة.';show(note);}
+});
+function quoteCarrierRow(c, cheapest,route) {
   const row = document.createElement('div');
   row.className = 'quote-carrier';
   const info = document.createElement('div');
@@ -839,13 +863,17 @@ function quoteCarrierRow(c, cheapest) {
   days.className = 'quote-days';
   days.textContent = deliveryEstimate(c);
   info.append(days);
+  appendServiceSummary(info,c);
+  const method=document.createElement('p');method.className='quote-service-description';method.textContent=courierService(c).description;info.append(method);
+  if(courierService(c).warning){const details=document.createElement('details'),summary=document.createElement('summary'),warning=document.createElement('p');details.className='quote-conditions';summary.textContent='شروط وتنبيهات الشركة';warning.textContent=courierService(c).warning;warning.dir='auto';details.append(summary,warning);info.append(details);}
   appendWeightPrice(info,c,true);row.append(info);
   const price = document.createElement('span');
   price.className = 'quote-price';
   const sale = saleInfo(c);
   if (sale) price.append(...saleBadgeNodes(sale));
   price.append(document.createTextNode(Number(c.priceSar).toFixed(2) + ' ريال'));
-  row.append(price);
+  const actions=document.createElement('div');actions.className='quote-actions';actions.append(price);
+  const choose=document.createElement('button');choose.type='button';choose.className='primary';choose.textContent='اختر الشركة';choose.setAttribute('aria-label','اختر شركة '+c.name);choose.disabled=c.available===false;choose.addEventListener('click',()=>chooseCalculatorCarrier(c,route));actions.append(choose);row.append(actions);
   return row;
 }
 function prefillFormCity(selectId, inputId, cityId, cityName) {
@@ -895,19 +923,8 @@ document.getElementById('quoteForm').addEventListener('submit', async (e) => {
     return;
   }
   status.textContent = 'الأسعار من ' + (r.from?.name || '') + ' إلى ' + (r.to?.name || '') + ' — وزن ' + r.weight + ' كغ.' + (r.stale ? ' (أسعار محفوظة من آخر محاولة ناجحة)' : '');
-  r.carriers.forEach((c, i) => results.append(quoteCarrierRow(c, i === 0)));
-  const use = document.createElement('button');
-  use.type = 'button';
-  use.className = 'primary quote-use';
-  use.textContent = 'أكمل الطلب بهذه الأسعار';
-  use.addEventListener('click', () => {
-    prefillFormCity('senderCitySelect', 'senderCitySearch', fromId, r.from?.name || '');
-    prefillFormCity('citySelect', 'citySearch', toId, r.to?.name || '');
-    document.getElementById('weightKg').value = String(weight);
-    document.getElementById('webForm').scrollIntoView({ behavior: 'smooth' });
-    document.getElementById('senderName').focus({ preventScroll: true });
-  });
-  results.append(use);
+  r.carriers.forEach((c, i) => results.append(quoteCarrierRow(c,i===0,{fromId,toId,weight,fromName:r.from?.name||'',toName:r.to?.name||''})));
+  const note=document.createElement('p');note.className='hint';note.textContent='اختر شركة مبدئيًا، ثم أكمل البيانات. نؤكد التوفر والسعر حسب تفاصيل الشحنة قبل الدفع. مدة التوصيل لا تعني موعد حضور المندوب.';results.append(note);
   show(results);
 });
 
