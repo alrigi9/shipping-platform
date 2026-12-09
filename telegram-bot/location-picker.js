@@ -2,6 +2,7 @@
 const { randomBytes } = require('node:crypto');
 const { STAGES } = require('./session');
 const { sanitizeFields } = require('./agent');
+const {otpErrorMessage}=require('./shipchat');
 
 const PAGE_SIZE = 8;
 const FIELDS = {
@@ -18,6 +19,8 @@ function menu(field) {
 
 class LocationPicker {
   constructor(bot) { this.bot = bot; }
+  savedButton(session){const group=session.nextStep()?.group;if(!['sender','recipient'].includes(group))return [];return [[{text:group==='sender'?'مستودعاتي وعناويني — للمرسل':'عناويني المحفوظة — للمستلم',callback_data:`address:${session.roleToken}:${group==='sender'?'s':'r'}`}]];}
+
 
   async open(chatId, session, field, query = '') {
     const spec = FIELDS[field];
@@ -49,7 +52,7 @@ class LocationPicker {
     const p = session.pendingChoice;
     p.token = randomBytes(6).toString('hex');
     const spec = FIELDS[p.field];
-    const title = spec?.label || (p.side === 's' ? 'عنوان المرسل المحفوظ' : 'عنوان المستلم المحفوظ');
+    const title = spec?.label || (p.side === 's' ? 'مستودعاتي وعناويني — عنوان المرسل' : 'عناويني المحفوظة — عنوان المستلم');
     const totalPages = Math.max(1,Math.ceil(p.options.length/PAGE_SIZE));
     p.page = Math.max(0,Math.min(p.page,totalPages-1));
     const start = p.page*PAGE_SIZE;
@@ -63,8 +66,8 @@ class LocationPicker {
     if (p.page+1<totalPages) nav.push({text:'المزيد',callback_data:`${prefix}:page:${p.page+1}`});
     if (nav.length) buttons.push(nav);
     if (!p.saved) buttons.push([{text:'عرض الكل',callback_data:`${prefix}:all`},{text:'تحديث',callback_data:`${prefix}:refresh`}]);
-    buttons.push([{text:'رجوع',callback_data:`${prefix}:back`}]);
-    const empty = p.saved ? 'لا توجد عناوين محفوظة في حسابك. ارجع لإدخال العنوان.' : 'ما لقيت نتائج. جرّب جزءًا آخر من الاسم أو اضغط «عرض الكل».';
+    buttons.push([{text:p.saved?'إدخال عنوان جديد':'رجوع',callback_data:`${prefix}:back`}]);
+    const empty = p.saved ? 'لا توجد مستودعات أو عناوين محفوظة في حسابك بعد. اختر إدخال عنوان جديد.' : 'ما لقيت نتائج. جرّب جزءًا آخر من الاسم أو اضغط «عرض الكل».';
     const note = p.saved ? 'اختر عنوانًا من حسابك؛ تطبيقه هنا لا يعدّل العنوان المحفوظ.' : 'اختر من الأزرار أو اكتب الاسم للبحث.';
     await this.bot.send(chatId, `${title}${p.query ? ` — البحث: ${p.query}` : ''}\n${error || (p.options.length ? (p.page ? `صفحة ${p.page+1}` : '') : empty)}\n${note}`, {reply_markup:{inline_keyboard:buttons}});
   }
@@ -132,8 +135,9 @@ class LocationPicker {
     if (!auth.authenticated) {
       session.pendingChoice=null;
       session.stage=STAGES.COLLECTING;
-      return this.bot.send(chatId,'العناوين المحفوظة خاصة بحسابك. تحقق من جوالك أولًا لعرضها.',{reply_markup:{inline_keyboard:[[{text:'تحقق من الجوال لعرض عناويني',callback_data:`login-address:${side}`}],[{text:'إدخال العنوان يدويًا',callback_data:'locations'}]]}});
+      return this.bot.send(chatId,'العناوين المحفوظة خاصة بحسابك. تحقق من جوالك أولًا لعرضها.',{reply_markup:{inline_keyboard:[[{text:'تحقق من الجوال لعرض عناويني',callback_data:`address:${session.roleToken}:${side}:login`}],[{text:'إدخال العنوان يدويًا',callback_data:'locations'}]]}});
     }
+    this.bot.accounts.remember(chatId,client,auth);
     const result=await client.getAddresses();
     session.pendingChoice={saved:true,side,options:result.addresses || [],page:0};
     session.stage=STAGES.NEEDS_CITY;
@@ -159,23 +163,25 @@ class LocationPicker {
 
   async login(chatId, session, side) {
     if (!editable(session) || !['s','r'].includes(side)) return;
+    const auth=await this.bot.clientFor(chatId).customerSession();if(auth.authenticated)return this.saved(chatId,session,side);
     session.pendingChoice=null;
     session.verificationPurpose=`saved:${side}`;
     session.stage=STAGES.ACCOUNT_PHONE;
-    await this.bot.send(chatId,'اكتب جوال حسابك بصيغة 05xxxxxxxx. سنرسل رمز تحقق لعرض عناوينك المحفوظة؛ لن يتم إنشاء طلب بهذه الخطوة.');
+    await this.bot.send(chatId,'اكتب جوال حسابك بصيغة 05xxxxxxxx. سنرسل رمز تحقق لعرض عناوينك المحفوظة؛ لن يتم إنشاء طلب بهذه الخطوة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
   }
 
   async phone(chatId, session, text) {
     const phone=sanitizeFields({senderPhone:text}).senderPhone;
     if (!phone) return this.bot.send(chatId,'اكتب رقم جوال سعودي صحيح بصيغة 05xxxxxxxx، أو /cancel للإلغاء.');
     try {
-      const sent=await this.bot.clientFor(chatId).sendOtp(phone);
+      const client=this.bot.clientFor(chatId),sent=await client.sendOtp(phone);
+      if(sent.authenticated&&sanitizeFields({senderPhone:sent.phone}).senderPhone===phone){session.stage=STAGES.COLLECTING;return this.saved(chatId,session,session.verificationPurpose.split(':')[1]);}
       session.otpPhone=phone;
       session.challengeId=sent.challengeId;
       session.stage=STAGES.VERIFYING;
       await this.bot.send(chatId,'أرسلنا رمز التحقق. اكتب الرمز لعرض عناوين حسابك المحفوظة.');
-    } catch {
-      await this.bot.send(chatId,'تعذر إرسال الرمز الآن. حاول لاحقًا أو أرسل /cancel.');
+    } catch(e) {
+      await this.bot.send(chatId,otpErrorMessage(e,true));
     }
   }
 }

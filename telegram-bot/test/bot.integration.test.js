@@ -352,7 +352,7 @@ test('guided order asks contact, city, district and address for recipient then s
   const id=90,s=recipientSession(bot, id);
   bot.agent.respond=async()=>{throw new Error('simple guided replies must work without Gemini');};
   const last=()=>telegram.sent.at(-1);
-  const keys=()=>last().extra.reply_markup?.inline_keyboard?.flat().map(b=>b.callback_data).filter(k=>!['flow:back','flow:edit','home','workspace:location'].includes(k)) || [];
+  const keys=()=>last().extra.reply_markup?.inline_keyboard?.flat().map(b=>b.callback_data).filter(k=>!k.startsWith('address:')&&!['flow:back','flow:edit','home','workspace:location'].includes(k)) || [];
   await bot.handleUpdate(update(id,'/new'));
   await chooseRole(bot,id,'recipient');
   assert.match(last().text,/المستلم.*اسمك وجوالك/);
@@ -1091,4 +1091,35 @@ test('restored account sessions are checked by the server before history and rej
  bot.clients.clear();bot.shipchatClientFactory=clientFactory;bot.accounts=new Accounts(bot);
  await bot.handleUpdate(callback(1400,'account:login'));assert.equal(reads,1);assert.equal(sends,0);assert.equal(bot.sessionFor(1400).historyLogin,null);
  valid=false;await bot.handleUpdate(callback(1400,'account:login'));assert.equal(reads,1);assert.equal(sends,0);assert.equal(bot.sessionFor(1400).historyLogin.phase,'phone');assert.equal(bot.accounts.rows.length,0);
+});
+
+for(const role of ['sender','recipient'])test(`saved account address fills ${role} without retyping or changing the stored warehouse`,async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1500,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0550000000';
+ const saved={id:'owned-warehouse',version:3,label:'المستودع الرئيسي',name:'محمد أحمد',phone:'0550000000',city:'الرياض',cityId:3,district:'النرجس',districtId:101,address:'شارع الملك فهد مبنى 10',isDefault:true};shipchat.savedAddresses=[saved];
+ await chooseRole(bot,id,role);assert.ok(telegram.sent.at(-1).extra.reply_markup.keyboard.flat().some(b=>b.text==='مستودعاتي وعناويني'));
+ await bot.handleUpdate(update(id,'مستودعاتي وعناويني'));assert.equal(s.pendingChoice.saved,true);assert.match(telegram.sent.at(-1).text,/المحفوظة|مستودعاتي/);
+ await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
+ if(role==='sender'){assert.equal(s.fields.senderName,saved.name);assert.equal(s.fields.senderPhone,saved.phone);assert.equal(s.fields.senderAddressId,saved.id);assert.equal(s.fields.senderAddressVersion,3);assert.equal(s.fields.senderCityId,3);assert.equal(s.fields.senderDistrictId,101);assert.equal(s.fields.senderAddress,saved.address);assert.equal(s.fields.recipientName,'');}
+ else{assert.equal(s.fields.recipientName,saved.name);assert.equal(s.fields.recipientPhone,saved.phone);assert.equal(s.fields.cityId,3);assert.equal(s.fields.districtId,101);assert.equal(s.fields.address,saved.address);assert.equal(s.fields.senderAddressId,undefined);assert.equal(s.fields.senderName,'');}
+ assert.equal(s.nextStep().group,role==='sender'?'recipient':'sender');assert.deepEqual(shipchat.savedAddresses,[saved]);assert.equal(shipchat.otpSent.length,0);assert.equal(shipchat.lastOrderBody,undefined);
+});
+test('saved addresses require account verification and resume the requested party after OTP',async t=>{
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1501,s=bot.sessionFor(id);shipchat.savedAddresses=[];await chooseRole(bot,id,'sender');
+ await bot.handleUpdate(callback(id,`address:${s.roleToken}:s`));assert.equal(shipchat.addressReads,undefined);assert.equal(shipchat.otpSent.length,0);
+ await bot.handleUpdate(callback(id,`address:${s.roleToken}:s:login`));assert.equal(s.stage,'account_phone');
+ await bot.handleUpdate({message:{chat:{id,type:'private'},contact:{phone_number:'0550000000'}}});assert.equal(s.stage,'verifying');
+ await bot.handleUpdate(update(id,'000000'));assert.equal(shipchat.addressReads,undefined);
+ await bot.handleUpdate(update(id,'123456'));assert.equal(s.pendingChoice.saved,true);assert.equal(s.pendingChoice.side,'s');assert.equal(shipchat.lastOrderBody,undefined);
+});
+test('saved address entry rejects old shipment tokens and the wrong participant',async t=>{
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1502,s=bot.sessionFor(id);await chooseRole(bot,id,'recipient');
+ await bot.handleUpdate(callback(id,`address:${s.roleToken}:s`));await bot.handleUpdate(callback(id,'address:oldtoken:r'));assert.equal(shipchat.addressReads,undefined);assert.equal(shipchat.otpSent.length,0);
+});
+test('shared contact supplies its name and phone together without replacing an existing name',async t=>{
+ const {bot}=makeBot();t.after(()=>bot.stop());const id=1503,s=bot.sessionFor(id);await chooseRole(bot,id,'recipient');
+ await bot.handleUpdate({message:{chat:{id,type:'private'},contact:{phone_number:'+966550000000',first_name:'Ahmed',last_name:'Ali'}}});assert.equal(s.fields.recipientName,'Ahmed Ali');assert.equal(s.fields.recipientPhone,'0550000000');assert.equal(s.nextStep().key,'city');
+ s.fields.recipientPhone='';await bot.handleUpdate({message:{chat:{id,type:'private'},contact:{phone_number:'0550000000',first_name:'اسم مختلف'}}});assert.equal(s.fields.recipientName,'Ahmed Ali');
+});
+test('a changed saved warehouse is refreshed before applying its data',async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1504,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0550000000';shipchat.savedAddresses=[{id:'owned',version:1,label:'المستودع',city:'الرياض'}];await chooseRole(bot,id,'sender');await bot.handleUpdate(update(id,'مستودعاتي وعناويني'));const token=s.pendingChoice.token;shipchat.savedAddresses=[{id:'owned',version:2,label:'المستودع الجديد',city:'الرياض'}];await bot.handleUpdate(callback(id,`pick:${token}:item:0`));assert.equal(s.fields.senderName,'');assert.equal(s.pendingChoice.options[0].version,2);assert.ok(telegram.sent.some(m=>m.text.includes('تغير العنوان المحفوظ')));
 });

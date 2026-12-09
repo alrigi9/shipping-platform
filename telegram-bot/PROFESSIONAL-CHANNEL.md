@@ -123,3 +123,13 @@ not stored there. Checkout and account login always recheck server validity;
 expired/revoked sessions or a different creator phone require verification.
 The existing server session lifetime is 90 days; remembering it does not extend
 that expiry. Include `.accounts` in encrypted state backups and token rotations.
+
+### Saved warehouses and contact sharing
+
+After selecting sender/recipient, the keyboard offers saved warehouses/addresses
+before any manual entry. Current-party prompts also include a shipment-bound
+saved-address button. Reads use the verified customer's `/api/account/addresses`;
+unauthenticated users verify before seeing the list. Selecting re-reads ownership
+and version, fills only the requested party, and never updates the saved address.
+Retired global buttons remain inert. Telegram contact first/last names fill only
+a missing name in the current contact step; existing names are preserved.
