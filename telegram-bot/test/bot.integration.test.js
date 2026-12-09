@@ -6,7 +6,7 @@
 // sale prices SMSA/J&T/Aramex 16.99, RedBox 13.99.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Bot } = require('../bot');
+const { Bot, carrierListText } = require('../bot');
 
 // ---------- stubs ----------
 
@@ -191,6 +191,102 @@ const update = (chatId, text, messageId = 1) => ({
 const callback = (chatId, data, messageId = 50) => ({
   update_id: 100 + messageId,
   callback_query: { id: `cb-${messageId}`, data, message: { message_id: messageId, chat: { id: chatId } } },
+});
+
+function seedDetails(bot, chatId) {
+  Object.assign(bot.sessionFor(chatId).fields, {
+    senderName: 'محمد', senderPhone: '0550000000', senderCity: 'الرياض', senderCityId: 3,
+    senderDistrict: 'النرجس', senderDistrictId: 101, senderAddress: 'شارع الملك فهد',
+    recipientName: 'سارة', recipientPhone: '0551111111', city: 'جدة', cityId: 2108,
+    district: 'الروضة', districtId: 201, address: 'شارع التحلية',
+    itemDescription: 'شنطة', orderTotal: 100, weightKg: 5,
+  });
+}
+
+test('a hallucinated confirmation cannot hide missing fields or invent an order', async (t) => {
+  const { bot, telegram, shipchat } = makeBot();
+  t.after(() => bot.stop());
+  seedDetails(bot, 42);
+  bot.sessionFor(42).fields.orderTotal = null;
+  bot.agent.respond = async () => ({ fields: {}, reply: 'تم اعتماد طلبك وتجهيز الشحنة. تلقى رابط الدفع برسالة نصية.', wantsCancel: false });
+  for (const text of ['كمل', 'وين شركات الشحن؟', 'عطني رابط عشان ادفع']) {
+    await bot.handleUpdate(update(42, text));
+    assert.match(telegram.sent.at(-1).text, /باقي تفاصيل الشحنة: قيمة الشحنة/);
+    assert.doesNotMatch(telegram.sent.at(-1).text, /تم اعتماد|تلقى رابط الدفع/);
+    assert.equal(shipchat.lastOrderBody, undefined);
+    assert.equal(bot.sessionFor(42).stage, 'collecting');
+  }
+  assert.ok(bot.sessionFor(42).history.filter(h => h.role === 'assistant').every(h => !/تم اعتماد/.test(h.text)));
+});
+
+test('screenshot flow: Arabic amounts -> review -> text confirmation -> OTP -> carrier buttons -> hosted payment button', async (t) => {
+  const { bot, telegram, shipchat } = makeBot({ otpEnabled: true });
+  t.after(() => bot.stop());
+  seedDetails(bot, 43);
+  Object.assign(bot.sessionFor(43).fields, { itemDescription: '', orderTotal: null, weightKg: null });
+  bot.agent.respond = async () => ({ fields: { itemDescription: 'شنطة', orderTotal: '١٠٠', weightKg: '٥' }, reply: 'تم اعتماد طلبك', wantsCancel: false });
+  await bot.handleUpdate(update(43, 'شنطه\n١٠٠ ريال\n٥ كيلو'));
+  assert.equal(bot.sessionFor(43).stage, 'review');
+  assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data, 'confirm');
+  assert.doesNotMatch(telegram.sent.at(-1).text, /تم اعتماد/);
+  await bot.handleUpdate(update(43, 'كمل'));
+  assert.equal(bot.sessionFor(43).stage, 'verifying');
+  assert.equal(shipchat.lastOrderBody, undefined);
+  await bot.handleUpdate(update(43, '١٢٣٤٥٦'));
+  assert.equal(shipchat.lastOrderBody.orderTotal, 100);
+  assert.equal(shipchat.lastOrderBody.weightKg, 5);
+  assert.equal(bot.sessionFor(43).stage, 'choosing_carrier');
+  await bot.handleUpdate(update(43, 'وين الشركات؟'));
+  assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard.length, 4);
+  await bot.handleUpdate(callback(43, 'carrier:1'));
+  assert.equal(bot.sessionFor(43).stage, 'awaiting_payment');
+  await bot.handleUpdate(update(43, 'وين رابط الدفع؟'));
+  assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].url, 'https://pay.moyasar.test/inv-1');
+  assert.equal(shipchat.syncCalls, 0, 'no payment or fulfillment during this flow');
+  assert.equal(telegram.documents.length, 0);
+});
+
+test('old confirmation buttons cannot bypass missing fields or restart payment', async (t) => {
+  const { bot, telegram, shipchat } = makeBot();
+  t.after(() => bot.stop());
+  await bot.handleUpdate(callback(44, 'confirm'));
+  assert.equal(shipchat.lastOrderBody, undefined);
+  assert.equal(shipchat.otpSent.length, 0);
+  assert.match(telegram.sent.at(-1).text, /خطوة سابقة/);
+  bot.sessionFor(44).stage = 'review';
+  await bot.handleUpdate(callback(44, 'confirm'));
+  assert.match(telegram.sent.at(-1).text, /باقي بيانات المرسل/);
+  assert.equal(shipchat.lastOrderBody, undefined);
+});
+
+test('a new order clears the previous model conversation', async (t) => {
+  const { bot } = makeBot();
+  t.after(() => bot.stop());
+  bot.sessionFor(45).history.push({ role: 'user', text: 'old order private details' });
+  await bot.handleUpdate(update(45, '/start'));
+  assert.ok(!bot.sessionFor(45).history.some(h => /old order/.test(h.text)));
+});
+
+test('a corrected district gets its catalog ID refreshed and the next actual missing field is requested', async (t) => {
+  const { bot, telegram } = makeBot();
+  t.after(() => bot.stop());
+  seedDetails(bot, 46);
+  bot.sessionFor(46).fields.weightKg = null;
+  bot.agent.respond = async () => ({ fields: { district: 'الحمراء' }, reply: 'الطلب جاهز', wantsCancel: false });
+  await bot.handleUpdate(update(46, 'حي المستلم الحمراء'));
+  assert.equal(bot.sessionFor(46).fields.districtId, 202);
+  assert.match(telegram.sent.at(-1).text, /باقي تفاصيل الشحنة: الوزن/);
+  assert.equal(bot.sessionFor(46).history.at(-1).text, telegram.sent.at(-1).text);
+});
+
+test('carrier list includes the backend handoff method and notices before payment', () => {
+  const text = carrierListText([{ name: 'شركة تجريبية', priceSar: 22.74, service: {
+    label: 'تسليم الشحنة للفرع', notices: ['تنبيه تجريبي'], warning: 'تعليمات المزود',
+  } }]);
+  assert.match(text, /22\.74 ريال/);
+  assert.match(text, /طريقة التسليم: تسليم الشحنة للفرع/);
+  assert.match(text, /تنبيه تجريبي/);
+  assert.match(text, /تعليمات المزود/);
 });
 
 // ---------- the full order ----------

@@ -97,6 +97,7 @@ class Session {
     this.paymentPolls = 0;
     this.paymentWatchTimer = null;
     this.updatedAt = Date.now();
+    this.history = [];
   }
 
   touch() {
@@ -181,6 +182,7 @@ class Session {
   }
 
   resetForNewOrder() {
+    this.stopPaymentWatch();
     const chatId = this.chatId;
     const fresh = new Session(chatId);
     Object.assign(this, fresh);
