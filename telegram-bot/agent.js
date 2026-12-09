@@ -43,6 +43,8 @@ const SYSTEM_PROMPT = `أنت مساعد شيب شات (ShipChat) في تيلج�
 7. رقم الجوال السعودي يبدأ بـ 05 ويتكون من 10 أرقام. إذا كان الرقم ناقصًا أو بصيغة خاطئة، اطلب تصحيحه ولا تستخرجه.
 8. الوزن رقم بالكيلو؛ إذا قال "كيلوين" فهو 2.
 9. ردك دائمًا بصيغة JSON فقط، بدون أي نص خارج JSON.
+10. أنت تستخرج البيانات فقط؛ لا تنشئ طلبًا ولا تعتمد شحنة ولا ترسل رابط دفع. لا تقل إن أي إجراء تم؛ البرنامج يعرض التأكيد والشركات والدفع بعد التحقق من الحقول.
+11. حوّل الأرقام العربية مثل ١٠٠ و٥ إلى أرقام JSON مثل 100 و5. لا تعتبر سؤال العميل اسمًا أو عنوانًا.
 
 صيغة الرد (JSON فقط):
 {"fields": {"senderName": "...", "weightKg": 2}, "reply": "نص ردك القصير باللهجة السعودية", "wantsCancel": false}
@@ -78,6 +80,13 @@ function parseJsonReply(text) {
   }
 }
 
+function normalizeDigits(value) {
+  return String(value ?? '')
+    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x06f0))
+    .replace(/٫/g, '.').replace(/٬/g, '');
+}
+
 // Field-level validation of what the model extracted. Anything invalid is
 // dropped (never stored) so the bot asks the customer again instead of
 // sending bad data to the server.
@@ -86,16 +95,17 @@ function sanitizeFields(raw) {
   const out = {};
   const str = (v, max = 200) => (typeof v === 'string' && v.trim().length > 0 && v.trim().length <= max ? v.trim() : undefined);
   const phone = (v) => {
-    const p = String(v || '').replace(/[\s-]/g, '');
+    const p = normalizeDigits(v).replace(/[\s-]/g, '');
     const normalized = p.startsWith('+966') ? '0' + p.slice(4) : p.startsWith('966') ? '0' + p.slice(3) : p;
     return /^05\d{8}$/.test(normalized) ? normalized : undefined;
   };
   const num = (v, min, max) => {
-    const n = typeof v === 'string' ? Number(v.replace(/,/g, '.')) : Number(v);
+    if (v == null || typeof v === 'boolean' || (typeof v !== 'number' && typeof v !== 'string')) return undefined;
+    const n = typeof v === 'string' ? Number(normalizeDigits(v).replace(/,/g, '.')) : v;
     return Number.isFinite(n) && n >= min && n <= max ? n : undefined;
   };
   const shortCode = (v) => {
-    const c = String(v || '').trim().toUpperCase().replace(/[\s-]/g, '');
+    const c = normalizeDigits(v).trim().toUpperCase().replace(/[\s-]/g, '');
     return /^[A-Z]{4}\d{4}$/.test(c) ? c : undefined;
   };
 
@@ -142,7 +152,7 @@ class GeminiAgent {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
         body: JSON.stringify({
-          contents: buildContents(history, messageText, currentFields),
+          contents: buildContents(history, normalizeDigits(messageText), currentFields),
           generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
         }),
         signal: AbortSignal.timeout(30_000),
@@ -167,4 +177,4 @@ class GeminiAgent {
   }
 }
 
-module.exports = { GeminiAgent, SYSTEM_PROMPT, parseJsonReply, sanitizeFields, buildContents };
+module.exports = { GeminiAgent, SYSTEM_PROMPT, parseJsonReply, sanitizeFields, buildContents, normalizeDigits };

@@ -9,6 +9,13 @@ test_dir=$(mktemp -d)
 trap 'rm -rf -- "$test_dir"' EXIT
 chmod 755 "$test_dir"
 install -m 644 "$source_dir"/test/*.test.js "$test_dir/"
+# The bot runs as a separate service, so its source is not in the web
+# image. Stage its built-in-only tests under /app/test for node --test.
+if [[ -d $source_dir/telegram-bot ]]; then
+  mkdir -p "$test_dir/telegram-bot/test"
+  install -m 644 "$source_dir"/telegram-bot/*.js "$test_dir/telegram-bot/"
+  install -m 644 "$source_dir"/telegram-bot/test/*.test.js "$test_dir/telegram-bot/test/"
+fi
 docker run --rm --network none --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
   --entrypoint sh "$image" -c \

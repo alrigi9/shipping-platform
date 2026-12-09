@@ -4,7 +4,25 @@
 // No network, no credentials.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { GeminiAgent, parseJsonReply, sanitizeFields } = require('../agent');
+const { GeminiAgent, parseJsonReply, sanitizeFields, normalizeDigits } = require('../agent');
+
+test('Arabic/Persian digits are normalized for amounts, weight, phone and short address', () => {
+  assert.equal(normalizeDigits('١٠٠ ٥ ۲٫۵'), '100 5 2.5');
+  assert.deepEqual(sanitizeFields({
+    orderTotal: '١٠٠', weightKg: '٥', noOfBox: '۲',
+    senderPhone: '٠٥٥٠٠٠٠٠٠٠', shortCode: 'ABCD١٢٣٤',
+  }), { orderTotal: 100, weightKg: 5, noOfBox: 2, senderPhone: '0550000000', shortCode: 'ABCD1234' });
+  assert.deepEqual(sanitizeFields({ orderTotal: true, weightKg: [5] }), {});
+});
+
+test('Gemini receives normalized numeric input before field extraction', async () => {
+  const agent = new GeminiAgent('test-key', 'test-model', async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.contents[0].parts.at(-1).text, 'العميل: شنطة 100 ريال 5 كيلو');
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"fields":{},"reply":"تمام"}' }] } }] }) };
+  });
+  await agent.respond('شنطة ١٠٠ ريال ٥ كيلو', [], {});
+});
 
 test('parseJsonReply reads plain JSON', () => {
   const parsed = parseJsonReply('{"fields": {"weightKg": 2}, "reply": "تمام", "wantsCancel": false}');

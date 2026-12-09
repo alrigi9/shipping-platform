@@ -14,8 +14,8 @@
 const { TelegramClient } = require('./telegram');
 const { ShipChatClient, ShipChatError } = require('./shipchat');
 const { Catalog } = require('./catalog');
-const { Session, STAGES, SHIPMENT_TYPE_LABELS } = require('./session');
-const { GeminiAgent } = require('./agent');
+const { Session, STAGES, FIELD_LABELS, SHIPMENT_TYPE_LABELS } = require('./session');
+const { GeminiAgent, sanitizeFields, normalizeDigits } = require('./agent');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -53,6 +53,9 @@ function carrierListText(couriers) {
       : '';
     const days = c.days ? ` — ${c.days} ${c.days === 1 ? 'يوم' : 'أيام'} تقريبًا` : '';
     lines.push(`• ${c.name}: ${c.priceSar} ريال${was}${days}`);
+    if (c.service?.label) lines.push(`  طريقة التسليم: ${c.service.label}`);
+    for (const notice of c.service?.notices || []) lines.push(`  تنبيه: ${notice}`);
+    if (c.service?.warning) lines.push(`  ${c.service.warning}`);
   }
   lines.push('', 'اختر الشركة من الأزرار بالأسفل.');
   return lines.join('\n');
@@ -90,7 +93,13 @@ class Bot {
   }
 
   async send(chatId, text, extra = {}) {
-    return this.telegram.sendMessage(chatId, text, extra);
+    const result = await this.telegram.sendMessage(chatId, text, extra);
+    const session = this.sessions.get(chatId);
+    if (session && [STAGES.COLLECTING, STAGES.NEEDS_CITY, STAGES.NEEDS_DISTRICT, STAGES.REVIEW].includes(session.stage)) {
+      session.history.push({ role: 'assistant', text });
+      if (session.history.length > 20) session.history.splice(0, session.history.length - 20);
+    }
+    return result;
   }
 
   // ---------- lifecycle ----------
@@ -148,8 +157,14 @@ class Bot {
 
       if (session.stage === STAGES.VERIFYING) return this.handleOtpCode(chatId, session, text);
       if (session.stage === STAGES.REVIEW) return this.handleReviewText(chatId, session, text);
-      if (session.stage === STAGES.CHOOSING_CARRIER || session.stage === STAGES.AWAITING_PAYMENT) {
-        await this.send(chatId, 'اختر من الأزرار بالأسفل لو سمحت 🙂');
+      if (session.stage === STAGES.CHOOSING_CARRIER) {
+        await this.send(chatId, carrierListText(session.couriers), carrierButtons(session.couriers));
+        return;
+      }
+      if (session.stage === STAGES.AWAITING_PAYMENT) {
+        await this.send(chatId, `طلبك ${session.orderNumber} بانتظار الدفع. افتح رابط الدفع من الزر:`, {
+          reply_markup: { inline_keyboard: [[{ text: '💳 فتح رابط الدفع', url: session.paymentUrl }]] },
+        });
         return;
       }
       if (session.stage === STAGES.DONE) {
@@ -193,7 +208,7 @@ class Bot {
   }
 
   async handleContact(chatId, session, phoneNumber) {
-    const normalized = String(phoneNumber).replace(/[\s-]/g, '');
+    const normalized = normalizeDigits(phoneNumber).replace(/[\s-]/g, '');
     const local = normalized.startsWith('+966') ? '0' + normalized.slice(4) : normalized.startsWith('966') ? '0' + normalized.slice(3) : normalized;
     if (!/^05\d{8}$/.test(local)) {
       await this.send(chatId, 'رقم الجوال غير سعودي. اكتب رقمك بصيغة 05xxxxxxxx لو سمحت.');
@@ -207,12 +222,10 @@ class Bot {
   // ---------- collecting ----------
 
   async handleCollecting(chatId, session, text) {
-    const client = this.clientFor(chatId);
     await this.telegram.sendChatAction(chatId, 'typing');
     const history = session.history || (session.history = []);
-    const { fields, reply, wantsCancel } = await this.agent.respond(text, history, session.fields);
+    const { fields, wantsCancel } = await this.agent.respond(text, history, session.fields);
     history.push({ role: 'user', text });
-    history.push({ role: 'assistant', text: reply });
     if (history.length > 20) history.splice(0, history.length - 20);
 
     if (wantsCancel) {
@@ -221,7 +234,21 @@ class Bot {
       return;
     }
 
-    Object.assign(session.fields, fields);
+    const validated = sanitizeFields(fields);
+    // A corrected place name must be resolved again, never kept with an old ID.
+    for (const side of [
+      ['senderCity', 'senderCityId', 'senderDistrict', 'senderDistrictId'],
+      ['city', 'cityId', 'district', 'districtId'],
+    ]) {
+      const [city, cityId, district, districtId] = side;
+      if (validated[city] && validated[city] !== session.fields[city]) {
+        session.fields[cityId] = null;
+        session.fields[districtId] = null;
+        if (!validated[district]) session.fields[district] = '';
+      }
+      if (validated[district] && validated[district] !== session.fields[district]) session.fields[districtId] = null;
+    }
+    Object.assign(session.fields, validated);
     const progressed = await this.resolveGeography(chatId, session);
     if (!progressed) return; // waiting on disambiguation buttons / lookup error
 
@@ -230,10 +257,18 @@ class Bot {
       return;
     }
 
-    // Ask for the sender phone with a share-contact shortcut when it is
-    // the only missing sender field.
+    await this.promptMissing(chatId, session);
+  }
+
+  async promptMissing(chatId, session) {
+    // Model text is never an authority for completion or backend actions.
+    // Ask from the actual stored fields and record the message the user saw.
+    session.stage = STAGES.COLLECTING;
     let extra = {};
     const missing = session.missingFields();
+    const group = session.nextMissingGroup();
+    const labels = (group?.fields || []).filter(field => missing.includes(field)).map(field => FIELD_LABELS[field]);
+    const reply = `باقي ${group?.label || 'بيانات الشحنة'}: ${labels.join('، ')}.\nأرسلها هنا، وبعد اكتمال البيانات أعرض لك ملخص التأكيد، ثم شركات الشحن وأسعارها وأزرار الدفع داخل هذه المحادثة. قد يُطلب تحقق الجوال قبل إنشاء الطلب.`;
     if (missing.includes('senderPhone') && session.fields.senderPhone === '') {
       extra = {
         reply_markup: {
@@ -353,12 +388,21 @@ class Bot {
   }
 
   async handleReviewText(chatId, session, text) {
+    if (/^(?:كمل|كمّل|اكمل|أكمل|تأكيد|تاكيد|أكد|اكد|موافق|نعم|تمام)[.!؟\s]*$/.test(text.trim())) {
+      return this.handleConfirm(chatId, session);
+    }
     // A correction in the review stage: extract it and re-show the review.
     session.stage = STAGES.COLLECTING;
     await this.handleCollecting(chatId, session, text);
   }
 
   async handleConfirm(chatId, session) {
+    if (session.stage !== STAGES.REVIEW) {
+      await this.send(chatId, 'هذا التأكيد يخص خطوة سابقة. أكمل الخطوة الحالية أو أرسل /start لطلب جديد.');
+      return;
+    }
+    if (!session.isComplete()) return this.promptMissing(chatId, session);
+    if (!await this.resolveGeography(chatId, session)) return;
     const client = this.clientFor(chatId);
     // SMS verification gate (only when the server requires it).
     let auth;
@@ -385,7 +429,7 @@ class Bot {
   }
 
   async handleOtpCode(chatId, session, text) {
-    const code = text.replace(/[\s-]/g, '');
+    const code = normalizeDigits(text).replace(/[\s-]/g, '');
     if (!/^\d{4,8}$/.test(code)) {
       await this.send(chatId, 'الرمز يتكون من 4 إلى 8 أرقام. اكتب الرمز المرسل إلى جوالك لو سمحت.');
       return;
@@ -469,6 +513,10 @@ class Bot {
   }
 
   async handleCarrierPicked(chatId, session, partnerId, callbackQueryId) {
+    if (session.stage !== STAGES.CHOOSING_CARRIER) {
+      await this.telegram.answerCallbackQuery(callbackQueryId, 'هذا الاختيار يخص خطوة سابقة؛ أكمل الخطوة الحالية.');
+      return;
+    }
     const courier = session.couriers.find((c) => String(c.partnerId) === String(partnerId));
     if (!courier) {
       await this.telegram.answerCallbackQuery(callbackQueryId, 'شركة الشحن غير متاحة الآن؛ حدّث القائمة.');
@@ -638,7 +686,7 @@ class Bot {
     const progressed = await this.resolveGeography(chatId, session);
     if (!progressed) return;
     if (session.isComplete()) await this.showReview(chatId, session);
-    else await this.send(chatId, 'تمام، وش باقي من البيانات؟');
+    else await this.promptMissing(chatId, session);
   }
 
   async renewInvoice(chatId, session) {
