@@ -739,12 +739,13 @@ class Bot {
         }
         await this.telegram.answerCallbackQuery(query.id);
         await this.experience.event(chatId,'role');
-        return this.send(chatId,`نبدأ ببياناتك بصفتك ${role==='sender' ? 'المرسل' : 'المستلم'}. اختر من مستودعاتك وعناوينك المحفوظة، أو أرسل اسمك وجوالك.\nإذا احتجنا تحققًا، سيصلك الرمز أنت.`,{reply_markup:{keyboard:[[{text:'مستودعاتي وعناويني'}],[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+        return this.locations.start(chatId,session,query.from||{});
       }
       if (!session.creatorRole && !session.orderId) {
         await this.telegram.answerCallbackQuery(query.id);
         return this.promptRole(chatId,session);
       }
+      if(kind==='name'){await this.telegram.answerCallbackQuery(query.id);return this.locations.confirmName(chatId,session,rest[0],rest[1]);}
       if (kind === 'terms') {
         const courier=session.selectedCourier;
         if (!courier || String(courier.partnerId)!==rest[0] || ![STAGES.AWAITING_PAYMENT,STAGES.CHOOSING_CARRIER].includes(session.stage)) {

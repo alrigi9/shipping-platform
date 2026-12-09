@@ -552,13 +552,14 @@ test('retired saved-address buttons never load account addresses or send OTP', a
   shipchat.authenticated=true;
   shipchat.savedAddresses=[{id:'existing-address',name:'عنوان قديم'}];
   await chooseRole(bot,65,'recipient');
+  const initialReads=shipchat.addressReads;
   for (const action of ['saved:s','saved:r','login-address:s','login-address:r']) {
     await bot.handleUpdate(callback(65,action));
     assert.equal(recipientSession(bot, 65).pendingChoice,null);
     assert.equal(recipientSession(bot, 65).stage,'collecting');
     assert.equal(telegram.sent.at(-1).text.split('\n').at(-1),'أرسل اسم المستلم وجوال المستلم.');
   }
-  assert.equal(shipchat.addressReads,undefined);
+  assert.equal(shipchat.addressReads,initialReads);
   assert.equal(shipchat.otpSent.length,0);
   assert.equal(shipchat.lastOrderBody,undefined);
   assert.deepEqual(shipchat.savedAddresses,[{id:'existing-address',name:'عنوان قديم'}]);
@@ -1096,7 +1097,7 @@ test('restored account sessions are checked by the server before history and rej
 for(const role of ['sender','recipient'])test(`saved account address fills ${role} without retyping or changing the stored warehouse`,async t=>{
  const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1500,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0550000000';
  const saved={id:'owned-warehouse',version:3,label:'المستودع الرئيسي',name:'محمد أحمد',phone:'0550000000',city:'الرياض',cityId:3,district:'النرجس',districtId:101,address:'شارع الملك فهد مبنى 10',isDefault:true};shipchat.savedAddresses=[saved];
- await chooseRole(bot,id,role);assert.ok(telegram.sent.at(-1).extra.reply_markup.keyboard.flat().some(b=>b.text==='مستودعاتي وعناويني'));
+ await chooseRole(bot,id,role);assert.equal(s.pendingChoice.suggested,true);assert.deepEqual(telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat().map(b=>b.text),['استخدم العنوان','اختر عنوانًا آخر','عنوان جديد']);assert.equal(s.fields.senderName,'');assert.equal(s.fields.recipientName,'');
  await bot.handleUpdate(update(id,'مستودعاتي وعناويني'));assert.equal(s.pendingChoice.saved,true);assert.match(telegram.sent.at(-1).text,/المحفوظة|مستودعاتي/);
  await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
  if(role==='sender'){assert.equal(s.fields.senderName,saved.name);assert.equal(s.fields.senderPhone,saved.phone);assert.equal(s.fields.senderAddressId,saved.id);assert.equal(s.fields.senderAddressVersion,3);assert.equal(s.fields.senderCityId,3);assert.equal(s.fields.senderDistrictId,101);assert.equal(s.fields.senderAddress,saved.address);assert.equal(s.fields.recipientName,'');}
@@ -1122,4 +1123,27 @@ test('shared contact supplies its name and phone together without replacing an e
 });
 test('a changed saved warehouse is refreshed before applying its data',async t=>{
  const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1504,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0550000000';shipchat.savedAddresses=[{id:'owned',version:1,label:'المستودع',city:'الرياض'}];await chooseRole(bot,id,'sender');await bot.handleUpdate(update(id,'مستودعاتي وعناويني'));const token=s.pendingChoice.token;shipchat.savedAddresses=[{id:'owned',version:2,label:'المستودع الجديد',city:'الرياض'}];await bot.handleUpdate(callback(id,`pick:${token}:item:0`));assert.equal(s.fields.senderName,'');assert.equal(s.pendingChoice.options[0].version,2);assert.ok(telegram.sent.some(m=>m.text.includes('تغير العنوان المحفوظ')));
+});
+
+test('default address is proposed automatically but applied only on explicit confirmation',async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1600,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0550000000';
+ shipchat.savedAddresses=[{id:'default',version:1,label:'الرئيسي',name:'محمد',phone:'0550000000',city:'الرياض',cityId:3,district:'النرجس',districtId:101,address:'شارع الملك فهد',isDefault:true},{id:'second',version:1,label:'الثاني',city:'جدة'}];
+ await chooseRole(bot,id,'sender');assert.equal(s.pendingChoice.suggested,true);assert.equal(s.fields.senderName,'');assert.match(telegram.sent.at(-1).text,/تستخدم عنوانك المحفوظ/);
+ await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));assert.equal(s.fields.senderAddressId,'default');assert.equal(s.nextStep().group,'recipient');assert.equal(shipchat.otpSent.length,0);
+});
+test('returning customer can choose a different address or enter a new one without altering defaults',async t=>{
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1601,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0550000000';const addresses=[{id:'default',version:1,isDefault:true,label:'الرئيسي',city:'الرياض',district:'النرجس'},{id:'second',version:1,label:'الثاني',city:'جدة'}];shipchat.savedAddresses=addresses;
+ await chooseRole(bot,id,'recipient');await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:other`));assert.equal(s.pendingChoice.options.length,2);assert.equal(s.pendingChoice.suggested,undefined);
+ await bot.handleUpdate(update(id,'/new'));await chooseRole(bot,id,'recipient');await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:back`));assert.equal(s.pendingChoice,null);assert.equal(s.nextStep().key,'recipientContact');assert.deepEqual(shipchat.savedAddresses,addresses);assert.equal(shipchat.lastOrderBody,undefined);
+});
+test('Telegram profile names are suggestions only and editable without changing the other party',async t=>{
+ for(const action of ['use','edit']){const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1602,s=bot.sessionFor(id),event=callback(id,`role:${s.roleToken}:recipient`);event.callback_query.from={first_name:'Ahmed',last_name:'Ali'};
+ await bot.handleUpdate(event);assert.equal(s.fields.recipientName,'');assert.match(telegram.sent.at(-1).text,/اسمك في تيلجرام: Ahmed Ali/);assert.equal(shipchat.addressReads,undefined);
+ const token=s.nameSuggestion.token;await bot.handleUpdate(callback(id,`name:${token}:${action}`));assert.equal(s.fields.recipientName,action==='use'?'Ahmed Ali':'');assert.equal(s.fields.senderName,'');assert.equal(s.nameSuggestion,null);assert.equal(shipchat.otpSent.length,0);
+ if(action==='edit'){await bot.handleUpdate(update(id,'سارة أحمد'));assert.equal(s.fields.recipientName,'سارة أحمد');}
+ await bot.handleUpdate(callback(id,`name:${token}:use`));assert.equal(s.fields.recipientName,action==='use'?'Ahmed Ali':'سارة أحمد');}
+});
+test('expired sessions do not reveal a saved default; failed address reads retain manual entry',async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1603,s=bot.sessionFor(id);shipchat.savedAddresses=[{id:'private',isDefault:true,label:'private-label'}];await chooseRole(bot,id,'sender');assert.equal(shipchat.addressReads,undefined);assert.equal(s.pendingChoice,null);assert.ok(telegram.sent.every(m=>!m.text.includes('private-label')));
+ await bot.handleUpdate(update(id,'/new'));shipchat.authenticated=true;shipchat.getAddresses=async()=>{throw new Error('fixture failure');};await chooseRole(bot,id,'sender');assert.equal(s.pendingChoice,null);assert.ok(telegram.sent.at(-1).extra.reply_markup.keyboard);assert.ok(telegram.sent.some(m=>m.text.includes('تعذر تحميل عناوينك')));
 });
