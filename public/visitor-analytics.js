@@ -6,6 +6,9 @@
  const read=(storage,key)=>{try{return JSON.parse(storage.getItem(key)||'null');}catch{return null;}};
  const write=(storage,key,value)=>{try{value===null?storage.removeItem(key):storage.setItem(key,JSON.stringify(value));}catch{}};
  let preference=read(localStorage,CONSENT),session=read(sessionStorage,SESSION),config=null,queue=[],creating=null,sending=false,lastActivity=Date.now(),lastPage='',lastScroll=0,stopped=false,epoch=0,highestStage=-1;
+ // Keep only the active checkout reference in memory. Nothing is sent before
+ // consent; a failed link can retry without blocking checkout or duplicating it.
+ let activeOrder=null;const linkedOrders=new Set(),linkingOrders=new Set(),linkRetries=new Map();
  if(session?.expiresAt<Date.now()||!['basic','replay'].includes(preference?.mode))session=null;
  const blocked=()=>document.body.classList.contains('admin-mode')||location.hash.startsWith('#/admin')||location.hash.startsWith('#/team')||window.paymentReturnActive||navigator.globalPrivacyControl===true;
  const allowed=()=>!blocked()&&!stopped&&config?.enabled&&['basic','replay'].includes(preference?.mode);
@@ -39,7 +42,20 @@
    else if(r.status>=500||r.status===429)queue=batch.concat(queue).slice(0,60);
   }catch{if(generation===epoch)queue=batch.concat(queue).slice(0,60);}finally{sending=false;}
  }
- async function navigate(){if(blocked()){queue=[];lastPage='';if(dialog.open)dialog.close();return;}if(!await ensure())return;const next=page();if(next!==lastPage){lastPage=next;track('page');}}
+ async function linkOrder(){
+  if(!allowed()||!session||!activeOrder)return;
+  const current=session,order=activeOrder,generation=epoch,key=current.id+':'+order.id;
+  if(order.stage>0)track('stage',{stage:order.stage});
+  if(linkedOrders.has(key)||linkingOrders.has(key)||(linkRetries.get(key)||0)>Date.now())return;
+  linkingOrders.add(key);
+  try{const r=await fetch('/api/analytics/sessions/'+current.id+'/order',{method:'POST',signal:timeout(),headers:{'Content-Type':'application/json',Authorization:'Bearer '+current.token},body:JSON.stringify({orderId:order.id})});
+   if(generation!==epoch||!allowed())return;
+   if(r.ok){linkedOrders.add(key);linkRetries.delete(key);}
+   else if([400,403,404].includes(r.status))linkRetries.set(key,Infinity);
+   else linkRetries.set(key,Date.now()+15000);
+  }catch{if(generation===epoch)linkRetries.set(key,Date.now()+15000);}finally{linkingOrders.delete(key);}
+ }
+ async function navigate(){if(blocked()){queue=[];lastPage='';if(dialog.open)dialog.close();return;}if(!await ensure())return;const next=page();if(next!==lastPage){lastPage=next;track('page');}await linkOrder();}
  async function erase(s){if(!s)return true;try{const r=await fetch('/api/analytics/sessions/'+s.id,{method:'DELETE',signal:timeout(),headers:{Authorization:'Bearer '+s.token}});return r.ok||r.status===404;}catch{return false;}}
  async function eraseVisitor(visitor){if(!visitor)return true;try{const r=await fetch('/api/analytics/erase',{method:'POST',signal:timeout(),headers:{'Content-Type':'application/json'},body:JSON.stringify({visitor})});return r.ok;}catch{return false;}}
  const dialog=document.getElementById('analyticsConsent'),message=document.getElementById('analyticsPrivacyMessage');
@@ -74,7 +90,8 @@
  window.shipAnalytics={
   stage:stage=>{if(Number.isInteger(stage)&&stage>=0&&stage<=4)track('stage',{stage});},
   request:(category,duration,status)=>{if(Object.hasOwn(schema.categories,category))track('request',{category,duration:Math.max(0,Math.min(120000,Math.round(duration))),status});},
-  order:async orderId=>{const s=await ensure();if(!s)return;try{await fetch('/api/analytics/sessions/'+s.id+'/order',{method:'POST',signal:timeout(),headers:{'Content-Type':'application/json',Authorization:'Bearer '+s.token},body:JSON.stringify({orderId})});}catch{}},navigate
+  order:async(orderId,stage=0)=>{if(typeof orderId!=='string'||!orderId||orderId.length>80)return;const nextStage=Number.isInteger(stage)&&stage>=0&&stage<=4?stage:0;activeOrder={id:orderId,stage:activeOrder?.id===orderId?Math.max(activeOrder.stage,nextStage):nextStage};if(!await ensure())return;await linkOrder();},
+  clearOrder:()=>{activeOrder=null;},navigate
  };
  async function loadConfig(){try{const pending=read(localStorage,'shipAnalyticsDeletePending');if(pending&&await eraseVisitor(pending.visitor))write(localStorage,'shipAnalyticsDeletePending',null);const r=await fetch('/api/analytics/config',{signal:timeout()});if(!r.ok)return;config=await r.json();if(!config.enabled){queue=[];return;}if(!config.replay&&session){session.recording=false;queue=queue.filter(e=>!['click','focus','scroll'].includes(e.type)).map(({layout,x,y,...e})=>e);}
   if(!blocked()){document.getElementById('analyticsPrivacy').classList.remove('hidden');if(!preference){if(!dialog.open)dialog.show();}else await navigate();}

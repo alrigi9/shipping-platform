@@ -128,6 +128,7 @@ try { Object.assign(state, JSON.parse(sessionStorage.getItem('shippingFlow') || 
 let checkoutProgressQueue=Promise.resolve();
 function trackCheckout(step,details={},orderId=state.orderId){
   if(!orderId)return;
+  window.shipAnalytics?.order(orderId,{quotes_viewed:2,courier_selected:3,payment_clicked:4,card_ready:4}[step]||0);
   checkoutProgressQueue=checkoutProgressQueue.then(async()=>{
     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
     try{await fetch('/api/orders/'+encodeURIComponent(orderId)+'/progress',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({step,...details}),signal:controller.signal});}
@@ -158,6 +159,7 @@ function clearFormPayment() {
 // same submission must reuse the same key so the server returns the same
 // order instead of creating a duplicate.
 function resetSelection() {
+  window.shipAnalytics?.clearOrder();
   state.order = null; state.orderId = null; state.orderNumber = null;
   state.couriers = []; state.selected = null; state.paymentId = null;
   state.paymentKind = null; state.renew = null;
