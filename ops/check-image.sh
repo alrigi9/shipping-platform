@@ -16,6 +16,7 @@ if [[ -d $source_dir/telegram-bot ]]; then
   mkdir -p "$test_dir/telegram-bot/test"
   chmod 755 "$test_dir/telegram-bot" "$test_dir/telegram-bot/test"
   install -m 644 "$source_dir"/telegram-bot/*.js "$test_dir/telegram-bot/"
+  install -m 644 "$source_dir"/telegram-bot/*.md "$test_dir/telegram-bot/"
   install -m 644 "$source_dir"/telegram-bot/test/*.test.js "$test_dir/telegram-bot/test/"
 fi
 docker run --rm --network none --read-only --tmpfs /tmp \

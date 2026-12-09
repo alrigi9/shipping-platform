@@ -68,8 +68,8 @@ sends none, so server-to-server calls pass). POSTs send
   cost (`basePriceSar` is stripped by the server). Quotes live 15 min.
 - `POST /api/invoices/moyasar` — body `{orderId, courierPartnerId}`.
   Creates a hosted Moyasar invoice. Returns `{id, url, status,
-  amountFormat, invoiceId, canRetry}` — `url` is the payment link the
-  customer opens in a browser. Invoice expires after 30 min.
+  amountFormat, invoiceId, canRetry}` — the embedded form reuses this invoice;
+  `url` is retained as a browser fallback. Invoice expires after 30 min.
   `{alreadyPaid: true}` / `{alreadyShipped: true}` when applicable.
 - `POST /api/orders/:id/sync` — refreshes payment state from Moyasar
   and, when paid, issues the shipment (`fulfill: true`). The bot polls
@@ -99,9 +99,23 @@ sends none, so server-to-server calls pass). POSTs send
 - No Torod calls, no Moyasar calls, no Admin API, no webhooks.
 - No `POST /api/ship` (the server worker issues the waybill
   automatically once payment is confirmed; the bot only polls).
-- No `POST /api/payments/moyasar/intent` (embedded in-site payment is
-  for the browser form; Telegram customers pay through the hosted
-  invoice link).
+- No `POST /api/payments/moyasar/intent`: the Telegram Mini App embeds the
+  existing invoice using Moyasar `invoice_id`, without creating a second invoice.
 - The website's structured chat (`public/shipping-chat.js`) is
   frontend-only; the bot has its own conversation flow, mirroring the
   same fields and validation.
+
+## Embedded checkout (payment-only capability)
+
+- `POST /api/orders/:id/telegram-checkout` — authenticated owning session;
+  body `{invoiceId}` must match the current invoice. Returns `{url,expiresAt}`.
+  The URL fragment carries a random limited-scope token, never the session cookie.
+- `GET /api/telegram-checkout/:id` — bearer capability, minimal payment summary;
+  no customer names, phones, street addresses, account access or label access.
+- `POST /api/telegram-checkout/:id/check` — same capability, empty JSON body;
+  refreshes the invoice from Moyasar under the existing order lock, throttles
+  duplicate checks and returns the verified state. Does not create an invoice,
+  charge a card, change a courier, cancel/refund or issue a shipment.
+- `GET /telegram-checkout/:id` — no-store Mini App shell. 3DS returns to this
+  route; the per-checkout token is restored from sessionStorage. Closing the
+  Mini App returns to the bot; its normal watcher handles fulfillment.

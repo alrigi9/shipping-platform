@@ -137,6 +137,7 @@ async function createOrderFor(input,ownerHash,key,options={}) {
 function responseView(req,res,row){const result=customerView(row);if(!ownerHashes(req,res).includes(row.owner_hash)){const d=result.order;result.order={recipientName:d.recipientName,recipientPhone:d.recipientPhone,city:d.city,district:d.district,address:d.address,itemDescription:d.itemDescription,orderTotal:d.orderTotal,weightKg:d.weightKg,noOfBox:d.noOfBox,payment:'Prepaid'};if(result.result){result.result.awsLabel='';result.result.labelPending=false;}result.recipientOnly=true;}return result;}
 function responseResult(req,res,row){return responseView(req,res,row).result;}
 function mount(app, asyncH, applyPricing) {
+  require('./telegram-checkout').mount(app,asyncH,{owned,ownerHashes});
   app.get('/api/session',(req,res)=>{owner(req,res,true);res.json({ok:true});});
   app.get('/api/orders', (req, res) => {
     const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),hashes=ownerHashes(req,res);

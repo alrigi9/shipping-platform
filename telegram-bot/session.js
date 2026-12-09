@@ -94,6 +94,7 @@ class Session {
     this.selectedCourier = null;
     this.invoiceId = null;
     this.paymentUrl = null;
+    this.checkoutUrl = null;
     this.challengeId = null;
     this.otpPhone = null;
     this.verificationPurpose = 'order';

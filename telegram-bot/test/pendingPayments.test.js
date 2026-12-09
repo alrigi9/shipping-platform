@@ -54,3 +54,15 @@ test('the pending-payments file is written mode 0600', () => {
   const mode = fs.statSync(file).mode & 0o777;
   assert.equal(mode, 0o600);
 });
+
+
+test('runtime payment cookies are authenticated-encrypted and reject a wrong key or modified file',()=>{
+  const file=tmpFile(),secret='fixture-secret-not-a-real-token',records=[{chatId:2,orderId:'fixture',cookies:{shipping:'private-cookie-fixture'},updatedAt:Date.now()}];
+  savePendingPayments(file,records,secret);
+  const raw=fs.readFileSync(file,'utf8');
+  assert.doesNotMatch(raw,/private-cookie-fixture|shipping|fixture-secret/);
+  assert.deepEqual(loadPendingPayments(file,secret),records);
+  assert.deepEqual(loadPendingPayments(file,'wrong-fixture-key'),[]);
+  const edited=JSON.parse(raw);edited.tag=Buffer.alloc(16).toString('base64');fs.writeFileSync(file,JSON.stringify(edited));
+  assert.deepEqual(loadPendingPayments(file,secret),[]);
+});
