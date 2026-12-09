@@ -1190,3 +1190,56 @@ test('another person contact cannot become own-phone suggestion and brokers neve
  shipchat.authenticated=true;shipchat.authPhone='0552222222';await bot.handleUpdate(update(id,'/new'));await chooseRole(bot,id,'broker');assert.equal(s.brokerPhone,'0552222222');assert.equal(s.phoneSuggestion,null);
  await bot.handleUpdate(update(id,'أحمد محمد'));assert.equal(s.fields.senderPhone,'');assert.doesNotMatch(telegram.sent.at(-1).text,/جوالك المنتهي/);assert.equal(shipchat.otpSent.length,0);
 });
+
+test('one identity card confirms profile name and remembered phone together; stale buttons cannot overwrite',async t=>{
+ for(const role of ['sender','recipient']){
+ const {bot,telegram,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1900,s=bot.sessionFor(id);
+ bot.sharedPhone.remember({chat:{id,type:'private'},from:{id},contact:{user_id:id,phone_number:'0550000000'}});
+ const event=callback(id,`role:${s.roleToken}:${role}`);event.callback_query.from={first_name:'Ahmed',last_name:'Ali'};
+ await bot.handleUpdate(event);assert.match(telegram.sent.at(-1).text,/الاسم: Ahmed Ali/);assert.match(telegram.sent.at(-1).text,/0000/);assert.equal(s.fields[role+'Phone'],'');
+ const token=s.identitySuggestion.token;await bot.handleUpdate(callback(id,`identity:${token}:use`));assert.equal(s.fields[role+'Name'],'Ahmed Ali');assert.equal(s.fields[role+'Phone'],'0550000000');assert.equal(s.fields[(role==='sender'?'recipient':'sender')+'Phone'],'');assert.equal(shipchat.otpSent.length,0);assert.notEqual(shipchat.authenticated,true);
+ assert.equal(s.nameSuggestion,null);assert.equal(s.phoneSuggestion,null);
+ await bot.handleUpdate(update(id,'/new'));await bot.handleUpdate(callback(id,`identity:${token}:use`));assert.equal(s.fields.senderPhone,'');assert.equal(s.fields.recipientPhone,'');
+ }
+});
+test('editing the combined identity accepts a different name and phone without reviving the old suggestion',async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1901,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0550000000';
+ const event=callback(id,`role:${s.roleToken}:sender`);event.callback_query.from={first_name:'Ahmed'};await bot.handleUpdate(event);const token=s.identitySuggestion.token;
+ await bot.handleUpdate(callback(id,`identity:${token}:edit`));assert.equal(s.identitySuggestion,null);assert.equal(s.phoneSuggestion,null);
+ await bot.handleUpdate(update(id,'خالد محمد 0552222222'));assert.equal(s.fields.senderName,'خالد محمد');assert.equal(s.fields.senderPhone,'0552222222');
+ await bot.handleUpdate(callback(id,`identity:${token}:use`));assert.equal(s.fields.senderPhone,'0552222222');assert.equal(shipchat.otpSent.length,0);
+});
+test('remembered phone is offered explicitly in broker, account history and saved-address verification flows',async t=>{
+ for(const purpose of ['broker','history','saved:s']){
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1902,s=bot.sessionFor(id);shipchat.getOrders=async()=>({orders:[],total:0});
+ // A previously verified account can expire; retain only a suggestion, never auth.
+ bot.accounts.remember(id,shipchat,{authenticated:true,phone:'0552222222'});shipchat.authenticated=false;
+ if(purpose==='broker')await chooseRole(bot,id,'broker');else if(purpose==='history')await bot.experience.login(id,s);else{await chooseRole(bot,id,'sender');await bot.locations.login(id,s,'s');}
+ assert.equal(s.accountPhoneSuggestion.phone,'0552222222');assert.equal(shipchat.otpSent.length,0);const token=s.accountPhoneSuggestion.token;
+ await bot.handleUpdate(callback(id,`accountphone:${token}:use`));assert.deepEqual(shipchat.otpSent,['0552222222']);assert.equal(s.fields.senderPhone,'');assert.equal(s.fields.recipientPhone,'');
+ await bot.handleUpdate(callback(id,`accountphone:${token}:use`));assert.equal(shipchat.otpSent.length,1);assert.notEqual(shipchat.authenticated,true);
+ await bot.handleUpdate(update(id,'111111'));assert.notEqual(shipchat.authenticated,true);assert.equal(shipchat.lastOrderBody,undefined);
+ await bot.handleUpdate(update(id,'123456'));assert.equal(shipchat.authenticated,true);assert.equal(shipchat.lastOrderBody,undefined);
+ }
+});
+test('changing a remembered account number uses the new number; cancelled login suggestions are inert',async t=>{
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1903,s=bot.sessionFor(id);bot.sharedPhone.rememberVerified(id,{authenticated:true,phone:'0550000000'});
+ await bot.experience.login(id,s);const token=s.accountPhoneSuggestion.token;await bot.handleUpdate(callback(id,`accountphone:${token}:edit`));
+ await bot.handleUpdate(update(id,'0552222222'));assert.deepEqual(shipchat.otpSent,['0552222222']);await bot.handleUpdate(callback(id,`accountphone:${token}:use`));assert.equal(shipchat.otpSent.length,1);
+ await bot.experience.home(id);await bot.experience.login(id,s);const stale=s.accountPhoneSuggestion.token;await bot.experience.home(id);await bot.handleUpdate(callback(id,`accountphone:${stale}:use`));assert.equal(shipchat.otpSent.length,1);
+});
+test('sharing own phone is hidden and rejected for another shipping party while real contact remains accepted',async t=>{
+ const {bot,telegram,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1904,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0552222222';await chooseRole(bot,id,'broker');
+ const hasShare=m=>m.extra.reply_markup?.keyboard?.some(row=>row.some(b=>b.request_contact));assert.equal(telegram.sent.some(hasShare),false);
+ await bot.handleUpdate({message:{chat:{id,type:'private'},from:{id},contact:{user_id:id,phone_number:'0552222222',first_name:'Broker'}}});assert.equal(s.fields.senderPhone,'');assert.equal(s.fields.senderName,'');
+ await bot.handleUpdate({message:{chat:{id,type:'private'},from:{id},contact:{user_id:999,phone_number:'0551111111',first_name:'Customer'}}});assert.equal(s.fields.senderPhone,'0551111111');assert.equal(s.fields.senderName,'Customer');assert.equal(s.brokerPhone,'0552222222');
+ // An already displayed reply keyboard is explicitly removed on transition.
+ await bot.handleUpdate(update(id,'/new'));await chooseRole(bot,id,'sender');await bot.send(id,'شارك رقمك',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}]]}});
+ const before=telegram.sent.length;await bot.handleUpdate({message:{chat:{id,type:'private'},from:{id},contact:{user_id:id,phone_number:'0552222222',first_name:'Owner'}}});assert.ok(telegram.sent.slice(before).some(m=>m.extra.reply_markup?.remove_keyboard));
+});
+test('progress labels identify stages and shipping parties instead of repeating ambiguous fraction',t=>{
+ const {bot}=makeBot();t.after(()=>bot.stop());const s=bot.sessionFor(1905);s.chooseRole('recipient');assert.equal(bot.experience.progress(s),'المرحلة ١: بيانات المستلم');
+ Object.assign(s.fields,{recipientName:'سارة',recipientPhone:'0551111111'});assert.equal(bot.experience.progress(s),'المرحلة ١: بيانات المستلم');
+ Object.assign(s.fields,{city:'جدة',cityId:2,district:'الروضة',districtId:22,address:'شارع 1'});assert.equal(bot.experience.progress(s),'المرحلة ٢: بيانات المرسل');
+ seedDetails(bot,1905);s.fields.weightKg=null;assert.equal(bot.experience.progress(s),'المرحلة ٣: تفاصيل الطرد');s.fields.weightKg=1;assert.equal(bot.experience.progress(s),'المرحلة ٤: مراجعة الشحنة');
+});

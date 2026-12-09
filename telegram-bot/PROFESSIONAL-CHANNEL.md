@@ -176,3 +176,24 @@ the prior shipment and cannot overwrite current data. Include `.contacts` in
 encrypted state backups and credential rotation; it contains no OTP or session
 cookies. Previously shared but unverified numbers were not retained before
 this change, so those users must share once again after upgrading.
+
+### Contact flow polish
+
+When a Telegram profile name and remembered phone are available, show one
+identity card with use/edit actions. Applying it fills only the customer's
+selected sender/recipient contact and never authenticates the account. Existing
+saved default addresses still take precedence. Manual edits and stale actions
+cannot overwrite completed contact fields.
+
+Remembered phone suggestions are also available when a broker, order-history
+login or saved-address lookup requires fresh verification. Previously verified
+phones remain encrypted suggestions after a session expires; the user must
+explicitly request SMS and successfully verify before accessing the account.
+New login attempts and cancelled flows invalidate their old buttons.
+
+The contact-sharing keyboard is limited to the customer's own contact step
+and account-phone entry. It is removed when leaving these steps, and an own
+contact sent while entering another party is rejected with a targeted prompt.
+Start a new shipment to clear any old keyboard. Stage labels now name the
+actual participant (“المرحلة ١: بيانات المرسل”), with the current question
+below, rather than displaying an ambiguous fraction at every field.

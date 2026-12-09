@@ -117,6 +117,8 @@ class Session {
     this.historyLogin = null;
     this.nameSuggestion = null;
     this.phoneSuggestion = null;
+    this.identitySuggestion = null;
+    this.accountPhoneSuggestion = null;
   }
 
   touch() {

@@ -97,6 +97,7 @@ class Bot {
     this.clients = new Map(); // chatId -> ShipChatClient
     this.accounts = new Accounts(this);
     this.sharedPhone = new SharedPhone(this);
+    this.contactKeyboards = new Set();
     this.catalogs = new Map(); // chatId -> Catalog
     this.offset = 0;
     this.running = false;
@@ -124,8 +125,21 @@ class Bot {
   }
 
   async send(chatId, text, extra = {}) {
-    const result = await this.telegram.sendMessage(chatId, text, extra);
     const session = this.sessions.get(chatId);
+    const ownContact=editable(session||{})&&session?.nextStep()?.key===session.creatorRole+'Contact';
+    const canShare=session?.historyLogin?session.historyLogin.phase==='phone':ownContact||session?.stage===STAGES.ACCOUNT_PHONE;
+    if(extra.reply_markup?.keyboard&&!canShare){
+      extra={...extra,reply_markup:{...extra.reply_markup,keyboard:extra.reply_markup.keyboard.map(row=>row.filter(button=>!button.request_contact)).filter(row=>row.length)}};
+    }
+    if(this.contactKeyboards.has(chatId)&&!canShare){
+      if(extra.reply_markup?.inline_keyboard){
+        await this.telegram.sendMessage(chatId,session?.stage===STAGES.VERIFYING||session?.historyLogin?.phase==='code'?'أكمل التحقق بالرمز.':'نكمل من الخطوة التالية.',{reply_markup:{remove_keyboard:true}});
+      }else if(!extra.reply_markup)extra={...extra,reply_markup:{remove_keyboard:true}};
+      this.contactKeyboards.delete(chatId);
+    }
+    if(extra.reply_markup?.keyboard?.some(row=>row.some(button=>button.request_contact)))this.contactKeyboards.add(chatId);
+    else if(extra.reply_markup?.keyboard||extra.reply_markup?.remove_keyboard)this.contactKeyboards.delete(chatId);
+    const result = await this.telegram.sendMessage(chatId, text, extra);
     if (session && [STAGES.COLLECTING, STAGES.NEEDS_CITY, STAGES.NEEDS_DISTRICT, STAGES.REVIEW].includes(session.stage)) {
       session.history.push({ role: 'assistant', text });
       if (session.history.length > 20) session.history.splice(0, session.history.length - 20);
@@ -216,6 +230,7 @@ class Bot {
       if (message.contact && message.contact.phone_number) {
         if (session.stage === STAGES.ACCOUNT_PHONE) return session.verificationPurpose==='broker'?this.brokerPhoneInput(chatId,session,message.contact.phone_number):this.locations.phone(chatId,session,message.contact.phone_number);
         if (!editable(session)) return this.send(chatId,'أكمل الخطوة الحالية أولًا؛ تغيير البيانات متاح قبل إنشاء الطلب.');
+        if(message.contact.user_id&&message.from?.id&&String(message.contact.user_id)===String(message.from.id)&&session.nextStep()?.group!==session.creatorRole)return this.send(chatId,'هذه بيانات طرف آخر. أدخل جواله أو أرسل جهة اتصاله، وليس مشاركة جوالك أنت.');
         await this.handleContact(chatId, session, message.contact.phone_number, message.contact);
         return;
       }
@@ -304,6 +319,7 @@ class Bot {
     // Warm the city catalog in the background so name lookups are instant.
     this.catalogFor(chatId).loadCities().catch(() => {});
     await this.experience.event(chatId,'started');
+    await this.send(chatId,'نبدأ شحنة جديدة.',{reply_markup:{remove_keyboard:true}});
     await this.promptRole(chatId,session);
   }
 
@@ -321,9 +337,10 @@ class Bot {
     const client=this.clientFor(chatId),auth=await client.customerSession();
     if(auth.authenticated){session.brokerPhone=sanitizeFields({senderPhone:auth.phone}).senderPhone;this.accounts.remember(chatId,client,auth);session.stage=STAGES.COLLECTING;session.verificationPurpose='order';return this.locations.start(chatId,session,{});}
     session.stage=STAGES.ACCOUNT_PHONE;session.verificationPurpose='broker';
-    return this.send(chatId,'أنت وسيط شحن. شارك جوالك أنت للتحقق وربط الطلبات بحسابك. بعدها ندخل بيانات المرسل والمستلم.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+    return this.locations.accountPhonePrompt(chatId,session,'broker','أنت وسيط شحن. شارك جوالك أنت للتحقق وربط الطلبات بحسابك. بعدها ندخل بيانات المرسل والمستلم.');
   }
   async brokerPhoneInput(chatId,session,text){
+    session.accountPhoneSuggestion=null;
     const phone=sanitizeFields({senderPhone:text}).senderPhone;if(!phone)return this.send(chatId,'أرسل رقم جوالك أنت بصيغة 05xxxxxxxx.');
     try{const client=this.clientFor(chatId),r=await client.sendOtp(phone);session.brokerPhone=phone;session.otpPhone=phone;
       if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone){this.accounts.remember(chatId,client,r);session.stage=STAGES.COLLECTING;session.verificationPurpose='order';return this.locations.start(chatId,session,{});}
@@ -754,6 +771,7 @@ class Bot {
     const [kind, ...rest] = data.split(':');
 
     try {
+      if(kind==='accountphone'){await this.telegram.answerCallbackQuery(query.id);return this.locations.confirmAccountPhone(chatId,session,rest[0],rest[1]);}
       if(['home','orders','accountorders','account','workspace','flow','draft','order','support'].includes(kind)){await this.telegram.answerCallbackQuery(query.id);return this.experience.callback(chatId,session,kind,rest);}
       if(kind==='pick'&&rest[1]==='item')this.experience.snapshot(session);
       if (kind === 'role') {
@@ -770,6 +788,7 @@ class Bot {
         await this.telegram.answerCallbackQuery(query.id);
         return this.promptRole(chatId,session);
       }
+      if(kind==='identity'){await this.telegram.answerCallbackQuery(query.id);return this.locations.confirmIdentity(chatId,session,rest[0],rest[1]);}
       if(kind==='phone'){await this.telegram.answerCallbackQuery(query.id);return this.locations.confirmPhone(chatId,session,rest[0],rest[1]);}
       if(kind==='name'){await this.telegram.answerCallbackQuery(query.id);return this.locations.confirmName(chatId,session,rest[0],rest[1]);}
       if (kind === 'terms') {

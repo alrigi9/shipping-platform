@@ -11,7 +11,7 @@ class Experience {
  snapshot(s){if(!editable(s))return;s.undo=s.undo||[];s.undo.push({fields:{...s.fields},creatorRole:s.creatorRole});if(s.undo.length>16)s.undo.shift();}
  async event(chatId,stage){const s=this.bot.sessionFor(chatId);s.journeyId=s.journeyId||crypto.randomUUID();try{await this.bot.clientFor(chatId).journey?.({id:s.journeyId,stage,...(s.orderId?{orderId:s.orderId}:{})});}catch{/* telemetry never changes checkout outcome */}}
  async home(chatId){
-  const s=this.bot.sessionFor(chatId);s.historyLogin=null;this.authClients.delete(chatId);const draft=loadPendingPayments(this.draftPath).find(r=>String(r.chatId)===String(chatId)&&r.expiresAt>Date.now());
+  const s=this.bot.sessionFor(chatId);s.historyLogin=null;s.accountPhoneSuggestion=null;this.authClients.delete(chatId);const draft=loadPendingPayments(this.draftPath).find(r=>String(r.chatId)===String(chatId)&&r.expiresAt>Date.now());
   const buttons=[[{text:'📦 شحنة جديدة',callback_data:'home:new'},{text:'حساب السعر',callback_data:'workspace:calculator'}],
    [{text:'طلباتي',callback_data:'home:orders'},{text:'مساعدة',callback_data:'home:help'}]];
   if(s.creatorRole&&!s.orderId)buttons.unshift([{text:'متابعة المسودة الحالية',callback_data:'flow:resume'}]);
@@ -19,13 +19,18 @@ class Experience {
   if(s.creatorRole&&!s.orderId)buttons.push([{text:'حفظ المسودة ساعتين',callback_data:'draft:save'}]);
   return this.bot.send(chatId,'هلا فيك في شيب شات 👋\nأنشئ شحنتك، قارن الشركات، وتابع بوليصتك من هنا.',{reply_markup:{inline_keyboard:buttons}});
  }
- progress(s){const step=s.nextStep();if(!step)return 'مراجعة الشحنة · 4 من 4';if(step.group==='shipment')return 'تفاصيل الطرد · 3 من 4';if(s.creatorRole==='broker')return step.group==='sender'?'بيانات المرسل · 1 من 4':'بيانات المستلم · 2 من 4';return step.group===s.creatorRole?'بياناتك · 1 من 4':'بيانات الطرف الآخر · 2 من 4';}
+ progress(s){
+  const step=s.nextStep();if(!step)return 'المرحلة ٤: مراجعة الشحنة';
+  if(step.group==='shipment')return 'المرحلة ٣: تفاصيل الطرد';
+  const first=s.creatorRole==='recipient'?'recipient':'sender';
+  return `المرحلة ${step.group===first?'١':'٢'}: بيانات ${step.group==='sender'?'المرسل':'المستلم'}`;
+ }
  async help(chatId){return this.bot.send(chatId,'أقدر أساعدك في إنشاء شحنة أو متابعة طلب.\nالسعر وطريقة تسليم الطرد تظهر قبل الدفع، وتصل البوليصة هنا بعد تأكيده.',{reply_markup:{inline_keyboard:[[{text:'طلب مساعدة من الإدارة',callback_data:'support:new'},{text:'ردود الإدارة',callback_data:'support:replies'}],[{text:'الرئيسية',callback_data:'home'}]]}});}
  faq(text,s){if(!/[؟?]|^(هل|كيف|وين|وش|ليش|متى)/.test(text))return null;
   if(/مندوب|البيت|بيتي|الفرع|فرع|خزان/.test(text))return s.selectedCourier?.service?.label||'طريقة التسليم تختلف حسب الشركة. ستظهر قبل الدفع: استلام من عنوان المرسل أو تسليم للفرع أو الخزانة.';
   if(/دفع|بطاق|ابل|أبل|Apple/i.test(text))return 'بعد اختيار الشركة تفتح نافذة الدفع داخل تيلجرام. بيانات البطاقة تذهب لميسّر، وتظهر البوليصة هنا بعد تأكيد الدفع.';
   if(/شرك|سعر|أسعار|اسعار/.test(text))return 'نعرض الشركات المتاحة لمسارك ووزن طردك، مع السعر النهائي وطريقة التسليم قبل الدفع.';
-  if(/رمز|تحقق|كود/.test(text))return 'رمز التحقق يرسل إلى جوال صاحب الطلب الذي اخترت دوره، سواء المرسل أو المستلم.';
+  if(/رمز|تحقق|كود/.test(text))return 'رمز التحقق يرسل إلى جوال صاحب الطلب الذي اخترت دوره، سواء المرسل أو المستلم أو وسيط الشحن.';
   return 'أقدر أساعدك من «مساعدة». نكمل من نفس الخطوة دون تسجيل سؤالك ضمن بيانات الشحنة.';
  }
  saveDraft(chatId){const s=this.bot.sessionFor(chatId);if(s.orderId||!s.creatorRole)return false;
@@ -115,9 +120,10 @@ class Experience {
   const {ShipChatClient}=require('./shipchat');
   const client=existing instanceof ShipChatClient?new ShipChatClient(existing.baseUrl,existing.fetch):existing;
   await client.ensureSession();this.authClients.set(chatId,client);s.historyLogin={phase:'phone'};
-  return this.bot.send(chatId,'أرسل جوال حسابك لعرض طلباتك السابقة. سنؤكده برمز SMS؛ لن ننشئ شحنة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+  return this.bot.locations.accountPhonePrompt(chatId,s,'history','أرسل جوال حسابك لعرض طلباتك السابقة. سنؤكده برمز SMS؛ لن ننشئ شحنة.');
  }
  async loginInput(chatId,s,text,{resend=false}={}){
+  s.accountPhoneSuggestion=null;
   const auth=s.historyLogin,c=this.authClients.get(chatId);if(!auth||!c)return this.home(chatId);
   const sending=resend||auth.phase==='phone';
   try{

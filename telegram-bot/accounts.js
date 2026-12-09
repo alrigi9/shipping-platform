@@ -8,6 +8,7 @@ class Accounts {
  constructor(bot){this.bot=bot;this.path=bot.pendingPaymentsPath+'.accounts';this.rows=loadPendingPayments(this.path).filter(r=>r.orderId==='account'&&r.expiresAt>Date.now());}
  remember(chatId,client,auth){
   if(!auth?.authenticated||!sanitizeFields({senderPhone:auth.phone}).senderPhone)return false;
+  this.bot.sharedPhone?.rememberVerified(chatId,auth);
   this.bot.clients.set(chatId,client);
   const cookies=Object.fromEntries(COOKIE_NAMES.filter(k=>/^[a-f0-9]{64}$/.test(client.jar?.cookies.get(k)||'')).map(k=>[k,client.jar.cookies.get(k)]));
   if(!Object.keys(cookies).length||!Number.isFinite(auth.expiresAt)||auth.expiresAt<=Date.now())return false;
