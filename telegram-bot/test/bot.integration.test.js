@@ -1,0 +1,291 @@
+'use strict';
+// End-to-end test: a full scripted order through the real Bot class with
+// stubbed transports (Telegram + Gemini + ShipChat backend). No network,
+// no credentials. The stubs return the same shapes the real services
+// return (see ENDPOINTS.md); the backend fixture uses the real flat
+// sale prices SMSA/J&T/Aramex 16.99, RedBox 13.99.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { Bot } = require('../bot');
+
+// ---------- stubs ----------
+
+class StubTelegram {
+  constructor() {
+    this.sent = []; // {chatId, text, extra}
+    this.documents = []; // {chatId, buffer, filename, caption}
+    this.answers = [];
+    this.edits = [];
+    this.messageSeq = 0;
+  }
+
+  async getUpdates() { return []; }
+
+  async sendMessage(chatId, text, extra = {}) {
+    this.sent.push({ chatId, text, extra });
+    this.messageSeq += 1;
+    return { message_id: this.messageSeq };
+  }
+
+  async sendChatAction() {}
+
+  async answerCallbackQuery(id, text) {
+    this.answers.push({ id, text });
+    return true;
+  }
+
+  async editMessageText(chatId, messageId, text, extra = {}) {
+    this.edits.push({ chatId, messageId, text, extra });
+    return true;
+  }
+
+  async sendDocument(chatId, buffer, filename, caption) {
+    this.documents.push({ chatId, buffer, filename, caption });
+    return { message_id: 999 };
+  }
+}
+
+// Rule-based stand-in for the Gemini agent: extracts the same fields
+// from the scripted messages and asks for the next missing group.
+class StubAgent {
+  async respond(text, history, current) {
+    const fields = {};
+    const has = (re) => re.test(text);
+    if (/الرياض/.test(text)) fields.senderCity = 'الرياض';
+    if (/النرجس/.test(text)) fields.senderDistrict = 'النرجس';
+    if (/جدة/.test(text)) fields.city = 'جدة';
+    if (/الروضة/.test(text)) fields.district = 'الروضة';
+    const w = text.match(/(\d+(?:\.\d+)?)\s*كيلو/);
+    if (w) fields.weightKg = Number(w[1]);
+    const v = text.match(/قيمتها\s*(\d+)/);
+    if (v) fields.orderTotal = Number(v[1]);
+    if (/ملابس/.test(text)) fields.itemDescription = 'ملابس';
+    const name = text.match(/اسمي\s+(\S+)/);
+    if (name) fields.senderName = name[1];
+    const senderPhone = text.match(/جوال[يي]\s+(05\d{8})/);
+    if (senderPhone) fields.senderPhone = senderPhone[1];
+    const senderAddr = text.match(/عنواني\s+(.+?)(?:\s+و|$)/);
+    if (senderAddr) fields.senderAddress = senderAddr[1];
+    const recip = text.match(/المستلم\s+(\S+)/);
+    if (recip) fields.recipientName = recip[1];
+    const recipPhone = text.match(/جوالها\s+(05\d{8})/);
+    if (recipPhone) fields.recipientPhone = recipPhone[1];
+    const recipAddr = text.match(/عنوانها\s+(.+)$/);
+    if (recipAddr) fields.address = recipAddr[1];
+    void has;
+    void current;
+    const merged = { ...current, ...fields };
+    const missing = [];
+    if (!merged.senderName) missing.push('اسم المرسل');
+    if (!merged.senderPhone) missing.push('جوال المرسل');
+    if (!merged.senderAddress) missing.push('عنوان المرسل');
+    if (!merged.recipientName) missing.push('اسم المستلم');
+    if (!merged.recipientPhone) missing.push('جوال المستلم');
+    if (!merged.address) missing.push('عنوان المستلم');
+    const reply = missing.length
+      ? `تمام، باقي: ${missing.join('، ')}.`
+      : 'تمام، البيانات كاملة.';
+    return { fields, reply, wantsCancel: false };
+  }
+}
+
+const CITIES = [
+  { id: 3, cities_id: 3, name: 'الرياض', name_en: 'Riyadh' },
+  { id: 2108, cities_id: 2108, name: 'جدة', name_en: 'Jeddah' },
+];
+const DISTRICTS = {
+  3: [{ id: 101, name: 'النرجس' }, { id: 1, name: 'حي العمل' }],
+  2108: [{ id: 201, name: 'الروضة' }, { id: 202, name: 'الحمراء' }],
+};
+const COURIERS = [
+  { partnerId: '69', id: '69', name: 'ريدبوكس', priceSar: 13.99, regularPriceSar: 16.99, days: 2, available: true },
+  { partnerId: '1', id: '1', name: 'سمسا', priceSar: 16.99, regularPriceSar: 21, days: 2, available: true },
+  { partnerId: '2', id: '2', name: 'أرامكس', priceSar: 16.99, regularPriceSar: 21, days: 3, available: true },
+  { partnerId: '3', id: '3', name: 'جي آند تي', priceSar: 16.99, regularPriceSar: 21, days: 2, available: true },
+];
+
+class StubShipChat {
+  constructor({ otpEnabled = false } = {}) {
+    this.otpEnabled = otpEnabled;
+    this.otpSent = [];
+    this.otpVerified = [];
+    this.orders = {};
+    this.syncCalls = 0;
+  }
+
+  async ensureSession() { return { ok: true }; }
+
+  async customerSession() {
+    return { ok: true, enabled: this.otpEnabled, authenticated: false, phone: null };
+  }
+
+  async sendOtp(phone) {
+    this.otpSent.push(phone);
+    return { challengeId: 'challenge-1', phone, status: 'accepted' };
+  }
+
+  async verifyOtp(challengeId, otp) {
+    this.otpVerified.push({ challengeId, otp });
+    if (otp !== '123456') throw new Error('رمز التحقق غير صحيح أو انتهت صلاحيته.');
+    return { ok: true, verified: true };
+  }
+
+  async getCities() { return { ok: true, data: CITIES }; }
+
+  async getDistricts(cityId) { return { ok: true, data: DISTRICTS[Number(cityId)] || [] }; }
+
+  async lookupShortAddress() { throw new Error('not used in this test'); }
+
+  async createOrder(body, idempotencyKey) {
+    this.lastOrderBody = body;
+    const orderId = 'sh0000000099';
+    this.orders[orderId] = { id: orderId, state: 'created', ...body };
+    return { ok: true, orderId, orderNumber: orderId, state: 'created', idempotencyKey: idempotencyKey || 'k1' };
+  }
+
+  async getOrder(orderId) {
+    const order = this.orders[orderId];
+    return { ok: true, id: orderId, orderNumber: orderId, state: order?.state || 'created', result: order?.result || null };
+  }
+
+  async getCouriers() { return { ok: true, couriers: COURIERS }; }
+
+  async createInvoice(orderId, courierPartnerId) {
+    return { ok: true, id: 'inv-1', invoiceId: 'inv-1', url: 'https://pay.moyasar.test/inv-1', status: 'initiated', canRetry: true };
+  }
+
+  async syncOrder(orderId) {
+    this.syncCalls += 1;
+    if (this.syncCalls >= 2) {
+      const result = { orderNumber: orderId, trackingId: '291758770148', status: 'Ready For Pickup', priceSar: 16.99, awsLabel: `/api/orders/${orderId}/label` };
+      this.orders[orderId].state = 'shipped';
+      this.orders[orderId].result = result;
+      return { ok: true, id: orderId, state: 'shipped', result };
+    }
+    return { ok: true, id: orderId, state: 'awaiting_payment', result: null };
+  }
+
+  async downloadLabel() { return Buffer.from('%PDF-1.4 test waybill'); }
+}
+
+function makeBot({ otpEnabled = false } = {}) {
+  const telegram = new StubTelegram();
+  const agent = new StubAgent();
+  const shipchat = new StubShipChat({ otpEnabled });
+  const bot = new Bot({
+    telegram,
+    agent,
+    shipchatBaseUrl: 'http://127.0.0.1:3000',
+    catalogTtlMs: 60_000,
+    paymentPollIntervalMs: 3_600_000, // never fires during the test
+    paymentPollMaxAttempts: 40,
+    shipchatClientFactory: () => shipchat,
+  });
+  return { bot, telegram, agent, shipchat };
+}
+
+const update = (chatId, text, messageId = 1) => ({
+  update_id: messageId,
+  message: { message_id: messageId, chat: { id: chatId }, text },
+});
+const callback = (chatId, data, messageId = 50) => ({
+  update_id: 100 + messageId,
+  callback_query: { id: `cb-${messageId}`, data, message: { message_id: messageId, chat: { id: chatId } } },
+});
+
+// ---------- the full order ----------
+
+test('full order: collect -> review -> carriers -> payment link -> waybill', async (t) => {
+  const { bot, telegram, shipchat } = makeBot();
+  t.after(() => bot.stop());
+  const chatId = 888209277;
+
+  await bot.handleUpdate(update(chatId, '/start'));
+  assert.match(telegram.sent.at(-1).text, /شيب شات/);
+
+  // No price is mentioned anywhere before the backend returns one.
+  const noPriceYet = () => telegram.sent.every((m) => !/16\.99|13\.99/.test(m.text));
+  await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
+  assert.ok(noPriceYet(), 'no price before the carrier list');
+  assert.match(telegram.sent.at(-1).text, /باقي/);
+
+  await bot.handleUpdate(update(chatId, 'اسمي محمد جوالي 0550000000 وعنواني شارع الملك فهد 10', 3));
+  assert.ok(noPriceYet());
+
+  await bot.handleUpdate(update(chatId, 'المستلم سارة جوالها 0551111111 وعنوانها شارع التحلية 5', 4));
+  // Review summary shown, with confirm button, still no price.
+  const review = telegram.sent.at(-1);
+  assert.match(review.text, /محمد/);
+  assert.match(review.text, /سارة/);
+  assert.match(review.text, /الرياض/);
+  assert.match(review.text, /جدة/);
+  assert.ok(noPriceYet());
+  assert.equal(review.extra.reply_markup.inline_keyboard[0][0].callback_data, 'confirm');
+
+  await bot.handleUpdate(callback(chatId, 'confirm'));
+  // Order created with the website field names.
+  assert.equal(shipchat.lastOrderBody.senderName, 'محمد');
+  assert.equal(shipchat.lastOrderBody.senderCityId, 3);
+  assert.equal(shipchat.lastOrderBody.senderDistrictId, 101);
+  assert.equal(shipchat.lastOrderBody.cityId, 2108);
+  assert.equal(shipchat.lastOrderBody.districtId, 201);
+  assert.equal(shipchat.lastOrderBody.weightKg, 2);
+  assert.equal(shipchat.lastOrderBody.orderTotal, 200);
+  // Carrier list from the backend, cheapest first, with was-prices.
+  const carriers = telegram.sent.at(-1);
+  assert.match(carriers.text, /ريدبوكس: 13\.99 ريال \(بدل 16\.99 ريال\)/);
+  assert.match(carriers.text, /سمسا: 16\.99 ريال \(بدل 21 ريال\)/);
+  assert.ok(carriers.text.indexOf('ريدبوكس') < carriers.text.indexOf('سمسا'), 'cheapest first');
+  assert.equal(carriers.extra.reply_markup.inline_keyboard.length, 4);
+
+  await bot.handleUpdate(callback(chatId, 'carrier:1', 51));
+  const pay = telegram.sent.at(-1);
+  assert.match(pay.text, /سمسا — 16\.99 ريال/);
+  assert.equal(pay.extra.reply_markup.inline_keyboard[0][0].url, 'https://pay.moyasar.test/inv-1');
+
+  // Payment watch: first sync still unpaid, second sync ships.
+  const session = bot.sessionFor(chatId);
+  await bot.checkPayment(chatId, session);
+  assert.equal(telegram.documents.length, 0);
+  await bot.checkPayment(chatId, session);
+  assert.equal(telegram.documents.length, 1);
+  assert.match(telegram.documents[0].filename, /291758770148/);
+  assert.match(telegram.documents[0].caption, /291758770148/);
+  assert.match(telegram.documents[0].caption, /16\.99/);
+  assert.equal(session.stage, 'done');
+});
+
+test('OTP gate: confirm asks for the SMS code, then the order proceeds', async (t) => {
+  const { bot, telegram, shipchat } = makeBot({ otpEnabled: true });
+  t.after(() => bot.stop());
+  const chatId = 777;
+
+  await bot.handleUpdate(update(chatId, '/start'));
+  await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
+  await bot.handleUpdate(update(chatId, 'اسمي محمد جوالي 0550000000 وعنواني شارع الملك فهد 10', 3));
+  await bot.handleUpdate(update(chatId, 'المستلم سارة جوالها 0551111111 وعنوانها شارع التحلية 5', 4));
+  await bot.handleUpdate(callback(chatId, 'confirm'));
+  // OTP was requested for the sender phone; no order created yet.
+  assert.deepEqual(shipchat.otpSent, ['0550000000']);
+  assert.equal(shipchat.lastOrderBody, undefined);
+  assert.match(telegram.sent.at(-1).text, /رمز تحقق/);
+
+  await bot.handleUpdate(update(chatId, '000000', 5));
+  assert.match(telegram.sent.at(-1).text, /غير صحيح/);
+  assert.equal(shipchat.lastOrderBody, undefined);
+
+  await bot.handleUpdate(update(chatId, '123456', 6));
+  assert.ok(telegram.sent.some((m) => /تم تأكيد جوالك/.test(m.text)));
+  assert.equal(shipchat.lastOrderBody.senderName, 'محمد');
+});
+
+test('/cancel resets the session', async (t) => {
+  const { bot, telegram } = makeBot();
+  t.after(() => bot.stop());
+  const chatId = 555;
+  await bot.handleUpdate(update(chatId, '/start'));
+  await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض لجدة', 2));
+  await bot.handleUpdate(update(chatId, '/cancel', 3));
+  assert.match(telegram.sent.at(-1).text, /تم إلغاء الطلب/);
+  assert.equal(bot.sessionFor(chatId).fields.senderCity, '');
+});
