@@ -5,7 +5,8 @@
 // /start — no order is created until the review step, so nothing is
 // lost except the typed fields).
 
-// Collect one participant at a time, starting with the recipient.
+// Collect the chosen creator first; shipping field meanings never change.
+const {randomBytes} = require('node:crypto');
 const FIELD_GROUPS = [
   {key:'recipient', label:'بيانات المستلم', fields:['recipientName','recipientPhone','city','district','address']},
   {key:'sender', label:'بيانات المرسل', fields:['senderName','senderPhone','senderCity','senderDistrict','senderAddress']},
@@ -43,6 +44,7 @@ const FIELD_LABELS = {
 
 // Stages of one order conversation.
 const STAGES = {
+  CHOOSING_ROLE: 'choosing_role', // explicit sender/recipient choice
   COLLECTING: 'collecting', // gathering fields with the AI agent
   NEEDS_CITY: 'needs_city', // a city name needs disambiguation (buttons)
   NEEDS_DISTRICT: 'needs_district', // a district name needs disambiguation
@@ -60,7 +62,9 @@ const SHIPMENT_TYPE_LABELS = { normal: 'عادي', cold: 'مبرد', quick: 'س�
 class Session {
   constructor(chatId) {
     this.chatId = chatId;
-    this.stage = STAGES.COLLECTING;
+    this.stage = STAGES.CHOOSING_ROLE;
+    this.creatorRole = null;
+    this.roleToken = randomBytes(6).toString('hex');
     this.fields = {
       senderName: '',
       senderPhone: '',
@@ -111,10 +115,25 @@ class Session {
     this.updatedAt = Date.now();
   }
 
+  chooseRole(role) {
+    if (this.stage !== STAGES.CHOOSING_ROLE || !['sender','recipient'].includes(role) || this.orderId) return false;
+    this.creatorRole = role;
+    this.stage = STAGES.COLLECTING;
+    return true;
+  }
+
+  creatorPhone() {
+    return this.creatorRole === 'sender' ? this.fields.senderPhone : this.creatorRole === 'recipient' ? this.fields.recipientPhone : null;
+  }
+
+  orderedGroups() {
+    return this.creatorRole === 'sender' ? [FIELD_GROUPS[1],FIELD_GROUPS[0],FIELD_GROUPS[2]] : FIELD_GROUPS;
+  }
+
   // Fields the bot still needs (labels, in collection order).
   missingFields() {
     const missing = [];
-    for (const group of FIELD_GROUPS) {
+    for (const group of this.orderedGroups()) {
       for (const field of group.fields) {
         const value = this.fields[field];
         const idField = {senderCity:'senderCityId', senderDistrict:'senderDistrictId', city:'cityId', district:'districtId'}[field];
@@ -127,7 +146,7 @@ class Session {
   // Next group that still has missing fields, or null when complete.
   nextMissingGroup() {
     const missing = this.missingFields();
-    for (const group of FIELD_GROUPS) {
+    for (const group of this.orderedGroups()) {
       if (group.fields.some(f => missing.includes(f))) return group;
     }
     return null;
@@ -135,18 +154,20 @@ class Session {
 
   nextStep() {
     const missing = this.missingFields();
-    return STEPS.find(step => step.fields.some(field => missing.includes(field))) || null;
+    if (!this.creatorRole) return null;
+    const ordered = this.orderedGroups().flatMap(group => STEPS.filter(step => step.group === group.key));
+    return ordered.find(step => step.fields.some(field => missing.includes(field))) || null;
   }
 
   isComplete() {
-    return this.missingFields().length === 0;
+    return !!this.creatorRole && this.missingFields().length === 0;
   }
 
   // True when nothing has happened in this conversation yet: fresh
   // fields, no history, no order. The restart-resume path only ever
   // touches such sessions — a live conversation is never clobbered.
   isUntouched() {
-    if (this.stage !== STAGES.COLLECTING || this.orderId) return false;
+    if (this.stage !== STAGES.CHOOSING_ROLE || this.creatorRole || this.orderId) return false;
     if ((this.history || []).length > 0 || this.pendingChoice) return false;
     const fresh = new Session(this.chatId);
     return JSON.stringify(this.fields) === JSON.stringify(fresh.fields);
@@ -158,6 +179,7 @@ class Session {
     const f = this.fields;
     const lines = [
       '📦 تأكيد بيانات الشحنة:',
+      `أنت ${this.creatorRole === 'sender' ? 'المرسل' : 'المستلم'} — جوال صاحب الطلب: ${this.creatorPhone() || ''}`,
       '',
       `المرسل: ${f.senderName} — ${f.senderPhone}`,
       `من: ${f.senderCity}، حي ${f.senderDistrict}`,

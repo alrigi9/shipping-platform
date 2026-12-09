@@ -7,7 +7,7 @@ const { Session, STAGES } = require('../session');
 
 test('a fresh session misses every field group', () => {
   const s = new Session(123);
-  assert.equal(s.stage, STAGES.COLLECTING);
+  assert.equal(s.stage, STAGES.CHOOSING_ROLE);
   assert.equal(s.isComplete(), false);
   assert.deepEqual(s.missingFields(), [
     'recipientName', 'recipientPhone', 'city', 'district', 'address',
@@ -19,6 +19,7 @@ test('a fresh session misses every field group', () => {
 
 test('missing fields shrink as fields are filled, group by group', () => {
   const s = new Session(123);
+  s.chooseRole('recipient');
   Object.assign(s.fields, {
     senderName: 'محمد', senderPhone: '0550000000', senderCity: 'الرياض', senderCityId: 3,
     senderDistrict: 'النرجس', senderDistrictId: 5, senderAddress: 'شارع الملك فهد 1',
@@ -36,6 +37,7 @@ test('missing fields shrink as fields are filled, group by group', () => {
 
 test('orderBody uses the website field names', () => {
   const s = new Session(123);
+  s.chooseRole('recipient');
   Object.assign(s.fields, {
     senderName: 'محمد', senderPhone: '0550000000', senderCity: 'الرياض', senderCityId: 3,
     senderDistrict: 'النرجس', senderDistrictId: 5, senderAddress: 'شارع 1',
@@ -53,6 +55,7 @@ test('orderBody uses the website field names', () => {
 
 test('summary never contains a price', () => {
   const s = new Session(123);
+  s.chooseRole('recipient');
   Object.assign(s.fields, {
     senderName: 'محمد', senderPhone: '0550000000', senderCity: 'الرياض',
     senderDistrict: 'النرجس', senderAddress: 'شارع 1',
@@ -73,7 +76,7 @@ test('resetForNewOrder clears everything but keeps the chat id', () => {
   s.stage = STAGES.DONE;
   s.resetForNewOrder();
   assert.equal(s.chatId, 123);
-  assert.equal(s.stage, STAGES.COLLECTING);
+  assert.equal(s.stage, STAGES.CHOOSING_ROLE);
   assert.equal(s.fields.senderName, '');
   assert.equal(s.orderId, null);
 });

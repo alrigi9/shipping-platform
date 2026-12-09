@@ -23,7 +23,7 @@ const {parseContact, isCompoundContact} = require('./input-parser');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const WELCOME = 'هلا فيك في شيب شات 👋\nنبدأ بالمستلم: أرسل اسمه وجواله.';
+const WELCOME = 'هلا فيك في شيب شات 👋\nأنت المرسل أو المستلم في هذه الشحنة؟';
 
 const HELP_TEXT =
   'أوامر البوت:\n' +
@@ -58,7 +58,7 @@ function carrierListText(couriers) {
 }
 
 function deliveryLabel(courier) {
-  return ({branch:'تسليم للفرع',pickup:'استلام من عنوانك',locker:'تسليم للخزانة',point:'تسليم لنقطة الشركة',no_pickup:'الاستلام من عنوانك غير متاح',unknown:'طريقة التسليم غير محددة'})[courier.service?.method] || courier.service?.label || '';
+  return ({branch:'تسليم للفرع',pickup:'استلام من عنوان المرسل',locker:'تسليم للخزانة',point:'تسليم لنقطة الشركة',no_pickup:'الاستلام من عنوان المرسل غير متاح',unknown:'طريقة التسليم غير محددة'})[courier.service?.method] || courier.service?.label || '';
 }
 
 function paymentNotice(courier) {
@@ -168,6 +168,7 @@ class Bot {
         chatId,
         orderId: session.orderId,
         orderNumber: session.orderNumber,
+        creatorRole: session.creatorRole,
         invoiceId: session.invoiceId || null,
         paymentUrl: session.paymentUrl || null,
         checkoutUrl: session.checkoutUrl || null,
@@ -210,6 +211,7 @@ class Bot {
       session.stage = STAGES.AWAITING_PAYMENT;
       session.orderId = record.orderId;
       session.orderNumber = record.orderNumber;
+      session.creatorRole = record.creatorRole || null;
       session.invoiceId = record.invoiceId || null;
       session.paymentUrl = record.paymentUrl || null;
       session.checkoutUrl = record.checkoutUrl || null;
@@ -244,6 +246,7 @@ class Bot {
       const session = this.sessionFor(chatId);
       session.touch();
 
+      if (message.contact && !session.creatorRole && !session.orderId) return this.promptRole(chatId,session);
       if (message.contact && message.contact.phone_number) {
         if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,message.contact.phone_number);
         if (!editable(session)) return this.send(chatId,'أكمل الخطوة الحالية أولًا؛ تغيير البيانات متاح قبل إنشاء الطلب.');
@@ -258,6 +261,7 @@ class Bot {
       if (text === '/start') return this.handleStart(chatId, session);
       if (text === '/cancel') return this.handleCancel(chatId, session);
       if (text === '/help') return this.send(chatId, HELP_TEXT);
+      if (!session.creatorRole && !session.orderId) return this.promptRole(chatId,session);
       if (text === '/locations' && editable(session)) {
         session.pendingChoice=null;
         session.stage=STAGES.COLLECTING;
@@ -323,7 +327,15 @@ class Bot {
     }
     // Warm the city catalog in the background so name lookups are instant.
     this.catalogFor(chatId).loadCities().catch(() => {});
-    await this.send(chatId, WELCOME);
+    await this.promptRole(chatId,session);
+  }
+
+  async promptRole(chatId,session) {
+    session.stage = STAGES.CHOOSING_ROLE;
+    return this.send(chatId,WELCOME,{reply_markup:{inline_keyboard:[[
+      {text:'📦 أنا المرسل',callback_data:`role:${session.roleToken}:sender`},
+      {text:'📬 أنا المستلم',callback_data:`role:${session.roleToken}:recipient`},
+    ]]}});
   }
 
   async handleCancel(chatId, session) {
@@ -360,7 +372,7 @@ class Bot {
     await this.telegram.sendChatAction(chatId, 'typing');
     const history = session.history || (session.history = []);
     const local=await parseContact(text,session,this.catalogFor(chatId),groupOverride);
-    const extracted=local.complete ? {fields:{},wantsCancel:false} : await this.agent.respond(text, history, session.fields,local.group);
+    const extracted=local.complete ? {fields:{},wantsCancel:false} : await this.agent.respond(text, history, session.fields,local.group,session.creatorRole);
     const fields={...sanitizeFields(extracted.fields),...local.fields};
     const wantsCancel=extracted.wantsCancel;
     // A clear contact row belongs to the requested participant, even if
@@ -411,6 +423,7 @@ class Bot {
   }
 
   async promptMissing(chatId, session) {
+    if (!session.creatorRole) return this.promptRole(chatId,session);
     // Model text is never an authority for completion or backend actions.
     // Ask from the actual stored fields and record the message the user saw.
     session.stage = STAGES.COLLECTING;
@@ -476,9 +489,10 @@ class Bot {
   // ---------- review / confirm ----------
 
   async showReview(chatId, session) {
+    if (!session.creatorRole) return this.promptRole(chatId,session);
     session.stage = STAGES.REVIEW;
     session.editing = false;
-    await this.send(chatId, `${session.summary()}\n\nبعد التأكيد قد يُطلب تحقق الجوال قبل عرض الشركات.`, {
+    await this.send(chatId, `${session.summary()}\n\nبعد التأكيد قد يصلك رمز تحقق على جوالك ${session.creatorPhone()} قبل عرض الشركات.`, {
       reply_markup: {
         inline_keyboard: [
           [{ text: '✅ تأكيد وإظهار شركات الشحن', callback_data: 'confirm' }],
@@ -513,12 +527,20 @@ class Bot {
       await this.send(chatId, `تعذر التحقق من حالة الجوال: ${e.message}`);
       return;
     }
-    if (auth.enabled && !auth.authenticated) {
+    const creatorPhone=session.creatorPhone();
+    const authenticatedPhone=sanitizeFields({senderPhone:auth.phone}).senderPhone;
+    if (!auth.enabled && auth.authenticated && authenticatedPhone!==creatorPhone) {
+      return this.send(chatId,'الجلسة الحالية تخص رقمًا مختلفًا. يلزم إتاحة تحقق جوال صاحب الطلب قبل المتابعة.');
+    }
+    if (auth.enabled && (!auth.authenticated || authenticatedPhone!==creatorPhone)) {
       session.verificationPurpose = 'order';
       session.stage = STAGES.VERIFYING;
-      session.otpPhone = session.fields.senderPhone;
+      session.otpPhone = creatorPhone;
       try {
         const sent = await client.sendOtp(session.otpPhone);
+        if (sent.authenticated && sanitizeFields({senderPhone:sent.phone}).senderPhone===creatorPhone) {
+          return this.createOrderAndShowCouriers(chatId,session);
+        }
         session.challengeId = sent.challengeId;
         await this.send(chatId, `أرسلنا رمز تحقق برسالة نصية إلى ${session.otpPhone}. اكتب الرمز هنا (4-8 أرقام) للمتابعة. الرمز صالح 5 دقائق.`, {
           reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
@@ -540,7 +562,10 @@ class Bot {
     }
     const client = this.clientFor(chatId);
     try {
-      await client.verifyOtp(session.challengeId, code);
+      const auth=await client.verifyOtp(session.challengeId, code);
+      if (!auth.authenticated || sanitizeFields({senderPhone:auth.phone}).senderPhone!==session.otpPhone || (session.verificationPurpose==='order' && session.otpPhone!==session.creatorPhone())) {
+        throw new Error('تعذر مطابقة الجوال المؤكد مع جوال صاحب الطلب.');
+      }
     } catch (e) {
       await this.send(chatId, `رمز التحقق غير صحيح أو انتهت صلاحيته: ${e.message} أعد كتابة الرمز، أو اضغط زر إعادة الإرسال لرمز جديد.`, {
         reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
@@ -768,6 +793,18 @@ class Bot {
     const [kind, ...rest] = data.split(':');
 
     try {
+      if (kind === 'role') {
+        const [token,role]=rest;
+        if (token!==session.roleToken || !session.chooseRole(role)) {
+          return this.telegram.answerCallbackQuery(query.id,'هذا الاختيار قديم؛ أكمل الخطوة الحالية أو ابدأ طلبًا جديدًا.');
+        }
+        await this.telegram.answerCallbackQuery(query.id);
+        return this.send(chatId,`نبدأ ببياناتك بصفتك ${role==='sender' ? 'المرسل' : 'المستلم'}. أرسل اسمك وجوالك.\nرمز التحقق بيصلك أنت قبل إنشاء الطلب.`);
+      }
+      if (!session.creatorRole && !session.orderId) {
+        await this.telegram.answerCallbackQuery(query.id);
+        return this.promptRole(chatId,session);
+      }
       if (kind === 'terms') {
         const courier=session.selectedCourier;
         if (!courier || String(courier.partnerId)!==rest[0] || ![STAGES.AWAITING_PAYMENT,STAGES.CHOOSING_CARRIER].includes(session.stage)) {
@@ -898,6 +935,10 @@ class Bot {
     const client = this.clientFor(chatId);
     try {
       const sent = await client.sendOtp(session.otpPhone);
+      if (sent.authenticated && sanitizeFields({senderPhone:sent.phone}).senderPhone===session.creatorPhone()) {
+        session.stage=STAGES.REVIEW;
+        return this.handleConfirm(chatId,session);
+      }
       session.challengeId = sent.challengeId;
       await this.send(chatId, `أرسلنا رمز تحقق جديدًا برسالة نصية إلى ${session.otpPhone}. اكتب الرمز هنا (4-8 أرقام) للمتابعة. الرمز صالح 5 دقائق.`, {
         reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },

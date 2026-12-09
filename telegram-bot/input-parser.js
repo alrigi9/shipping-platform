@@ -96,7 +96,7 @@ async function parseContact(text, session, catalog, groupOverride) {
   // Cache reads only; a catalog outage must not discard a clear name/phone.
   try { cities=await catalog.loadCities(); } catch {}
   if (step?.endsWith('Contact') && !session.fields[side.name] && raw.length<=100 && raw.split(/\s+/).length<=6 && /^[\p{L}\p{M}\s.'’-]+$/u.test(raw) && !/(?:المرسل|المستلم|مدينة|حي |شارع|طريق|عنوان|أبغى|ابي|أريد|اشحن|أشحن)/.test(raw) && !prefixMatch(raw,cities,true)) {
-    return {fields:{[side.name]:raw},complete:true,group};
+    return {fields:{[side.name]:raw.replace(/^(?:أنا\s+)?اسمي\s+/, '')},complete:true,group};
   }
   let cityId=session.fields[`${side.city}Id`];
   if (cityId) {try {districts=await catalog.loadDistricts(cityId);} catch {}}

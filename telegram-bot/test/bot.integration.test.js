@@ -120,7 +120,7 @@ class StubShipChat {
   async ensureSession() { return { ok: true }; }
 
   async customerSession() {
-    return { ok: true, enabled: this.otpEnabled, authenticated: !!this.authenticated, phone: null };
+    return { ok: true, enabled: this.otpEnabled, authenticated: !!this.authenticated, phone: this.authenticated ? this.authPhone : null };
   }
 
   async sendOtp(phone) {
@@ -132,7 +132,8 @@ class StubShipChat {
     this.otpVerified.push({ challengeId, otp });
     if (otp !== '123456') throw new Error('رمز التحقق غير صحيح أو انتهت صلاحيته.');
     this.authenticated = true;
-    return { ok: true, verified: true };
+    this.authPhone = this.otpSent.at(-1);
+    return { ok: true, authenticated: true, phone: this.authPhone };
   }
 
   async getAddresses() { this.addressReads=(this.addressReads || 0)+1; return {ok:true,addresses:this.savedAddresses || []}; }
@@ -210,8 +211,18 @@ const callback = (chatId, data, messageId = 50) => ({
   callback_query: { id: `cb-${messageId}`, data, message: { message_id: messageId, chat: { id: chatId } } },
 });
 
+// Fixture for pre-existing tests that begin after the explicit role choice.
+function recipientSession(bot, chatId) {
+  const session=bot.sessionFor(chatId);
+  if (!session.creatorRole && !session.orderId) session.chooseRole('recipient');
+  return session;
+}
+async function chooseRole(bot,chatId,role) {
+  await bot.handleUpdate(callback(chatId,`role:${bot.sessionFor(chatId).roleToken}:${role}`));
+}
+
 function seedDetails(bot, chatId) {
-  Object.assign(bot.sessionFor(chatId).fields, {
+  Object.assign(recipientSession(bot, chatId).fields, {
     senderName: 'محمد', senderPhone: '0550000000', senderCity: 'الرياض', senderCityId: 3,
     senderDistrict: 'النرجس', senderDistrictId: 101, senderAddress: 'شارع الملك فهد',
     recipientName: 'سارة', recipientPhone: '0551111111', city: 'جدة', cityId: 2108,
@@ -224,39 +235,39 @@ test('a hallucinated confirmation cannot hide missing fields or invent an order'
   const { bot, telegram, shipchat } = makeBot();
   t.after(() => bot.stop());
   seedDetails(bot, 42);
-  bot.sessionFor(42).fields.orderTotal = null;
+  recipientSession(bot, 42).fields.orderTotal = null;
   bot.agent.respond = async () => ({ fields: {}, reply: 'تم اعتماد طلبك وتجهيز الشحنة. تلقى رابط الدفع برسالة نصية.', wantsCancel: false });
   for (const text of ['كمل', 'وين شركات الشحن؟', 'عطني رابط عشان ادفع']) {
     await bot.handleUpdate(update(42, text));
     assert.match(telegram.sent.at(-1).text, /كم قيمة المحتويات بالريال/);
     assert.doesNotMatch(telegram.sent.at(-1).text, /تم اعتماد|تلقى رابط الدفع/);
     assert.equal(shipchat.lastOrderBody, undefined);
-    assert.equal(bot.sessionFor(42).stage, 'collecting');
+    assert.equal(recipientSession(bot, 42).stage, 'collecting');
   }
-  assert.ok(bot.sessionFor(42).history.filter(h => h.role === 'assistant').every(h => !/تم اعتماد/.test(h.text)));
+  assert.ok(recipientSession(bot, 42).history.filter(h => h.role === 'assistant').every(h => !/تم اعتماد/.test(h.text)));
 });
 
 test('screenshot flow: Arabic amounts -> review -> text confirmation -> OTP -> carrier buttons -> hosted payment button', async (t) => {
   const { bot, telegram, shipchat } = makeBot({ otpEnabled: true });
   t.after(() => bot.stop());
   seedDetails(bot, 43);
-  Object.assign(bot.sessionFor(43).fields, { itemDescription: '', orderTotal: null, weightKg: null });
+  Object.assign(recipientSession(bot, 43).fields, { itemDescription: '', orderTotal: null, weightKg: null });
   bot.agent.respond = async () => ({ fields: { itemDescription: 'شنطة', orderTotal: '١٠٠', weightKg: '٥' }, reply: 'تم اعتماد طلبك', wantsCancel: false });
   await bot.handleUpdate(update(43, 'شنطه\n١٠٠ ريال\n٥ كيلو'));
-  assert.equal(bot.sessionFor(43).stage, 'review');
+  assert.equal(recipientSession(bot, 43).stage, 'review');
   assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data, 'confirm');
   assert.doesNotMatch(telegram.sent.at(-1).text, /تم اعتماد/);
   await bot.handleUpdate(update(43, 'كمل'));
-  assert.equal(bot.sessionFor(43).stage, 'verifying');
+  assert.equal(recipientSession(bot, 43).stage, 'verifying');
   assert.equal(shipchat.lastOrderBody, undefined);
   await bot.handleUpdate(update(43, '١٢٣٤٥٦'));
   assert.equal(shipchat.lastOrderBody.orderTotal, 100);
   assert.equal(shipchat.lastOrderBody.weightKg, 5);
-  assert.equal(bot.sessionFor(43).stage, 'choosing_carrier');
+  assert.equal(recipientSession(bot, 43).stage, 'choosing_carrier');
   await bot.handleUpdate(update(43, 'وين الشركات؟'));
   assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard.length, 4);
   await bot.handleUpdate(callback(43, 'carrier:1'));
-  assert.equal(bot.sessionFor(43).stage, 'awaiting_payment');
+  assert.equal(recipientSession(bot, 43).stage, 'awaiting_payment');
   await bot.handleUpdate(update(43, 'وين رابط الدفع؟'));
   assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].web_app.url, 'https://shipchat.app/telegram-checkout/'+'a'.repeat(32)+'#checkout='+'b'.repeat(64));
   assert.equal(shipchat.syncCalls, 0, 'no payment or fulfillment during this flow');
@@ -269,8 +280,8 @@ test('old confirmation buttons cannot bypass missing fields or restart payment',
   await bot.handleUpdate(callback(44, 'confirm'));
   assert.equal(shipchat.lastOrderBody, undefined);
   assert.equal(shipchat.otpSent.length, 0);
-  assert.match(telegram.sent.at(-1).text, /خطوة سابقة/);
-  bot.sessionFor(44).stage = 'review';
+  assert.match(telegram.sent.at(-1).text, /المرسل أو المستلم/);
+  recipientSession(bot, 44).stage = 'review';
   await bot.handleUpdate(callback(44, 'confirm'));
   assert.match(telegram.sent.at(-1).text, /أرسل اسم المستلم/);
   assert.equal(shipchat.lastOrderBody, undefined);
@@ -279,22 +290,23 @@ test('old confirmation buttons cannot bypass missing fields or restart payment',
 test('a new order clears the previous model conversation', async (t) => {
   const { bot } = makeBot();
   t.after(() => bot.stop());
-  bot.sessionFor(45).history.push({ role: 'user', text: 'old order private details' });
+  recipientSession(bot, 45).history.push({ role: 'user', text: 'old order private details' });
   await bot.handleUpdate(update(45, '/start'));
-  assert.ok(!bot.sessionFor(45).history.some(h => /old order/.test(h.text)));
+  await chooseRole(bot,45,'recipient');
+  assert.ok(!recipientSession(bot, 45).history.some(h => /old order/.test(h.text)));
 });
 
 test('a corrected district gets its catalog ID refreshed and the next actual missing field is requested', async (t) => {
   const { bot, telegram } = makeBot();
   t.after(() => bot.stop());
   seedDetails(bot, 46);
-  bot.sessionFor(46).fields.weightKg = null;
+  recipientSession(bot, 46).fields.weightKg = null;
   bot.agent.respond = async () => ({ fields: { district: 'الحمراء' }, reply: 'الطلب جاهز', wantsCancel: false });
   await bot.handleUpdate(update(46, 'حي المستلم الحمراء'));
   await choosePending(bot,46);
-  assert.equal(bot.sessionFor(46).fields.districtId, 202);
+  assert.equal(recipientSession(bot, 46).fields.districtId, 202);
   assert.match(telegram.sent.at(-1).text, /كم وزن الشحنة بالكيلو/);
-  assert.equal(bot.sessionFor(46).history.at(-1).text, telegram.sent.at(-1).text);
+  assert.equal(recipientSession(bot, 46).history.at(-1).text, telegram.sent.at(-1).text);
 });
 
 test('carrier comparison keeps final price, duration and handoff without repeated terms', () => {
@@ -308,7 +320,7 @@ test('carrier comparison keeps final price, duration and handoff without repeate
 
 test('selected carrier conditions stay visible before payment and full terms do not create another invoice',async(t)=>{
   const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
-  const session=bot.sessionFor(90);
+  const session=recipientSession(bot, 90);
   session.stage='choosing_carrier';session.orderId='test-order';session.orderNumber='test-order';
   session.couriers=[{partnerId:'1',name:'SMSA',priceSar:16.99,days:2,service:{method:'branch',notices:['بحسب شروط الشركة: لا يمكن إلغاء الشحنة أو استرداد قيمتها بعد طباعة البوليصة.'],warning:'Provider full terms'}}];
   let invoices=0;const create=shipchat.createInvoice.bind(shipchat);shipchat.createInvoice=async(...args)=>{invoices++;return create(...args);};
@@ -327,22 +339,23 @@ test('selected carrier conditions stay visible before payment and full terms do 
 });
 
 async function choosePending(bot, chatId) {
-  for (let attempt=0; attempt<8 && bot.sessionFor(chatId).pendingChoice; attempt++) {
-    const choice=bot.sessionFor(chatId).pendingChoice;
+  for (let attempt=0; attempt<8 && recipientSession(bot, chatId).pendingChoice; attempt++) {
+    const choice=recipientSession(bot, chatId).pendingChoice;
     assert.ok(choice.options.length, 'matching backend location exists');
     await bot.handleUpdate(callback(chatId, `pick:${choice.token}:item:0`));
   }
-  assert.equal(bot.sessionFor(chatId).pendingChoice, null);
+  assert.equal(recipientSession(bot, chatId).pendingChoice, null);
 }
 
 test('guided order asks contact, city, district and address for recipient then sender before shipment details',async(t)=>{
   const {bot,telegram,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());
-  const id=90,s=bot.sessionFor(id);
+  const id=90,s=recipientSession(bot, id);
   bot.agent.respond=async()=>{throw new Error('simple guided replies must work without Gemini');};
   const last=()=>telegram.sent.at(-1);
   const keys=()=>last().extra.reply_markup?.inline_keyboard.flat().map(b=>b.callback_data) || [];
   await bot.handleUpdate(update(id,'/start'));
-  assert.match(last().text,/المستلم.*اسمه وجواله/);
+  await chooseRole(bot,id,'recipient');
+  assert.match(last().text,/المستلم.*اسمك وجوالك/);
   assert.deepEqual(keys(),[]);
   for (const stale of ['loc:city','loc:senderCity','loc:district','edit']) {
     await bot.handleUpdate(callback(id,stale));
@@ -399,13 +412,14 @@ test('guided order asks contact, city, district and address for recipient then s
 
 test('cities supplied before contact details stay pending and cannot jump ahead of the contact prompt',async(t)=>{
   const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
+  await chooseRole(bot,91,'recipient');
   bot.agent.respond=async()=>({fields:{city:'جدة',district:'الروضة'},wantsCancel:false});
   await bot.handleUpdate(update(91,'الشحنة رايحة جدة حي الروضة'));
-  assert.equal(bot.sessionFor(91).pendingChoice,null);
+  assert.equal(recipientSession(bot, 91).pendingChoice,null);
   assert.equal(telegram.sent.at(-1).text,'أرسل اسم المستلم وجوال المستلم.');
   assert.equal(telegram.sent.at(-1).extra.reply_markup,undefined);
   await bot.handleUpdate(update(91,'سارة 0551111111'));
-  assert.equal(bot.sessionFor(91).pendingChoice.field,'city');
+  assert.equal(recipientSession(bot, 91).pendingChoice.field,'city');
   assert.equal(shipchat.lastOrderBody,undefined);
 });
 
@@ -413,13 +427,13 @@ test('combined contact rows work without Gemini and preserve the other participa
   for (const [index,row] of ['سالم 0551111111 الروضة شارع التحلية','سالم\n0551111111\nالروضة\nشارع التحلية'].entries()) {
     const {bot,telegram}=makeBot();t.after(()=>bot.stop());
     const chatId=80+index;seedDetails(bot,chatId);
-    Object.assign(bot.sessionFor(chatId).fields,{recipientName:'',recipientPhone:'',district:'',districtId:null,address:'',weightKg:null});
+    Object.assign(recipientSession(bot, chatId).fields,{recipientName:'',recipientPhone:'',district:'',districtId:null,address:'',weightKg:null});
     bot.agent.respond=async()=>{throw new Error('structured row must work without Gemini');};
     await bot.handleUpdate(update(chatId,row));
-    const f=bot.sessionFor(chatId).fields;
+    const f=recipientSession(bot, chatId).fields;
     assert.equal(f.recipientName,'سالم');assert.equal(f.recipientPhone,'0551111111');
     assert.equal(f.address,'شارع التحلية');assert.equal(f.senderName,'محمد');
-    assert.equal(bot.sessionFor(chatId).pendingChoice.field,'district');
+    assert.equal(recipientSession(bot, chatId).pendingChoice.field,'district');
     await choosePending(bot,chatId);
     assert.equal(telegram.sent.at(-1).text,'كم وزن الشحنة بالكيلو؟');
     assert.ok(telegram.sent.at(-1).text.length<100);
@@ -428,18 +442,18 @@ test('combined contact rows work without Gemini and preserve the other participa
 });
 test('a contact row pasted while district search is open is collected rather than searched as a place name',async(t)=>{
   const {bot,telegram}=makeBot();t.after(()=>bot.stop());seedDetails(bot,82);
-  Object.assign(bot.sessionFor(82).fields,{recipientName:'',recipientPhone:'',district:'',districtId:null,address:''});
+  Object.assign(recipientSession(bot, 82).fields,{recipientName:'',recipientPhone:'',district:'',districtId:null,address:''});
   await bot.handleUpdate(callback(82,'loc:district'));
   bot.agent.respond=async()=>{throw new Error('must not call Gemini for this row');};
   await bot.handleUpdate(update(82,'سالم 0551111111 الروضة شارع التحلية'));
   await choosePending(bot,82);
-  assert.equal(bot.sessionFor(82).stage,'review');
+  assert.equal(recipientSession(bot, 82).stage,'review');
   assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data,'confirm');
 });
 test('collection prompts stay compact and only show controls for the current participant',async(t)=>{
   const {bot,telegram}=makeBot();t.after(()=>bot.stop());seedDetails(bot,83);
-  Object.assign(bot.sessionFor(83).fields,{recipientName:'',recipientPhone:'',address:''});
-  await bot.promptMissing(83,bot.sessionFor(83));
+  Object.assign(recipientSession(bot, 83).fields,{recipientName:'',recipientPhone:'',address:''});
+  await bot.promptMissing(83,recipientSession(bot, 83));
   const message=telegram.sent.at(-1);
   assert.ok(message.text.length<150);
   assert.doesNotMatch(message.text,/بعد اكتمال|تحقق الجوال|أزرار الدفع/);
@@ -451,59 +465,60 @@ test('city search uses API choices for Arabic variants and English aliases, incl
   const {bot,telegram}=makeBot(); t.after(()=>bot.stop());
   bot.agent.respond=async()=>{throw new Error('search must not use the model');};
   await bot.handleUpdate(update(61,'/start'));
+  await chooseRole(bot,61,'recipient');
   assert.equal(telegram.sent.at(-1).extra.reply_markup,undefined);
   seedDetails(bot,61);
-  Object.assign(bot.sessionFor(61).fields,{senderCity:'',senderCityId:null,senderDistrict:'',senderDistrictId:null});
+  Object.assign(recipientSession(bot, 61).fields,{senderCity:'',senderCityId:null,senderDistrict:'',senderDistrictId:null});
   for (const name of ['جده','جدة','Jeddah','jeddah','Jiddah']) {
     await bot.handleUpdate(callback(61,'loc:senderCity'));
     await bot.handleUpdate(update(61,name));
-    const p=bot.sessionFor(61).pendingChoice;
+    const p=recipientSession(bot, 61).pendingChoice;
     assert.equal(p.options.length,1);
     assert.equal(p.options[0].id,2108);
-    assert.equal(bot.sessionFor(61).fields.senderCityId,null,'no hidden automatic choice');
+    assert.equal(recipientSession(bot, 61).fields.senderCityId,null,'no hidden automatic choice');
     assert.match(telegram.sent.at(-1).text,/مدينة المرسل/);
   }
-  await bot.handleUpdate(callback(61,`pick:${bot.sessionFor(61).pendingChoice.token}:item:0`));
-  assert.equal(bot.sessionFor(61).fields.senderCityId,2108);
-  assert.equal(bot.sessionFor(61).pendingChoice.field,'senderDistrict');
+  await bot.handleUpdate(callback(61,`pick:${recipientSession(bot, 61).pendingChoice.token}:item:0`));
+  assert.equal(recipientSession(bot, 61).fields.senderCityId,2108);
+  assert.equal(recipientSession(bot, 61).pendingChoice.field,'senderDistrict');
   await bot.handleUpdate(update(61,'حي الروضة'));
-  const p=bot.sessionFor(61).pendingChoice;
+  const p=recipientSession(bot, 61).pendingChoice;
   assert.equal(p.options.length,1);
   await bot.handleUpdate(callback(61,`pick:${p.token}:item:0`));
-  assert.equal(bot.sessionFor(61).fields.senderDistrictId,201);
+  assert.equal(recipientSession(bot, 61).fields.senderDistrictId,201);
 });
 
 test('API pages have at most eight results, preserve fields on back and reject stale buttons', async (t) => {
   const {bot,telegram,shipchat}=makeBot(); t.after(()=>bot.stop());
   shipchat.getCities=async()=>({data:Array.from({length:19},(_,i)=>({id:i+1,name:`مدينة تجريبية ${i+1}`}))});
-  Object.assign(bot.sessionFor(62).fields,{senderName:'محمد',recipientName:'سارة',recipientPhone:'0551111111'});
+  Object.assign(recipientSession(bot, 62).fields,{senderName:'محمد',recipientName:'سارة',recipientPhone:'0551111111'});
   await bot.handleUpdate(callback(62,'loc:city'));
-  const first=bot.sessionFor(62).pendingChoice.token;
+  const first=recipientSession(bot, 62).pendingChoice.token;
   const controls=telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat();
   assert.equal(controls.filter(b=>b.callback_data.includes(':item:')).length,8);
   assert.ok(controls.every(b=>Buffer.byteLength(b.callback_data)<=64));
   await bot.handleUpdate(callback(62,`pick:${first}:page:1`));
-  const second=bot.sessionFor(62).pendingChoice.token;
+  const second=recipientSession(bot, 62).pendingChoice.token;
   assert.notEqual(first,second);
   assert.match(telegram.sent.at(-1).text,/صفحة 2/);
   await bot.handleUpdate(callback(62,`pick:${first}:item:0`));
-  assert.equal(bot.sessionFor(62).fields.cityId,null);
+  assert.equal(recipientSession(bot, 62).fields.cityId,null);
   assert.match(telegram.answers.at(-1).text,/انتهت صلاحية/);
   await bot.handleUpdate(callback(62,`pick:${second}:back`));
-  assert.equal(bot.sessionFor(62).fields.senderName,'محمد');
-  assert.equal(bot.sessionFor(62).pendingChoice,null);
+  assert.equal(recipientSession(bot, 62).fields.senderName,'محمد');
+  assert.equal(recipientSession(bot, 62).pendingChoice,null);
 });
 
 test('changing a selected city clears its district, keeps other shipment fields and fetches the new districts', async (t) => {
   const {bot}=makeBot(); t.after(()=>bot.stop()); seedDetails(bot,63);
-  Object.assign(bot.sessionFor(63).fields,{senderAddressId:'saved-old',senderAddressVersion:1});
-  await bot.showReview(63,bot.sessionFor(63));
+  Object.assign(recipientSession(bot, 63).fields,{senderAddressId:'saved-old',senderAddressVersion:1});
+  await bot.showReview(63,recipientSession(bot, 63));
   await bot.handleUpdate(callback(63,'edit'));
   await bot.handleUpdate(callback(63,'loc:senderCity'));
-  const p=bot.sessionFor(63).pendingChoice;
+  const p=recipientSession(bot, 63).pendingChoice;
   const i=p.options.findIndex(c=>c.id===2108);
   await bot.handleUpdate(callback(63,`pick:${p.token}:item:${i}`));
-  const s=bot.sessionFor(63);
+  const s=recipientSession(bot, 63);
   assert.equal(s.fields.senderCityId,2108);
   assert.equal(s.fields.senderDistrictId,null);
   assert.equal(s.fields.senderDistrict,'');
@@ -520,26 +535,27 @@ test('empty searches and a cold catalog offer recovery without passing search te
   let ready=false;
   shipchat.getCities=async()=>ready ? {data:CITIES} : {loading:true};
   bot.agent.respond=async()=>{throw new Error('must not reach model');};
-  Object.assign(bot.sessionFor(64).fields,{recipientName:'سارة',recipientPhone:'0551111111'});
+  Object.assign(recipientSession(bot, 64).fields,{recipientName:'سارة',recipientPhone:'0551111111'});
   await bot.handleUpdate(callback(64,'loc:city'));
   assert.match(telegram.sent.at(-1).text,/تعذر تحميل/);
   ready=true;
   await bot.handleUpdate(update(64,'اسم غير موجود'));
   assert.match(telegram.sent.at(-1).text,/ما لقيت نتائج/);
-  const p=bot.sessionFor(64).pendingChoice;
+  const p=recipientSession(bot, 64).pendingChoice;
   await bot.handleUpdate(callback(64,`pick:${p.token}:all`));
-  assert.equal(bot.sessionFor(64).pendingChoice.options.length,2);
-  assert.equal(bot.sessionFor(64).fields.recipientName,'سارة');
+  assert.equal(recipientSession(bot, 64).pendingChoice.options.length,2);
+  assert.equal(recipientSession(bot, 64).fields.recipientName,'سارة');
 });
 
 test('retired saved-address buttons never load account addresses or send OTP', async (t) => {
   const {bot,telegram,shipchat}=makeBot({otpEnabled:true}); t.after(()=>bot.stop());
   shipchat.authenticated=true;
   shipchat.savedAddresses=[{id:'existing-address',name:'عنوان قديم'}];
+  await chooseRole(bot,65,'recipient');
   for (const action of ['saved:s','saved:r','login-address:s','login-address:r']) {
     await bot.handleUpdate(callback(65,action));
-    assert.equal(bot.sessionFor(65).pendingChoice,null);
-    assert.equal(bot.sessionFor(65).stage,'collecting');
+    assert.equal(recipientSession(bot, 65).pendingChoice,null);
+    assert.equal(recipientSession(bot, 65).stage,'collecting');
     assert.equal(telegram.sent.at(-1).text,'أرسل اسم المستلم وجوال المستلم.');
   }
   assert.equal(shipchat.addressReads,undefined);
@@ -550,10 +566,10 @@ test('retired saved-address buttons never load account addresses or send OTP', a
 
 test('address buttons cannot edit an issued order or reveal account data in a group', async (t) => {
   const {bot,shipchat}=makeBot(); t.after(()=>bot.stop());
-  seedDetails(bot,67); bot.sessionFor(67).orderId='existing-order'; bot.sessionFor(67).stage='awaiting_payment';
+  seedDetails(bot,67); recipientSession(bot, 67).orderId='existing-order'; recipientSession(bot, 67).stage='awaiting_payment';
   await bot.handleUpdate(callback(67,'loc:senderCity'));
-  assert.equal(bot.sessionFor(67).stage,'awaiting_payment');
-  assert.equal(bot.sessionFor(67).pendingChoice,null);
+  assert.equal(recipientSession(bot, 67).stage,'awaiting_payment');
+  assert.equal(recipientSession(bot, 67).pendingChoice,null);
   const group=callback(68,'saved:s'); group.callback_query.message.chat.type='group';
   await bot.handleUpdate(group);
   assert.equal(bot.sessions.has(68),false);
@@ -563,13 +579,13 @@ test('address buttons cannot edit an issued order or reveal account data in a gr
 test('sharing a phone while a picker is open preserves the picker and other collected data', async(t)=>{
   const {bot}=makeBot();t.after(()=>bot.stop());
   bot.agent.respond=async()=>{throw new Error('contact does not need Gemini');};
-  Object.assign(bot.sessionFor(69).fields,{recipientName:'سارة',recipientPhone:'0551111111'});
+  Object.assign(recipientSession(bot, 69).fields,{recipientName:'سارة',recipientPhone:'0551111111'});
   await bot.handleUpdate(callback(69,'loc:city'));
   await bot.handleUpdate({message:{chat:{id:69,type:'private'},contact:{phone_number:'+966550000000'}}});
-  assert.equal(bot.sessionFor(69).fields.senderPhone,'');
-  assert.equal(bot.sessionFor(69).fields.recipientPhone,'0551111111','out-of-step shared contact must not overwrite a participant');
-  assert.equal(bot.sessionFor(69).pendingChoice.field,'city');
-  assert.equal(bot.sessionFor(69).stage,'needs_city');
+  assert.equal(recipientSession(bot, 69).fields.senderPhone,'');
+  assert.equal(recipientSession(bot, 69).fields.recipientPhone,'0551111111','out-of-step shared contact must not overwrite a participant');
+  assert.equal(recipientSession(bot, 69).pendingChoice.field,'city');
+  assert.equal(recipientSession(bot, 69).stage,'needs_city');
 });
 
 // ---------- the full order ----------
@@ -580,7 +596,8 @@ test('full order: collect -> review -> carriers -> payment link -> waybill', asy
   const chatId = 888209277;
 
   await bot.handleUpdate(update(chatId, '/start'));
-  assert.match(telegram.sent.at(-1).text, /شيب شات/);
+  await chooseRole(bot,chatId,'recipient');
+  assert.match(telegram.sent.at(-1).text, /المستلم/);
 
   // No price is mentioned anywhere before the backend returns one.
   const noPriceYet = () => telegram.sent.every((m) => !/16\.99|13\.99/.test(m.text));
@@ -625,7 +642,7 @@ test('full order: collect -> review -> carriers -> payment link -> waybill', asy
   assert.equal(pay.extra.reply_markup.inline_keyboard[0][0].web_app.url, 'https://shipchat.app/telegram-checkout/'+'a'.repeat(32)+'#checkout='+'b'.repeat(64));
 
   // Payment watch: first sync still unpaid, second sync ships.
-  const session = bot.sessionFor(chatId);
+  const session = recipientSession(bot, chatId);
   await bot.checkPayment(chatId, session);
   assert.equal(telegram.documents.length, 0);
   await bot.checkPayment(chatId, session);
@@ -642,6 +659,7 @@ test('OTP gate: confirm asks for the SMS code, then the order proceeds', async (
   const chatId = 777;
 
   await bot.handleUpdate(update(chatId, '/start'));
+  await chooseRole(bot,chatId,'recipient');
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
   await choosePending(bot,chatId);
   await bot.handleUpdate(update(chatId, 'المستلم سارة جوالها 0551111111 وعنوانها شارع التحلية 5', 3));
@@ -649,8 +667,8 @@ test('OTP gate: confirm asks for the SMS code, then the order proceeds', async (
   await bot.handleUpdate(update(chatId, 'اسمي محمد جوالي 0550000000 وعنواني شارع الملك فهد 10', 4));
   await choosePending(bot,chatId);
   await bot.handleUpdate(callback(chatId, 'confirm'));
-  // OTP was requested for the sender phone; no order created yet.
-  assert.deepEqual(shipchat.otpSent, ['0550000000']);
+  // This flow selected recipient: verification belongs to that creator.
+  assert.deepEqual(shipchat.otpSent, ['0551111111']);
   assert.equal(shipchat.lastOrderBody, undefined);
   assert.match(telegram.sent.at(-1).text, /رمز تحقق/);
 
@@ -668,16 +686,17 @@ test('/cancel resets the session', async (t) => {
   t.after(() => bot.stop());
   const chatId = 555;
   await bot.handleUpdate(update(chatId, '/start'));
+  await chooseRole(bot,chatId,'recipient');
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض لجدة', 2));
   await bot.handleUpdate(update(chatId, '/cancel', 3));
   assert.match(telegram.sent.at(-1).text, /تم إلغاء الطلب/);
-  assert.equal(bot.sessionFor(chatId).fields.senderCity, '');
+  assert.equal(recipientSession(bot, chatId).fields.senderCity, '');
 });
 
 
 test('embedded checkout failures retain the same invoice as a hosted fallback',async(t)=>{
   const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
-  const session=bot.sessionFor(98);session.stage='choosing_carrier';session.orderId='fixture';session.orderNumber='fixture';session.couriers=COURIERS;
+  const session=recipientSession(bot, 98);session.stage='choosing_carrier';session.orderId='fixture';session.orderNumber='fixture';session.couriers=COURIERS;
   shipchat.createEmbeddedCheckout=async()=>{throw new Error('temporary unavailable');};
   await bot.handleUpdate(callback(98,'carrier:1'));
   const button=telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0];
@@ -686,7 +705,7 @@ test('embedded checkout failures retain the same invoice as a hosted fallback',a
 });
 test('renewed invoice receives a fresh embedded link bound to its invoice',async(t)=>{
   const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
-  const s=bot.sessionFor(99);s.orderId='fixture';s.selectedCourier=COURIERS[0];s.invoiceId='old';
+  const s=recipientSession(bot, 99);s.orderId='fixture';s.selectedCourier=COURIERS[0];s.invoiceId='old';
   shipchat.createInvoice=async()=>({invoiceId:'new',url:'https://pay.moyasar.test/new'});
   await bot.renewInvoice(99,s);
   assert.deepEqual(shipchat.checkoutRequested,{orderId:'fixture',invoiceId:'new'});
@@ -703,7 +722,7 @@ test('payment received but waybill not yet issued: the bot says so once and neve
   const { bot, telegram, shipchat } = makeBot();
   t.after(() => bot.stop());
   const chatId = 606;
-  const session = bot.sessionFor(chatId);
+  const session = recipientSession(bot, chatId);
   session.stage = 'awaiting_payment';
   session.orderId = 'sh0000000099';
   session.orderNumber = 'sh0000000099';
@@ -735,7 +754,7 @@ test('after the payment watch expires, the refresh button re-syncs and restarts 
   const { bot, telegram, shipchat } = makeBot();
   t.after(() => bot.stop());
   const chatId = 607;
-  const session = bot.sessionFor(chatId);
+  const session = recipientSession(bot, chatId);
   session.stage = 'awaiting_payment';
   session.orderId = 'sh0000000099';
   session.orderNumber = 'sh0000000099';
@@ -763,16 +782,16 @@ test('OTP resend sends a new code and updates the challenge; it does nothing out
   const { bot, telegram, shipchat } = makeBot({ otpEnabled: true });
   t.after(() => bot.stop());
   const chatId = 608;
-  const session = bot.sessionFor(chatId);
+  const session = recipientSession(bot, chatId);
   session.stage = 'verifying';
-  session.otpPhone = '0550000000';
+  session.otpPhone = '0551111111';
   session.challengeId = 'challenge-0';
   await bot.handleUpdate(callback(chatId, 'resend_otp'));
-  assert.deepEqual(shipchat.otpSent, ['0550000000']);
+  assert.deepEqual(shipchat.otpSent, ['0551111111']);
   assert.equal(session.challengeId, 'challenge-1');
   const sent = telegram.sent.at(-1);
   assert.match(sent.text, /رمز تحقق جديدًا/);
-  assert.match(sent.text, /0550000000/);
+  assert.match(sent.text, /0551111111/);
   assert.equal(sent.extra.reply_markup.inline_keyboard[0][0].callback_data, 'resend_otp');
   // Outside VERIFYING the button is a no-op (stale message).
   session.stage = 'collecting';
@@ -786,9 +805,9 @@ test('a wrong OTP code offers the resend button instead of only /start', async (
   const { bot, telegram } = makeBot({ otpEnabled: true });
   t.after(() => bot.stop());
   const chatId = 609;
-  const session = bot.sessionFor(chatId);
+  const session = recipientSession(bot, chatId);
   session.stage = 'verifying';
-  session.otpPhone = '0550000000';
+  session.otpPhone = '0551111111';
   session.challengeId = 'challenge-1';
   await bot.handleUpdate(update(chatId, '000000'));
   const msg = telegram.sent.at(-1);
@@ -805,6 +824,7 @@ test('a payment in flight is recorded, survives a restart, and is delivered afte
   const chatId = 610;
 
   await bot.handleUpdate(update(chatId, '/start'));
+  await chooseRole(bot,chatId,'recipient');
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
   // Guided flow (#15) asks recipient first: one picker confirmation after
   // each message, recipient details before sender details.
@@ -815,7 +835,7 @@ test('a payment in flight is recorded, survives a restart, and is delivered afte
   await choosePending(bot, chatId);
   await bot.handleUpdate(callback(chatId, 'confirm'));
   await bot.handleUpdate(callback(chatId, 'carrier:1', 51));
-  assert.equal(bot.sessionFor(chatId).stage, 'awaiting_payment');
+  assert.equal(recipientSession(bot, chatId).stage, 'awaiting_payment');
 
   // The record is on disk before any restart happens.
   const records = loadPendingPayments(pendingPaymentsPath);
@@ -870,22 +890,117 @@ test('resume ignores stale records and never clobbers a live session', async (t)
     { chatId: 612, orderId: 'sh-live', orderNumber: 'sh-live', updatedAt: now },
   ]);
   // Chat 612 already has a live session mid-collection.
-  const live = bot.sessionFor(612);
+  const live = recipientSession(bot, 612);
   live.fields.senderName = 'محمد';
   await bot.resumePendingPayments();
   assert.equal(bot.sessions.has(611), false, 'stale record not resumed');
-  assert.equal(bot.sessionFor(612).stage, 'collecting', 'live session untouched');
-  assert.equal(bot.sessionFor(612).fields.senderName, 'محمد');
-  assert.equal(bot.sessionFor(612).orderId, null);
+  assert.equal(recipientSession(bot, 612).stage, 'collecting', 'live session untouched');
+  assert.equal(recipientSession(bot, 612).fields.senderName, 'محمد');
+  assert.equal(recipientSession(bot, 612).orderId, null);
 });
 
 test('payment review, cancellation and refund never produce a paid acknowledgement',async(t)=>{
   const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
-  const s=bot.sessionFor(950);s.stage='awaiting_payment';s.orderId='fixture';
+  const s=recipientSession(bot, 950);s.stage='awaiting_payment';s.orderId='fixture';
   for(const state of ['payment_review','cancelled','refunded','order_creation_failed']) {
     shipchat.syncOrder=async()=>({state,lifecycle:{paymentState:'review'},result:null});
     await bot.checkPayment(950,s);
     assert.equal(s.paymentAcked,false);
   }
   assert.equal(telegram.sent.some(m=>/تم استلام الدفع/.test(m.text)),false);
+});
+
+
+for (const role of ['sender','recipient']) {
+  test(`creator ${role}: own contact and location first, OTP for creator, immutable shipping direction`,async(t)=>{
+    const {bot,telegram,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());
+    const id=1001,s=bot.sessionFor(id);
+    bot.agent.respond=async()=>{throw new Error('guided input must not require a model');};
+    await bot.handleUpdate(update(id,'/start'));
+    const buttons=telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(buttons.map(b=>b.text),['📦 أنا المرسل','📬 أنا المستلم']);
+    assert.equal(s.nextStep(),null);
+    assert.equal(shipchat.otpSent.length,0);
+    await chooseRole(bot,id,role);
+    const sequence=role==='sender'?['sender','recipient']:['recipient','sender'];
+    for(const side of sequence){
+      assert.equal(s.nextStep().key,side+'Contact');
+      await bot.handleUpdate(update(id,side==='sender'?'محمد أحمد 0550000000':'سارة أحمد 0551111111'));
+      const city=side==='sender'?'senderCity':'city';
+      assert.equal(s.nextStep().key,city);
+      assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data,'loc:'+city);
+      await bot.handleUpdate(update(id,side==='sender'?'الرياض':'جدة'));
+      await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
+      assert.equal(s.pendingChoice.field,side==='sender'?'senderDistrict':'district');
+      await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
+      await bot.handleUpdate(update(id,side==='sender'?'شارع الملك فهد مبنى 10':'شارع التحلية مبنى 5'));
+    }
+    for(const text of ['كتب','٢','١٠٠']) await bot.handleUpdate(update(id,text));
+    assert.equal(s.stage,'review');
+    const phone=role==='sender'?'0550000000':'0551111111';
+    assert.ok(telegram.sent.at(-1).text.includes('جوال صاحب الطلب: '+phone));
+    await bot.handleUpdate(callback(id,'confirm'));
+    assert.deepEqual(shipchat.otpSent,[phone]);
+    assert.equal(shipchat.lastOrderBody,undefined);
+    await bot.handleUpdate(update(id,'000000'));
+    assert.equal(shipchat.lastOrderBody,undefined);
+    await bot.handleUpdate(update(id,'123456'));
+    assert.equal(shipchat.authPhone,phone);
+    assert.equal(s.stage,'choosing_carrier');
+    assert.equal(shipchat.lastOrderBody.senderPhone,'0550000000');
+    assert.equal(shipchat.lastOrderBody.senderCityId,3);
+    assert.equal(shipchat.lastOrderBody.senderAddress,'شارع الملك فهد مبنى 10');
+    assert.equal(shipchat.lastOrderBody.recipientPhone,'0551111111');
+    assert.equal(shipchat.lastOrderBody.cityId,2108);
+    assert.equal(shipchat.lastOrderBody.address,'شارع التحلية مبنى 5');
+    assert.equal(shipchat.addressReads,undefined);
+    assert.equal(telegram.documents.length,0);
+  });
+}
+
+test('role choice cannot be skipped by text, shared contacts or old buttons and resets between orders',async(t)=>{
+  const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());const id=1002;
+  const s=bot.sessionFor(id),empty={...s.fields};
+  bot.agent.respond=async()=>{throw new Error('no extraction before role selection');};
+  await bot.handleUpdate(update(id,'/start'));
+  const oldToken=s.roleToken;
+  for(const event of [update(id,'محمد 0550000000'),callback(id,'loc:city'),callback(id,'confirm'),{message:{chat:{id,type:'private'},contact:{phone_number:'0550000000'}}}]){
+    await bot.handleUpdate(event);
+    assert.equal(s.stage,'choosing_role');assert.deepEqual(s.fields,empty);
+  }
+  await bot.handleUpdate(callback(id,`role:${oldToken}:admin`));
+  assert.equal(s.creatorRole,null);
+  await chooseRole(bot,id,'sender');
+  await bot.handleUpdate(callback(id,`role:${oldToken}:recipient`));
+  assert.equal(s.creatorRole,'sender');
+  await bot.handleUpdate(update(id,'/start'));
+  assert.notEqual(s.roleToken,oldToken);assert.equal(s.creatorRole,null);
+  await bot.handleUpdate(callback(id,`role:${oldToken}:sender`));
+  assert.equal(s.creatorRole,null);assert.equal(shipchat.otpSent.length,0);
+});
+
+test('remembered authentication is reused only for the selected creator phone',async(t)=>{
+  for(const same of [true,false]){
+    const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1003;
+    seedDetails(bot,id);const s=bot.sessionFor(id);s.stage='review';
+    shipchat.authenticated=true;shipchat.authPhone=same?'+966551111111':'+966550000000';
+    await bot.handleUpdate(callback(id,'confirm'));
+    if(same){assert.equal(shipchat.otpSent.length,0);assert.ok(shipchat.lastOrderBody);}
+    else {assert.deepEqual(shipchat.otpSent,['0551111111']);assert.equal(shipchat.lastOrderBody,undefined);
+      await bot.handleUpdate(update(id,'123456'));assert.equal(shipchat.authPhone,'0551111111');assert.ok(shipchat.lastOrderBody);}
+  }
+});
+
+test('an OTP success without a matching authenticated creator cannot create an order',async(t)=>{
+  const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1004;
+  seedDetails(bot,id);bot.sessionFor(id).stage='review';
+  await bot.handleUpdate(callback(id,'confirm'));
+  shipchat.verifyOtp=async()=>{shipchat.authenticated=true;shipchat.authPhone='0550000000';return {ok:true,authenticated:true,phone:shipchat.authPhone};};
+  await bot.handleUpdate(update(id,'123456'));
+  assert.equal(shipchat.lastOrderBody,undefined);assert.equal(bot.sessionFor(id).stage,'verifying');
+  assert.ok(telegram.sent.at(-1).text.includes('مطابقة الجوال'));
+});
+
+test('pickup wording identifies the sender even when the creator is the recipient',()=>{
+  assert.match(carrierListText([{name:'Fixture',priceSar:20,service:{method:'pickup'}}]),/استلام من عنوان المرسل/);
 });
