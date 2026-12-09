@@ -1,0 +1,56 @@
+'use strict';
+// Unit tests for pendingPayments.js: the durable record of payments
+// being watched, used to resume the watch after a bot restart.
+// No network, no credentials.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { loadPendingPayments, savePendingPayments } = require('../pendingPayments');
+
+function tmpFile() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shipchat-pending-test-'));
+  return path.join(dir, 'pending.json');
+}
+
+test('save/load round-trips a pending payment record', () => {
+  const file = tmpFile();
+  const records = [{
+    chatId: 42, orderId: 'sh0000000099', orderNumber: 'sh0000000099',
+    paymentUrl: 'https://pay.example/inv-1', courierName: 'سمسا', courierPriceSar: 16.99,
+    paymentPolls: 3, cookies: { shipping: 'abc' }, updatedAt: Date.now(),
+  }];
+  savePendingPayments(file, records);
+  assert.deepEqual(loadPendingPayments(file), records);
+});
+
+test('missing, corrupt, or non-array files load as an empty list', () => {
+  const file = tmpFile();
+  assert.deepEqual(loadPendingPayments(file), []);
+  fs.writeFileSync(file, 'not json{');
+  assert.deepEqual(loadPendingPayments(file), []);
+  fs.writeFileSync(file, '{"orderId": "x"}');
+  assert.deepEqual(loadPendingPayments(file), []);
+});
+
+test('invalid and stale records are filtered out on load', () => {
+  const file = tmpFile();
+  const now = Date.now();
+  savePendingPayments(file, [
+    { chatId: 1, orderId: 'sh1', updatedAt: now },
+    { chatId: 2, updatedAt: now }, // no orderId
+    { orderId: 'sh3', updatedAt: now }, // no chatId
+    { chatId: 4, orderId: 'sh4', updatedAt: now - 3 * 60 * 60 * 1000 }, // stale (>2h)
+    'not an object',
+    null,
+  ]);
+  assert.deepEqual(loadPendingPayments(file), [{ chatId: 1, orderId: 'sh1', updatedAt: now }]);
+});
+
+test('the pending-payments file is written mode 0600', () => {
+  const file = tmpFile();
+  savePendingPayments(file, [{ chatId: 1, orderId: 'sh1', updatedAt: Date.now() }]);
+  const mode = fs.statSync(file).mode & 0o777;
+  assert.equal(mode, 0o600);
+});

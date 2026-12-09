@@ -119,3 +119,55 @@ test('respond() treats a non-JSON model reply as no extraction', async () => {
   assert.deepEqual(res.fields, {});
   assert.equal(typeof res.reply, 'string');
 });
+
+// The exact message that failed live on 2026-12-09 (verbatim).
+const REGRESSION_MESSAGE = 'هلا أبغى أشحن طرد من الرياض لجدة\n'
+  + 'الطرد ملابس، وزنه 2 كيلو، وقيمته 200 ريال\n'
+  + 'المستلم: محمد، جواله 0550000000\n'
+  + 'عنوانه: جدة، حي الروضة، شارع الأمير سلطان، عمارة 5\n'
+  + 'وأنا المرسل: هشام، جوالي 0539005812\n'
+  + 'الشحنة عادية مو مبردة';
+
+test('regression: long multi-line message extracts all fields even when the model reply is unparseable', async () => {
+  const brokenFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      candidates: [{ content: { parts: [{ text: 'عذراً، لم أفهم رسالتك.' }] } }],
+    }),
+  });
+  const agent = new GeminiAgent('test-key', 'gemini-3.5-flash-lite', brokenFetch);
+  const res = await agent.respond(REGRESSION_MESSAGE, [], {});
+  assert.equal(res.fields.senderName, 'هشام');
+  assert.equal(res.fields.senderPhone, '0539005812');
+  assert.equal(res.fields.senderCity, 'الرياض');
+  assert.equal(res.fields.recipientName, 'محمد');
+  assert.equal(res.fields.recipientPhone, '0550000000');
+  assert.equal(res.fields.city, 'جدة');
+  assert.equal(res.fields.district, 'الروضة');
+  assert.equal(res.fields.address, 'شارع الأمير سلطان، عمارة 5');
+  assert.equal(res.fields.itemDescription, 'ملابس');
+  assert.equal(res.fields.orderTotal, 200);
+  assert.equal(res.fields.weightKg, 2);
+  assert.equal(res.fields.shipmentType, 'normal');
+  assert.equal(res.fields.senderDistrict, undefined);
+  assert.equal(res.fields.senderAddress, undefined);
+  assert.match(res.reply, /حي المرسل/);
+  assert.match(res.reply, /عنوان المرسل/);
+  assert.doesNotMatch(res.reply, /ما فهمت|وضح أكثر|تعيدها/);
+  assert.equal(res.wantsCancel, false);
+});
+
+test('the agent loads SYSTEM_PROMPT.md and never answers a complete message with "ما فهمت"', async () => {
+  const { loadSystemPrompt } = require('../agent');
+  const guide = loadSystemPrompt();
+  assert.match(guide, /شيب شات/);
+  assert.match(guide, /لا تقل أبداً "ما فهمت رسالتك"/);
+  const brokenFetch = async () => ({
+    ok: true,
+    json: async () => ({ candidates: [{ content: { parts: [{ text: 'not json at all' }] } }] }),
+  });
+  const agent = new GeminiAgent('test-key', 'gemini-3.5-flash-lite', brokenFetch);
+  const res = await agent.respond(REGRESSION_MESSAGE, [], {});
+  assert.ok(Object.keys(res.fields).length >= 10, 'most fields extracted without the model');
+  assert.doesNotMatch(res.reply, /ما فهمت|وضح أكثر/);
+});
