@@ -10,50 +10,74 @@
 // - No COD, prepaid only, individuals only.
 // - Saudi cities only; the bot resolves names against the server catalog.
 // - The agent extracts field VALUES; the bot validates and resolves them.
+//
+// Extraction is layered: the model is the primary extractor, and the
+// deterministic extraction module (extraction.js) fills whatever the
+// model missed — so a long multi-line message is never discarded whole
+// when the model returns unparseable JSON or a transient error. The
+// reply is always built from the real stored fields, never from the
+// model's free-form text.
+const fs = require('fs');
+const path = require('path');
+const { FIELD_GROUPS } = require('./session');
+const {
+  parseJsonReply,
+  extractFieldsFromText,
+  extractFromQuestionContext,
+  applyAliases,
+  missingRequiredFields,
+  buildMissingQuestion,
+  buildFirstGroupQuestion,
+  guardReply,
+} = require('./extraction');
+
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com';
 
-const SYSTEM_PROMPT = `أنت مساعد شيب شات (ShipChat) في تيلجرام، تتكلم باللهجة السعودية وبأسلوب ودود ومختصر. مهمتك تجميع بيانات شحنة واحدة من العميل.
+// Compact fallback, used only if SYSTEM_PROMPT.md cannot be read.
+// It preserves the exact JSON contract the code parses.
+const FALLBACK_SYSTEM_PROMPT = `أنت مساعد شيب شات (ShipChat) في تيلجرام، تتكلم باللهجة السعودية وبأسلوب ودود ومختصر. مهمتك تجميع بيانات شحنة واحدة من العميل.
 
 الحقول المطلوبة (استخرج ما يقوله العميل فقط، ولا تخترع شيئًا):
-- senderName: اسم المرسل
-- senderPhone: جوال المرسل (05xxxxxxxx)
-- senderCity: مدينة المرسل (اسم المدينة فقط)
-- senderDistrict: حي المرسل
-- senderAddress: عنوان المرسل (شارع/وصف)
-- senderShortCode: العنوان الوطني المختصر للمرسل (4 أحرف ثم 4 أرقام، مثال RRRD2929) إن ذكره
-- recipientName: اسم المستلم
-- recipientPhone: جوال المستلم (05xxxxxxxx)
-- city: مدينة الوصول
-- district: حي الوصول
-- address: عنوان الوصول
-- shortCode: العنوان الوطني المختصر للمستلم إن ذكره
-- itemDescription: وصف الشحنة (مثال: ملابس)
-- orderTotal: قيمة الشحنة بالريال (رقم فقط)
-- weightKg: وزن الشحنة بالكيلو (رقم فقط، مثال 2 أو 2.5)
-- noOfBox: عدد الصناديق (رقم، الافتراضي 1)
-- shipmentType: نوع الشحنة — normal (عادي) أو cold (مبرد) أو quick (سريع)، الافتراضي normal
+- senderName: اسم المرسل. senderPhone: جوال المرسل (05xxxxxxxx، عشرة أرقام).
+- senderCity: مدينة المرسل. senderDistrict: حي المرسل. senderAddress: عنوان المرسل.
+- senderShortCode: العنوان الوطني المختصر للمرسل إن ذكره.
+- recipientName: اسم المستلم. recipientPhone: جوال المستلم.
+- city: مدينة الوصول. district: حي الوصول. address: عنوان الوصول. shortCode: العنوان الوطني المختصر للمستلم إن ذكره.
+- itemDescription: وصف الشحنة. orderTotal: قيمة الشحنة بالريال (رقم فقط). weightKg: وزن الشحنة بالكيلو (رقم فقط).
+- noOfBox: عدد الصناديق (الافتراضي 1). shipmentType: نوع الشحنة — normal أو cold أو quick (الافتراضي normal).
 
 قواعد صارمة:
-1. لا تذكر أي سعر شحن أبدًا ولا تخمنه ولا تؤكده. أسعار الشركات تظهر للعميل لاحقًا من النظام.
-2. الدفع مسبق فقط، لا يوجد دفع عند الاستلام (COD).
-3. الشحن داخل السعودية فقط.
-4. اجمع البيانات بالترتيب: اسم المستلم وجواله، ثم مدينته، ثم حيه، ثم عنوانه؛ بعدها المرسل بنفس الترتيب، ثم تفاصيل الشحنة. البرنامج يسأل عن خطوة واحدة ويعرض أزرارها. لا تفترض أن الاسم غير الموصوف يخص المرسل؛ اتبع المجموعة المطلوبة الآن.
-5. إذا أعطاك العميل كل البيانات، اكتب في الرد أن البيانات كاملة وسيتم عرضها للتأكيد.
-6. إذا قال العميل كلامًا خارج الشحنة (سلام، شكر، سؤال عام)، رد عليه بلطف وأعد توجيهه للبيانات الناقصة.
-7. رقم الجوال السعودي يبدأ بـ 05 ويتكون من 10 أرقام. إذا كان الرقم ناقصًا أو بصيغة خاطئة، اطلب تصحيحه ولا تستخرجه.
-8. الوزن رقم بالكيلو؛ إذا قال "كيلوين" فهو 2.
-9. ردك دائمًا بصيغة JSON فقط، بدون أي نص خارج JSON.
-10. أنت تستخرج البيانات فقط؛ لا تنشئ طلبًا ولا تعتمد شحنة ولا ترسل رابط دفع. لا تقل إن أي إجراء تم؛ البرنامج يعرض التأكيد والشركات والدفع بعد التحقق من الحقول.
-11. حوّل الأرقام العربية مثل ١٠٠ و٥ إلى أرقام JSON مثل 100 و5. لا تعتبر سؤال العميل اسمًا أو عنوانًا.
-12. افهم البيانات المجمعة سواء كانت في سطر واحد أو أسطر متعددة. عند طلب بيانات المستلم، «سالم 0551111111 الملقا شارع الملك خالد» تعني recipientName=سالم وrecipientPhone=0551111111 وdistrict=الملقا وaddress=شارع الملك خالد، ولا تعدّل بيانات المرسل. لا تضع أرقام مزود الشحن في أي حقل.
+1. الزبون قد يرسل كل البيانات في رسالة واحدة طويلة متعددة الأسطر — استخرج من كل سطر على حدة ولا تتجاهل أي سطر.
+2. لا تقل أبداً "ما فهمت رسالتك" أو "ممكن توضح أكثر" إذا استخرجت أي حقل من الرسالة. اسأل عن الناقص فقط وسمِّه بالاسم.
+3. أنت تستخرج البيانات فقط؛ لا تنشئ طلبًا ولا تعتمد شحنة ولا ترسل رابط دفع. لا تقل إن أي إجراء تم؛ البرنامج يعرض التأكيد والشركات والدفع بعد التحقق من الحقول.
+4. لا تذكر أي سعر شحن أبدًا ولا تخمنه ولا تؤكده. أسعار الشركات تظهر للعميل لاحقًا من النظام.
+5. الدفع مسبق فقط، لا يوجد دفع عند الاستلام (COD). الشحن داخل السعودية فقط.
+6. حوّل الأرقام العربية مثل ١٠٠ و٥ إلى أرقام JSON مثل 100 و5. لا تعتبر سؤال العميل اسمًا أو عنوانًا.
+7. ردك دائمًا بصيغة JSON فقط، بدون أي نص خارج JSON.
+8. اجمع البيانات بالترتيب: اسم المستلم وجواله، ثم مدينته، ثم حيه، ثم عنوانه؛ بعدها المرسل بنفس الترتيب، ثم تفاصيل الشحنة. البرنامج يسأل عن خطوة واحدة ويعرض أزرارها. لا تفترض أن الاسم غير الموصوف يخص المرسل؛ اتبع المجموعة المطلوبة الآن.
+9. افهم البيانات المجمعة سواء كانت في سطر واحد أو أسطر متعددة. عند طلب بيانات المستلم، «سالم 0551111111 الملقا شارع الملك خالد» تعني recipientName=سالم وrecipientPhone=0551111111 وdistrict=الملقا وaddress=شارع الملك خالد، ولا تعدّل بيانات المرسل. لا تضع أرقام مزود الشحن في أي حقل.
 
 صيغة الرد (JSON فقط):
 {"fields": {"senderName": "...", "weightKg": 2}, "reply": "نص ردك القصير باللهجة السعودية", "wantsCancel": false}
-
-- ضع في fields فقط الحقول التي ذكرها العميل في هذه الرسالة (أو الحقول التي صححها)، ولا تضع حقلًا لم يذكره.
-- wantsCancel يكون true فقط إذا طلب العميل إلغاء الطلب صراحة (مثال: "ألغي الطلب").
+- ضع في fields فقط الحقول التي ذكرها العميل في هذه الرسالة (أو صححها)، ولا تضع حقلًا لم يذكره.
+- wantsCancel يكون true فقط إذا طلب العميل إلغاء الطلب صراحة.
 - إذا لم يذكر العميل أي حقل جديد، اجعل fields كائنًا فارغًا {}.
 `;
+
+function loadSystemPrompt() {
+  try {
+    const text = fs.readFileSync(path.join(__dirname, 'SYSTEM_PROMPT.md'), 'utf8');
+    if (text && text.trim().length > 100) return text;
+  } catch {
+    // Missing guide file: fall back to the embedded prompt (same contract).
+    console.warn('[agent] SYSTEM_PROMPT.md not readable, using embedded fallback prompt');
+  }
+  return FALLBACK_SYSTEM_PROMPT;
+}
+
+const SYSTEM_PROMPT = loadSystemPrompt();
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildContents(history, messageText, currentFields, group) {
   const context = `المجموعة المطلوبة الآن: ${group || 'استخرج التعديلات الصريحة فقط'}.\nالبيانات المجمعة حتى الآن (لا تسأل عنها مجددًا): ${JSON.stringify(currentFields)}`;
@@ -63,22 +87,6 @@ function buildContents(history, messageText, currentFields, group) {
   }
   parts.push({ text: `العميل: ${messageText}` });
   return [{ role: 'user', parts }];
-}
-
-// Extracts a JSON object from model text, tolerating code fences.
-function parseJsonReply(text) {
-  const raw = String(text || '').trim();
-  if (!raw) return null;
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-  const candidate = fenced ? fenced[1] : raw;
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    return JSON.parse(candidate.slice(start, end + 1));
-  } catch {
-    return null;
-  }
 }
 
 function normalizeDigits(value) {
@@ -142,40 +150,79 @@ class GeminiAgent {
     this.fetch = fetchImpl;
   }
 
-  // One agent turn. Returns {fields, reply, wantsCancel}. On any model
-  // failure it returns no fields and a safe fallback reply so the
-  // conversation continues instead of dying.
-  async respond(messageText, history, currentFields, group) {
+  // One model call with a single retry (~500 ms) on transport error,
+  // non-OK response, or empty text. A parse failure is not retried —
+  // the deterministic fallback covers extraction. Returns the parsed
+  // model reply ({fields, reply, wantsCancel}) or null when the model
+  // is unreachable.
+  async callModel(messageText, history, currentFields, group) {
     const url = `${GEMINI_API_BASE}/v1beta/models/${this.model}:generateContent`;
-    let res;
-    try {
-      res = await this.fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
-        body: JSON.stringify({
-          contents: buildContents(history, normalizeDigits(messageText), currentFields, group),
-          generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
-        }),
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch {
-      return { fields: {}, reply: 'عذرًا، صار خلل بسيط. أعد إرسال رسالتك لو سمحت.', wantsCancel: false };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let res;
+      try {
+        res = await this.fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
+          body: JSON.stringify({
+            contents: buildContents(history, normalizeDigits(messageText), currentFields, group),
+            generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
+          }),
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch {
+        if (attempt === 0) { await sleep(500); continue; }
+        return null;
+      }
+      const json = await res.json().catch(() => null);
+      const text = json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      if (!res.ok || !text) {
+        if (attempt === 0) { await sleep(500); continue; }
+        return null;
+      }
+      const parsed = parseJsonReply(text);
+      if (!parsed || typeof parsed.reply !== 'string') {
+        return { fields: {}, reply: '', wantsCancel: false };
+      }
+      return {
+        fields: sanitizeFields(applyAliases(parsed.fields)),
+        reply: parsed.reply.trim().slice(0, 1000),
+        wantsCancel: parsed.wantsCancel === true,
+      };
     }
-    const json = await res.json().catch(() => null);
-    const text = json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-    if (!res.ok || !text) {
-      return { fields: {}, reply: 'عذرًا، ما قدرت أفهم رسالتك. ممكن تعيدها بصيغة أبسط؟', wantsCancel: false };
+    return null;
+  }
+
+  // One agent turn. Returns {fields, reply, wantsCancel}. The model is
+  // the primary extractor; the deterministic extraction fills whatever
+  // it missed (model wins on conflict), and the reply is built from the
+  // real stored fields — so the conversation continues with a specific
+  // missing-field question even when the model is down or its reply is
+  // unparseable.
+  async respond(messageText, history, currentFields, group) {
+    const model = await this.callModel(messageText, history, currentFields, group);
+    const fallback = extractFieldsFromText(messageText);
+    const contextual = extractFromQuestionContext(messageText, history, currentFields || {});
+    // Model wins; deterministic extraction fills what the model missed.
+    // sanitizeFields converts the deterministic string values (weight,
+    // value, boxes) to numbers and drops anything invalid.
+    const fields = sanitizeFields({ ...fallback, ...contextual, ...(model ? applyAliases(model.fields) : {}) });
+    const merged = { ...(currentFields || {}), ...fields };
+    const missing = missingRequiredFields(merged);
+    if (model && model.wantsCancel) {
+      return { fields, reply: 'تم إلغاء الطلب. أرسل /start متى ما احتجت 🙂', wantsCancel: true };
     }
-    const parsed = parseJsonReply(text);
-    if (!parsed || typeof parsed.reply !== 'string') {
-      return { fields: {}, reply: 'تمام، ممكن توضح لي أكثر؟', wantsCancel: false };
+    let reply;
+    if (missing.length === 0) {
+      reply = (model && model.reply) ? model.reply : 'البيانات كاملة، بعرضها لك للتأكيد.';
+    } else if (Object.keys(fields).length === 0
+      && missingRequiredFields(currentFields || {}).length === FIELD_GROUPS.flatMap((g) => g.fields).length) {
+      // Nothing extracted and nothing known yet: greet and ask the first group by name.
+      reply = buildFirstGroupQuestion(missing, merged);
+    } else {
+      reply = buildMissingQuestion(missing, merged);
     }
-    return {
-      fields: sanitizeFields(parsed.fields),
-      reply: parsed.reply.trim().slice(0, 1000) || 'تمام.',
-      wantsCancel: parsed.wantsCancel === true,
-    };
+    return { fields, reply: guardReply(reply, merged), wantsCancel: false };
   }
 }
 
-module.exports = { GeminiAgent, SYSTEM_PROMPT, parseJsonReply, sanitizeFields, buildContents, normalizeDigits };
+module.exports = { GeminiAgent, SYSTEM_PROMPT, parseJsonReply, sanitizeFields, buildContents, normalizeDigits, loadSystemPrompt };
