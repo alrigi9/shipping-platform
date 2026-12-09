@@ -25,8 +25,8 @@ in a Telegram Mini App, and delivers the Torod waybill PDF + tracking number in 
   startup (embedded fallback if the file is missing).
 - `pendingPayments.js` — durable record of payments being watched, so
   a restart does not strand a paid customer; the bot resumes the watch
-  on start. Runtime file `pending-payments.json` (mode 0600, created
-  on first use) must NOT be committed.
+  on start. Runtime state is encrypted with AES-256-GCM using the injected
+  bot credential, written mode 0600, and must NOT be committed.
 - `config.js` — environment configuration (secrets from env only).
 - `ENDPOINTS.md` — every ShipChat endpoint the bot calls, mapped from
   the server code.
@@ -35,9 +35,9 @@ in a Telegram Mini App, and delivers the Torod waybill PDF + tracking number in 
 
 ## Behaviour notes
 
-- Payment: once the server moves an order out of `awaiting_payment`
-  without a tracking ID yet, the bot tells the customer once that the
-  payment was received and the waybill is being issued. After the
+- Payment: only a server-confirmed paid state permits the bot to acknowledge
+  payment before a tracking ID exists. Review, cancellation, refund and
+  order-creation errors must never be presented as payment received. After the
   watch expires, a "🔄 تحديث حالة الدفع" button re-syncs and restarts
   the watch — the bot never goes silent on a paid order.
 - OTP: the verification message and the wrong-code message both carry
@@ -125,3 +125,21 @@ cannot prove those provider/device interactions.
 
 References: [Telegram Mini Apps](https://core.telegram.org/bots/webapps),
 [Moyasar invoice form](https://docs.moyasar.com/guides/references/form-configuration).
+
+## Persistent payment watch on the VPS
+
+Set `SHIPCHAT_PENDING_PAYMENTS_PATH` to a service-owned writable state directory,
+separate from the read-only release. The systemd deployment uses:
+
+```ini
+StateDirectory=shipchat-telegram
+StateDirectoryMode=0700
+Environment=SHIPCHAT_PENDING_PAYMENTS_PATH=/var/lib/shipchat-telegram/pending-payments.json
+```
+
+The already encrypted runtime bot credential is injected in memory by the
+launcher; no additional plaintext key file is created. Pending records include
+the scoped checkout link and session cookies needed for server polling, encrypted
+at rest. Bot-token rotation invalidates existing encrypted pending records;
+coordinate rotation with outstanding payment watches. Backend orders and payment
+records remain authoritative. New collection drafts still live only in memory.

@@ -68,8 +68,8 @@ sends none, so server-to-server calls pass). POSTs send
   cost (`basePriceSar` is stripped by the server). Quotes live 15 min.
 - `POST /api/invoices/moyasar` — body `{orderId, courierPartnerId}`.
   Creates a hosted Moyasar invoice. Returns `{id, url, status,
-  amountFormat, invoiceId, canRetry}` — `url` is the payment link the
-  customer opens in a browser. Invoice expires after 30 min.
+  amountFormat, invoiceId, canRetry}` — the embedded form reuses this invoice;
+  `url` is retained as a browser fallback. Invoice expires after 30 min.
   `{alreadyPaid: true}` / `{alreadyShipped: true}` when applicable.
 - `POST /api/orders/:id/sync` — refreshes payment state from Moyasar
   and, when paid, issues the shipment (`fulfill: true`). The bot polls
@@ -99,9 +99,8 @@ sends none, so server-to-server calls pass). POSTs send
 - No Torod calls, no Moyasar calls, no Admin API, no webhooks.
 - No `POST /api/ship` (the server worker issues the waybill
   automatically once payment is confirmed; the bot only polls).
-- No `POST /api/payments/moyasar/intent` (embedded in-site payment is
-  for the browser form; Telegram customers pay through the hosted
-  invoice link).
+- No `POST /api/payments/moyasar/intent`: the Telegram Mini App embeds the
+  existing invoice using Moyasar `invoice_id`, without creating a second invoice.
 - The website's structured chat (`public/shipping-chat.js`) is
   frontend-only; the bot has its own conversation flow, mirroring the
   same fields and validation.

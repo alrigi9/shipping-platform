@@ -750,7 +750,7 @@ test('after the payment watch expires, the refresh button re-syncs and restarts 
   assert.match(maxMsg.text, /ما زال الدفع قيد التأكيد/);
   assert.equal(maxMsg.extra.reply_markup.inline_keyboard[0][0].callback_data, 'refresh_payment');
   await bot.handleUpdate(callback(chatId, 'refresh_payment'));
-  assert.equal(telegram.answers.at(-1).text, 'تم التحقق من حالة الدفع.');
+  assert.equal(telegram.answers.at(-1).text, 'جاري التحقق من حالة الدفع…');
   assert.equal(session.stage, 'awaiting_payment');
   assert.notEqual(session.paymentWatchTimer, null, 'watch restarted');
   assert.equal(session.paymentPolls, 1, 'poll counter reset, then one sync ran');
@@ -823,6 +823,8 @@ test('a payment in flight is recorded, survives a restart, and is delivered afte
   assert.equal(records[0].orderId, 'sh0000000099');
   assert.equal(records[0].chatId, chatId);
   assert.equal(records[0].courierName, 'سمسا');
+  assert.equal(records[0].selectedCourier.partnerId,'1');
+  assert.match(records[0].checkoutUrl,/shipchat.app\/telegram-checkout/);
 
   // Simulate a restart: a fresh Bot on the same file, same backend.
   const telegram2 = new StubTelegram();
@@ -842,6 +844,8 @@ test('a payment in flight is recorded, survives a restart, and is delivered afte
   assert.equal(resumed.stage, 'awaiting_payment');
   assert.equal(resumed.orderId, 'sh0000000099');
   assert.equal(resumed.selectedCourier.name, 'سمسا');
+  assert.equal(resumed.selectedCourier.partnerId,'1');
+  assert.equal(resumed.checkoutUrl,records[0].checkoutUrl);
   assert.notEqual(resumed.paymentWatchTimer, null, 'watch resumed');
 
   // The resumed watch polls the same backend and delivers the waybill.
@@ -873,4 +877,15 @@ test('resume ignores stale records and never clobbers a live session', async (t)
   assert.equal(bot.sessionFor(612).stage, 'collecting', 'live session untouched');
   assert.equal(bot.sessionFor(612).fields.senderName, 'محمد');
   assert.equal(bot.sessionFor(612).orderId, null);
+});
+
+test('payment review, cancellation and refund never produce a paid acknowledgement',async(t)=>{
+  const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
+  const s=bot.sessionFor(950);s.stage='awaiting_payment';s.orderId='fixture';
+  for(const state of ['payment_review','cancelled','refunded','order_creation_failed']) {
+    shipchat.syncOrder=async()=>({state,lifecycle:{paymentState:'review'},result:null});
+    await bot.checkPayment(950,s);
+    assert.equal(s.paymentAcked,false);
+  }
+  assert.equal(telegram.sent.some(m=>/تم استلام الدفع/.test(m.text)),false);
 });

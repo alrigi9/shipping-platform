@@ -69,8 +69,8 @@ function paymentNotice(courier) {
 }
 
 function paymentButtons(session) {
-  const buttons=[[session.checkoutUrl ? {text:'💳 ادفع داخل تيلجرام',web_app:{url:session.checkoutUrl}} : {text:'💳 ادفع في المتصفح',url:session.paymentUrl}]];
-  buttons.push([{text:'تحديث حالة الدفع',callback_data:'checkpayment'}]);
+  const buttons=session.paymentAcked ? [] : [[session.checkoutUrl ? {text:'💳 ادفع داخل تيلجرام',web_app:{url:session.checkoutUrl}} : {text:'💳 ادفع في المتصفح',url:session.paymentUrl}]];
+  buttons.push([{text:'تحديث حالة الدفع',callback_data:'refresh_payment'}]);
   if (session.selectedCourier?.service?.warning || session.selectedCourier?.service?.notices?.length) {
     buttons.push([{text:'شروط الشركة',callback_data:`terms:${session.selectedCourier.partnerId}`}]);
   }
@@ -88,7 +88,7 @@ class Bot {
     this.paymentPollMaxAttempts = paymentPollMaxAttempts;
     // Durable record of payments being watched (see pendingPayments.js).
     // Defaults to a file next to the bot; tests pass a temp path.
-    this.pendingPaymentsPath = pendingPaymentsPath || path.join(__dirname, 'pending-payments.json');
+    this.pendingPaymentsPath = pendingPaymentsPath || process.env.SHIPCHAT_PENDING_PAYMENTS_PATH || path.join(__dirname, 'pending-payments.json');
     this.sessions = new Map(); // chatId -> Session
     this.clients = new Map(); // chatId -> ShipChatClient
     this.catalogs = new Map(); // chatId -> Catalog
@@ -170,6 +170,9 @@ class Bot {
         orderNumber: session.orderNumber,
         invoiceId: session.invoiceId || null,
         paymentUrl: session.paymentUrl || null,
+        checkoutUrl: session.checkoutUrl || null,
+        selectedCourier: session.selectedCourier || null,
+        paymentAcked: !!session.paymentAcked,
         courierName: session.selectedCourier?.name || '',
         courierPriceSar: session.selectedCourier?.priceSar ?? null,
         paymentPolls: session.paymentPolls || 0,
@@ -209,9 +212,11 @@ class Bot {
       session.orderNumber = record.orderNumber;
       session.invoiceId = record.invoiceId || null;
       session.paymentUrl = record.paymentUrl || null;
-      session.selectedCourier = record.courierName
+      session.checkoutUrl = record.checkoutUrl || null;
+      session.paymentAcked = !!record.paymentAcked;
+      session.selectedCourier = record.selectedCourier || (record.courierName
         ? { name: record.courierName, priceSar: record.courierPriceSar }
-        : null;
+        : null);
       session.paymentPolls = Math.min(record.paymentPolls || 0, this.paymentPollMaxAttempts || 40);
       const client = this.clientFor(chatId);
       if (client.jar && record.cookies) {
@@ -278,8 +283,8 @@ class Bot {
       }
       if (session.stage === STAGES.AWAITING_PAYMENT) {
         const buttons = paymentButtons(session);
-        buttons.reply_markup.inline_keyboard.push([{ text: '🔄 تحديث حالة الدفع', callback_data: 'refresh_payment' }]);
-        await this.send(chatId, `طلبك ${session.orderNumber} بانتظار الدفع.\n${paymentNotice(session.selectedCourier)}`.trim(), buttons);
+        const message=session.paymentAcked ? 'تم تأكيد الدفع. نتابع إصدار البوليصة؛ لا تدفع مرة أخرى.' : `طلبك ${session.orderNumber} بانتظار الدفع.\n${paymentNotice(session.selectedCourier)}`.trim();
+        await this.send(chatId,message,buttons);
         return;
       }
       if (session.stage === STAGES.DONE) {
@@ -711,7 +716,7 @@ class Bot {
       session.stopPaymentWatch();
       this.forgetPendingPayment(chatId);
       session.stage = STAGES.CHOOSING_CARRIER;
-      await this.send(chatId, 'انتهت صلاحية رابط الدفع أو فشلت المحاولة ولم يتم خصم أي مبلغ. اضغط الزر لإنشاء رابط دفع جديد.', {
+      await this.send(chatId, 'انتهت صلاحية الفاتورة أو فشلت محاولة الدفع. اضغط الزر لتحديث الفاتورة؛ سيتحقق النظام من المحاولة السابقة أولًا.', {
         reply_markup: { inline_keyboard: [[{ text: '🔄 رابط دفع جديد', callback_data: 'newinvoice' }]] },
       });
       return;
@@ -721,8 +726,9 @@ class Bot {
     // shipment is being prepared. Tell the customer once, so they do
     // not panic (or pay twice) while the page/watcher catches up —
     // this is the live 2026-12-09 sh0000000028 case.
-    if (order.state && order.state !== 'awaiting_payment' && !session.paymentAcked) {
+    if ((order.lifecycle?.paymentState === 'paid' || order.state === 'paid') && !session.paymentAcked) {
       session.paymentAcked = true;
+      this.rememberPendingPayment(chatId,session);
       await this.send(chatId, 'تم استلام الدفع ✅ جاري إصدار البوليصة… بتصلك هنا خلال لحظات مع رقم التتبع. لا تدفع مرة ثانية.');
     }
     if (session.paymentPolls >= this.paymentPollMaxAttempts) {
@@ -762,13 +768,6 @@ class Bot {
     const [kind, ...rest] = data.split(':');
 
     try {
-      if (kind === 'checkpayment') {
-        await this.telegram.answerCallbackQuery(query.id);
-        if (session.stage!==STAGES.AWAITING_PAYMENT || !session.orderId) return;
-        await this.checkPayment(chatId,session);
-        if (session.stage===STAGES.AWAITING_PAYMENT) await this.send(chatId,'لم يتأكد الدفع بعد. إذا أكملته انتظر قليلًا ثم حدّث الحالة؛ لا تدفع مرة أخرى.',paymentButtons(session));
-        return;
-      }
       if (kind === 'terms') {
         const courier=session.selectedCourier;
         if (!courier || String(courier.partnerId)!==rest[0] || ![STAGES.AWAITING_PAYMENT,STAGES.CHOOSING_CARRIER].includes(session.stage)) {
@@ -918,7 +917,7 @@ class Bot {
       await this.telegram.answerCallbackQuery(callbackQueryId, 'لا يوجد دفع قيد الانتظار حاليًا.');
       return;
     }
-    await this.telegram.answerCallbackQuery(callbackQueryId, 'تم التحقق من حالة الدفع.');
+    await this.telegram.answerCallbackQuery(callbackQueryId, 'جاري التحقق من حالة الدفع…');
     session.paymentPolls = 0;
     await this.checkPayment(chatId, session);
     if (session.stage === STAGES.AWAITING_PAYMENT) {
