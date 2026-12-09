@@ -24,6 +24,17 @@ test('checkout milestones are owned, allowlisted, deduplicated and never authori
  const summary=progress.summary(row);assert.equal(summary.carrier,'Test Carrier');assert.ok(summary.paymentClickedAt);assert.equal(summary.paymentAttempts,0);assert.equal(summary.label,'ظهر نموذج البطاقة');
  assert.equal((await req('/api/admin/orders/'+id+'/details')).status,401);
  const customer=await(await req('/api/orders/'+id,null,cookie)).json();assert.equal(customer.checkoutProgress,undefined);assert.equal(customer.selected,null);
+ for(const body of [
+  {step:'checkout_error',phase:'payment',reason:'sensitive-free-text'},
+  {step:'checkout_error',phase:'payment',reason:'applepay_fulfill_rejected',providerStatus:'sensitive-free-text'},
+  {step:'checkout_error',phase:'quotes',reason:'applepay_fulfill_rejected'},
+  {step:'quotes_viewed',reason:'applepay_fulfill_rejected'}
+ ])assert.equal((await req(endpoint,body,cookie)).status,400);
+ const diagnosis={step:'checkout_error',phase:'payment',reason:'applepay_fulfill_rejected',providerStatus:422};
+ assert.equal((await req(endpoint,diagnosis,cookie)).status,200);
+ const last=JSON.parse(db.prepare('SELECT details FROM order_events WHERE order_id=? ORDER BY id DESC LIMIT 1').get(id).details);
+ assert.deepEqual(last,{phase:'payment',reason:'applepay_fulfill_rejected',providerStatus:422});
+ assert.equal(db.prepare('SELECT state FROM customer_orders WHERE id=?').get(id).state,'created');
  db.prepare("UPDATE customer_orders SET state='shipped' WHERE id=?").run(id);
  assert.equal((await req(endpoint,{step:'quotes_viewed'},cookie)).status,409);
 });

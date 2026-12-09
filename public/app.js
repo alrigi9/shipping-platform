@@ -478,7 +478,7 @@ async function startPayment(gateway, viaApplePay) {
     }
   } catch (e) {
     if(state.orderId===orderId){
-      trackCheckout('checkout_error',{phase:'payment'},orderId);
+      trackCheckout('checkout_error',{phase:'payment',...(e.checkoutReason?{reason:e.checkoutReason}:{}),...(e.providerStatus?{providerStatus:e.providerStatus}:{})},orderId);
       showError(err, e.message);
     }
   } finally {

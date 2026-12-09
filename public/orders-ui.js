@@ -39,7 +39,8 @@ function renderOrderHistory(parent,events){
   const hint=document.createElement('p');hint.className='small';hint.textContent='الأحدث أولًا — التوقيت المحلي للسعودية. هذه أحداث سابقة؛ الحالة الحالية معروضة أعلى الطلب.';section.append(hint);
   const list=document.createElement('ol');list.className='order-timeline';section.append(list);parent.append(section);
   if(!events.length){const empty=document.createElement('p');empty.className='small';empty.textContent='لا توجد أحداث مسجلة بعد.';section.append(empty);return;}
-  const labels={carrier:'الشركة',courierId:'معرف الشركة',method:'طريقة الدفع',phase:'الخطوة',count:'عدد العروض',status:'الحالة',paymentId:'رقم عملية ميسر',invoiceId:'رقم فاتورة ميسر',requestId:'مرجع الطلب',attemptId:'مرجع المحاولة',shipmentId:'رقم شحنة الناقل',trackingId:'رقم التتبع',localShipmentId:'رقم الشحنة في المنصة',amountSar:'المبلغ بالريال',refundedSar:'المبلغ المسترد بالريال',reason:'السبب',message:'الرسالة الأصلية',previousCost:'التكلفة السابقة',newCost:'التكلفة الجديدة',previousInvoiceId:'الفاتورة السابقة'};
+  const labels={carrier:'الشركة',courierId:'معرف الشركة',method:'طريقة الدفع',phase:'الخطوة',providerStatus:'رمز استجابة بوابة الدفع',count:'عدد العروض',status:'الحالة',paymentId:'رقم عملية ميسر',invoiceId:'رقم فاتورة ميسر',requestId:'مرجع الطلب',attemptId:'مرجع المحاولة',shipmentId:'رقم شحنة الناقل',trackingId:'رقم التتبع',localShipmentId:'رقم الشحنة في المنصة',amountSar:'المبلغ بالريال',refundedSar:'المبلغ المسترد بالريال',reason:'السبب',message:'الرسالة الأصلية',previousCost:'التكلفة السابقة',newCost:'التكلفة الجديدة',previousInvoiceId:'الفاتورة السابقة'};
+  const checkoutReasons={applepay_merchant_network:'تعذر الاتصال لتهيئة Apple Pay',applepay_fulfill_network:'انقطع الاتصال أثناء إرسال الدفع',applepay_merchant_response:'رد تهيئة Apple Pay غير قابل للقراءة',applepay_fulfill_response:'نتيجة الدفع غير قابلة للقراءة',applepay_intent_unavailable:'جلسة الدفع مستخدمة أو منتهية أو ملغاة',applepay_merchant_rejected:'رفضت البوابة تهيئة Apple Pay',applepay_fulfill_rejected:'لم تقبل البوابة طلب إتمام الدفع'};
   const actors={admin:'الإدارة',customer:'العميل',worker:'المتابعة الآلية',webhook:'إشعار المزود',system:'النظام'};
   let shown=0;
   function addPage(){
@@ -49,7 +50,7 @@ function renderOrderHistory(parent,events){
       const time=document.createElement('span');time.className='order-event-time';time.dir='ltr';time.textContent=shippingFormat.date(event.created_at);head.append(title,time);li.append(head);
       const error=event.type.endsWith('_error'),success=['paid','shipped','refund_completed','refunded'].includes(event.type);li.dataset.tone=error?'warning':success?'success':'neutral';
       const description=document.createElement('p');description.className='order-event-description';
-      if(event.type==='checkout_checkout_error')description.textContent='تعذر إكمال '+({quotes:'عرض الشركات',payment:'فتح أو متابعة الدفع',resume:'استكمال الطلب'}[detail.phase]||'الخطوة')+'. راجع الحالة الحالية قبل إعادة المحاولة.';
+      if(event.type==='checkout_checkout_error')description.textContent=(checkoutReasons[detail.reason]?checkoutReasons[detail.reason]+'. ':'')+'تعذر إكمال '+({quotes:'عرض الشركات',payment:'فتح أو متابعة الدفع',resume:'استكمال الطلب'}[detail.phase]||'الخطوة')+'. راجع الحالة الحالية قبل إعادة المحاولة.';
       else if(error)description.textContent=orderErrorSummary(detail.message);
       else if(event.type==='refund_completed')description.textContent=detail.amountSar!=null?'تأكد استرداد '+money(detail.amountSar)+' ريال لدى بوابة الدفع.':'تأكد الاسترداد لدى بوابة الدفع.';
       else if(event.type==='post_shipment_payment')description.textContent='تغيرت حالة الدفع بعد إصدار الشحنة. استرداد المبلغ لا يعني إلغاء الشحنة لدى الناقل.';
