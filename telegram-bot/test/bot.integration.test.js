@@ -283,14 +283,33 @@ test('a corrected district gets its catalog ID refreshed and the next actual mis
   assert.equal(bot.sessionFor(46).history.at(-1).text, telegram.sent.at(-1).text);
 });
 
-test('carrier list includes the backend handoff method and notices before payment', () => {
-  const text = carrierListText([{ name: 'شركة تجريبية', priceSar: 22.74, service: {
-    label: 'تسليم الشحنة للفرع', notices: ['تنبيه تجريبي'], warning: 'تعليمات المزود',
+test('carrier comparison keeps final price, duration and handoff without repeated terms', () => {
+  const text = carrierListText([{ name: 'شركة تجريبية', priceSar: 22.74, regularPriceSar:30, days:'2', service: {
+    method:'branch',label: 'تسليم الشحنة للفرع', notices: ['تنبيه تجريبي'], warning: 'Provider warning',
   } }]);
   assert.match(text, /22\.74 ريال/);
-  assert.match(text, /طريقة التسليم: تسليم الشحنة للفرع/);
-  assert.match(text, /تنبيه تجريبي/);
-  assert.match(text, /تعليمات المزود/);
+  assert.match(text, /يومان · تسليم للفرع/);
+  assert.doesNotMatch(text, /بدل|30|تنبيه تجريبي|Provider warning|رقم الطلب/);
+});
+
+test('selected carrier conditions stay visible before payment and full terms do not create another invoice',async(t)=>{
+  const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
+  const session=bot.sessionFor(90);
+  session.stage='choosing_carrier';session.orderId='test-order';session.orderNumber='test-order';
+  session.couriers=[{partnerId:'1',name:'SMSA',priceSar:16.99,days:2,service:{method:'branch',notices:['بحسب شروط الشركة: لا يمكن إلغاء الشحنة أو استرداد قيمتها بعد طباعة البوليصة.'],warning:'Provider full terms'}}];
+  let invoices=0;const create=shipchat.createInvoice.bind(shipchat);shipchat.createInvoice=async(...args)=>{invoices++;return create(...args);};
+  await bot.handleUpdate(callback(90,'carrier:1'));
+  const payment=telegram.sent.at(-1);
+  assert.match(payment.text,/تسليم للفرع/);
+  assert.match(payment.text,/لا إلغاء أو استرداد بعد طباعة البوليصة/);
+  assert.doesNotMatch(payment.text,/Provider full terms/);
+  assert.equal(payment.extra.reply_markup.inline_keyboard[0][0].url,'https://pay.moyasar.test/inv-1');
+  assert.equal(payment.extra.reply_markup.inline_keyboard[1][0].callback_data,'terms:1');
+  await bot.handleUpdate(callback(90,'terms:1'));
+  assert.match(telegram.sent.at(-1).text,/Provider full terms/);
+  assert.equal(invoices,1);
+  assert.equal(shipchat.syncCalls,0);
+  assert.equal(session.stage,'awaiting_payment');
 });
 
 async function choosePending(bot, chatId) {
@@ -518,10 +537,10 @@ test('full order: collect -> review -> carriers -> payment link -> waybill', asy
   assert.equal(shipchat.lastOrderBody.districtId, 201);
   assert.equal(shipchat.lastOrderBody.weightKg, 2);
   assert.equal(shipchat.lastOrderBody.orderTotal, 200);
-  // Carrier list from the backend, cheapest first, with was-prices.
+  // Final backend prices in provider order, without the discount comparison.
   const carriers = telegram.sent.at(-1);
-  assert.match(carriers.text, /ريدبوكس: 13\.99 ريال \(بدل 16\.99 ريال\)/);
-  assert.match(carriers.text, /سمسا: 16\.99 ريال \(بدل 21 ريال\)/);
+  assert.match(carriers.text, /ريدبوكس — 13\.99 ريال/);
+  assert.match(carriers.text, /سمسا — 16\.99 ريال/);
   assert.ok(carriers.text.indexOf('ريدبوكس') < carriers.text.indexOf('سمسا'), 'cheapest first');
   assert.equal(carriers.extra.reply_markup.inline_keyboard.length, 4);
 
