@@ -109,6 +109,11 @@ class Session {
     this.paymentAcked = false;
     this.updatedAt = Date.now();
     this.history = [];
+    this.undo = [];
+    this.workspace = null;
+    this.preferred = null;
+    this.journeyId = null;
+    this.historyLogin = null;
   }
 
   touch() {
@@ -234,7 +239,7 @@ class Session {
 
   stopPaymentWatch() {
     if (this.paymentWatchTimer) {
-      clearInterval(this.paymentWatchTimer);
+      if (this.paymentWatchTimer !== true) clearInterval(this.paymentWatchTimer);
       this.paymentWatchTimer = null;
     }
   }

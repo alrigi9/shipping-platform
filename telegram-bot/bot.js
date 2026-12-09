@@ -12,12 +12,14 @@
 // main() loads it; tests construct Bot with explicit options instead.
 
 const path = require('path');
+const {randomUUID}=require('node:crypto');
+const {DeliveryQueue}=require('./delivery');
+const {Experience,nav}=require('./experience');
 const { TelegramClient } = require('./telegram');
 const { ShipChatClient, ShipChatError } = require('./shipchat');
 const { Catalog } = require('./catalog');
 const { Session, STAGES, FIELD_LABELS, SHIPMENT_TYPE_LABELS } = require('./session');
 const { GeminiAgent, sanitizeFields, normalizeDigits } = require('./agent');
-const { loadPendingPayments, savePendingPayments } = require('./pendingPayments');
 const { LocationPicker, menu, editable } = require('./location-picker');
 const {parseContact, isCompoundContact} = require('./input-parser');
 
@@ -94,7 +96,10 @@ class Bot {
     this.catalogs = new Map(); // chatId -> Catalog
     this.offset = 0;
     this.running = false;
+    this.activeUpdates = 0;
     this.locations = new LocationPicker(this);
+    this.delivery = new DeliveryQueue(this);
+    this.experience = new Experience(this);
   }
 
   sessionFor(chatId) {
@@ -103,6 +108,8 @@ class Bot {
   }
 
   clientFor(chatId) {
+    const job=this.delivery?.jobs.get(this.sessions.get(chatId)?.orderId);
+    if(job&&String(job.chatId)===String(chatId))return this.delivery.client(job);
     if (!this.clients.has(chatId)) this.clients.set(chatId, this.shipchatClientFactory(chatId));
     return this.clients.get(chatId);
   }
@@ -131,13 +138,17 @@ class Bot {
     // Resume any payment watch that was in flight when the process
     // stopped, so a paid customer still gets their waybill.
     await this.resumePendingPayments();
+    try{await this.telegram.call?.('setMyCommands',{commands:[{command:'start',description:'الرئيسية'},{command:'new',description:'شحنة جديدة'},{command:'orders',description:'طلباتي والبوالص'},{command:'quote',description:'حساب السعر'},{command:'help',description:'مساعدة'},{command:'cancel',description:'إغلاق المسودة'}]});}catch{console.error('[bot] command menu setup unavailable');}
     while (this.running) {
       try {
         const updates = await this.telegram.getUpdates(this.offset, 30);
-        for (const update of updates || []) {
-          this.offset = Math.max(this.offset, update.update_id + 1);
-          await this.handleUpdate(update);
-        }
+        if(!this.running)break;
+        // Preserve order within a conversation, while slow catalogs do not block all chats.
+        const groups=new Map();
+        for(const update of updates||[]){const id=update.message?.chat?.id||update.callback_query?.message?.chat?.id||0;if(!groups.has(id))groups.set(id,[]);groups.get(id).push(update);}
+        const work=[...groups.values()];
+        for(let i=0;i<work.length;i+=4)await Promise.all(work.slice(i,i+4).map(async batch=>{this.activeUpdates++;try{for(const update of batch)await this.handleUpdate(update);}finally{this.activeUpdates--;}}));
+        for(const update of updates||[])this.offset=Math.max(this.offset,update.update_id+1);
       } catch (e) {
         // 409 = another getUpdates consumer is running (e.g. a test
         // script). Back off instead of hammering Telegram.
@@ -150,83 +161,31 @@ class Bot {
 
   stop() {
     this.running = false;
+    this.delivery.stop();
     for (const session of this.sessions.values()) session.stopPaymentWatch();
+  }
+
+  async drain(timeoutMs=125000){
+    this.stop();const deadline=Date.now()+timeoutMs;
+    while(this.delivery.busy.size||this.delivery.maintenanceBusy||this.activeUpdates){if(Date.now()>=deadline)return false;await sleep(50);}
+    return true;
   }
 
   // ---------- pending-payment persistence ----------
 
   // Records the chat's payment watch durably (see pendingPayments.js).
-  // Called when the payment link is sent; the record is removed once
-  // the payment resolves (delivered, failed, cancelled, new /start).
-  rememberPendingPayment(chatId, session) {
-    try {
-      const client = this.clients.get(chatId);
-      const jar = client && client.jar ? client.jar : null;
-      const records = loadPendingPayments(this.pendingPaymentsPath)
-        .filter((r) => String(r.chatId) !== String(chatId));
-      records.push({
-        chatId,
-        orderId: session.orderId,
-        orderNumber: session.orderNumber,
-        creatorRole: session.creatorRole,
-        invoiceId: session.invoiceId || null,
-        paymentUrl: session.paymentUrl || null,
-        checkoutUrl: session.checkoutUrl || null,
-        selectedCourier: session.selectedCourier || null,
-        paymentAcked: !!session.paymentAcked,
-        courierName: session.selectedCourier?.name || '',
-        courierPriceSar: session.selectedCourier?.priceSar ?? null,
-        paymentPolls: session.paymentPolls || 0,
-        cookies: jar ? Object.fromEntries(jar.cookies.entries()) : {},
-        updatedAt: Date.now(),
-      });
-      savePendingPayments(this.pendingPaymentsPath, records);
-    } catch (e) {
-      // Persistence must never break the order flow; the in-memory
-      // watch still works for this process lifetime.
-      // eslint-disable-next-line no-console
-      console.error('[bot] rememberPendingPayment failed:', e.message);
-    }
-  }
-
-  forgetPendingPayment(chatId) {
-    try {
-      const records = loadPendingPayments(this.pendingPaymentsPath)
-        .filter((r) => String(r.chatId) !== String(chatId));
-      savePendingPayments(this.pendingPaymentsPath, records);
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.error('[bot] forgetPendingPayment failed:', e.message);
-    }
-  }
-
-  // Resumes watches recorded before a restart. Only a fresh session is
-  // resumed into — a live conversation is never clobbered.
+  // Kept per order until resolved, with acknowledgement receipts across restarts.
+  rememberPendingPayment(chatId,session) { return this.delivery.track(chatId,session); }
+  // /start and /cancel close drafts only; durable order work stays queued.
+  forgetPendingPayment() {}
   async resumePendingPayments() {
-    const records = loadPendingPayments(this.pendingPaymentsPath);
-    for (const record of records) {
-      const chatId = record.chatId;
-      const session = this.sessionFor(chatId);
-      if (!session.isUntouched()) continue;
-      session.stage = STAGES.AWAITING_PAYMENT;
-      session.orderId = record.orderId;
-      session.orderNumber = record.orderNumber;
-      session.creatorRole = record.creatorRole || null;
-      session.invoiceId = record.invoiceId || null;
-      session.paymentUrl = record.paymentUrl || null;
-      session.checkoutUrl = record.checkoutUrl || null;
-      session.paymentAcked = !!record.paymentAcked;
-      session.selectedCourier = record.selectedCourier || (record.courierName
-        ? { name: record.courierName, priceSar: record.courierPriceSar }
-        : null);
-      session.paymentPolls = Math.min(record.paymentPolls || 0, this.paymentPollMaxAttempts || 40);
-      const client = this.clientFor(chatId);
-      if (client.jar && record.cookies) {
-        for (const [name, value] of Object.entries(record.cookies)) client.jar.cookies.set(name, value);
-      }
-      this.startPaymentWatch(chatId, session);
-      // eslint-disable-next-line no-console
-      console.log('[bot] resumed payment watch for order', record.orderNumber);
+    this.delivery.load();this.delivery.start();
+    for(const job of this.delivery.jobs.values()){
+      if(job.closed)continue;
+      const s=this.sessionFor(job.chatId);if(!s.isUntouched())continue;
+      Object.assign(s,{orderId:job.orderId,orderNumber:job.orderNumber,creatorRole:job.creatorRole||null,
+        invoiceId:job.invoiceId,paymentUrl:job.paymentUrl,checkoutUrl:job.checkoutUrl,selectedCourier:job.selectedCourier,
+        paymentAcked:!!job.paymentAcked,paymentWatchTimer:true,stage:job.deliveryMessageId?STAGES.DONE:STAGES.AWAITING_PAYMENT});
     }
   }
 
@@ -246,6 +205,8 @@ class Bot {
       const session = this.sessionFor(chatId);
       session.touch();
 
+      if(session.historyLogin&&message.contact?.phone_number)return this.experience.loginInput(chatId,session,message.contact.phone_number);
+      if(message.web_app_data?.data)return this.experience.webData(chatId,session,message.web_app_data.data);
       if (message.contact && !session.creatorRole && !session.orderId) return this.promptRole(chatId,session);
       if (message.contact && message.contact.phone_number) {
         if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,message.contact.phone_number);
@@ -258,9 +219,14 @@ class Bot {
         await this.send(chatId, 'أرسل لي تفاصيل الشحنة كتابةً لو سمحت 🙂');
         return;
       }
-      if (text === '/start') return this.handleStart(chatId, session);
+      if (text === '/start'||text==='الرئيسية') return this.experience.home(chatId);
+      if (text === '/new') return this.handleStart(chatId,session);
+      if (text === '/orders') return this.experience.orders(chatId);
+      if (text === '/quote') return this.experience.open(chatId,session,'calculator');
+      if (text === 'رجوع') return this.experience.callback(chatId,session,'flow',['back']);
       if (text === '/cancel') return this.handleCancel(chatId, session);
-      if (text === '/help') return this.send(chatId, HELP_TEXT);
+      if (text === '/help') return this.experience.help(chatId);
+      if(session.historyLogin)return this.experience.loginInput(chatId,session,text);
       if (!session.creatorRole && !session.orderId) return this.promptRole(chatId,session);
       if (text === '/locations' && editable(session)) {
         session.pendingChoice=null;
@@ -268,6 +234,7 @@ class Bot {
         return this.promptMissing(chatId,session);
       }
 
+      if(editable(session)){const answer=this.experience.faq(text,session);if(answer){await this.send(chatId,answer);return this.promptMissing(chatId,session);}this.experience.snapshot(session);}
       if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,text);
       if (session.stage === STAGES.VERIFYING) return this.handleOtpCode(chatId, session, text);
       if (session.pendingChoice) {
@@ -327,6 +294,7 @@ class Bot {
     }
     // Warm the city catalog in the background so name lookups are instant.
     this.catalogFor(chatId).loadCities().catch(() => {});
+    await this.experience.event(chatId,'started');
     await this.promptRole(chatId,session);
   }
 
@@ -342,7 +310,7 @@ class Bot {
     session.stopPaymentWatch();
     this.forgetPendingPayment(chatId);
     session.resetForNewOrder();
-    await this.send(chatId, 'تم إلغاء الطلب الحالي. أرسل /start لبدء طلب جديد 🙂');
+    await this.send(chatId, 'تم إغلاق المسودة. متابعة الطلبات السابقة مستمرة. أرسل /start للبدء.');
   }
 
   async handleContact(chatId, session, phoneNumber) {
@@ -433,7 +401,9 @@ class Bot {
     const missing = session.missingFields();
     if (['city','district','senderCity','senderDistrict'].includes(step.key)) {
       const label = {city:'مدينة المستلم',district:'حي المستلم',senderCity:'مدينة المرسل',senderDistrict:'حي المرسل'}[step.key];
-      return this.send(chatId,`اختر ${label}:`,menu(step.key));
+      await this.experience.event(chatId,'address');
+      const options=menu(step.key);options.reply_markup.inline_keyboard.push([{text:'بحث بواجهة كاملة',callback_data:'workspace:location'}],...nav().reply_markup.inline_keyboard);
+      return this.send(chatId,`${this.experience.progress(session)}\nاختر ${label}:`,options);
     }
     const labels = step.fields.filter(field=>missing.includes(field)).map(field=>FIELD_LABELS[field]);
     const prompts = {
@@ -443,7 +413,9 @@ class Bot {
       weightKg:'كم وزن الشحنة بالكيلو؟',
       orderTotal:'كم قيمة المحتويات بالريال؟',
     };
-    await this.send(chatId,prompts[step.key] || `أرسل ${labels.join(' و')}.`);
+    await this.experience.event(chatId,step.group==='shipment'?'details':'contact');
+    const text=prompts[step.key] || `أرسل ${labels.join(' و')}.`;
+    await this.send(chatId,`${this.experience.progress(session)}\n${text}`,nav());
   }
 
   // Resolves city/district names to catalog IDs and short codes to full
@@ -492,11 +464,13 @@ class Bot {
     if (!session.creatorRole) return this.promptRole(chatId,session);
     session.stage = STAGES.REVIEW;
     session.editing = false;
+    await this.experience.event(chatId,'review');
     await this.send(chatId, `${session.summary()}\n\nبعد التأكيد قد يصلك رمز تحقق على جوالك ${session.creatorPhone()} قبل عرض الشركات.`, {
       reply_markup: {
         inline_keyboard: [
           [{ text: '✅ تأكيد وإظهار شركات الشحن', callback_data: 'confirm' }],
-          [{ text: '✏️ تعديل البيانات', callback_data: 'edit' }],
+          [{ text: '✏️ تعديل البيانات', callback_data: 'workspace:review' }],
+          [{text:'رجوع',callback_data:'flow:back'},{text:'الرئيسية',callback_data:'home'}],
         ],
       },
     });
@@ -536,6 +510,7 @@ class Bot {
       session.verificationPurpose = 'order';
       session.stage = STAGES.VERIFYING;
       session.otpPhone = creatorPhone;
+      await this.experience.event(chatId,'otp');
       try {
         const sent = await client.sendOtp(session.otpPhone);
         if (sent.authenticated && sanitizeFields({senderPhone:sent.phone}).senderPhone===creatorPhone) {
@@ -572,6 +547,7 @@ class Bot {
       });
       return;
     }
+    await this.experience.event(chatId,'verified');
     await this.send(chatId, 'تم تأكيد جوالك ✅');
     session.stage = STAGES.COLLECTING;
     if (session.verificationPurpose.startsWith('saved:')) {
@@ -589,10 +565,13 @@ class Bot {
     await this.send(chatId, 'جاري إنشاء الطلب وجلب شركات الشحن… ⏳');
     let created;
     try {
-      created = await client.createOrder(session.orderBody(), session.idempotencyKey || undefined);
+      session.idempotencyKey = session.idempotencyKey || randomUUID();
+      created = await client.createOrder(session.orderBody(), session.idempotencyKey);
       session.idempotencyKey = created.idempotencyKey;
       session.orderId = created.orderId;
       session.orderNumber = created.orderNumber;
+      this.delivery.track(chatId,session);
+      this.experience.deleteDraft(chatId);
     } catch (e) {
       await this.send(chatId, `تعذر إنشاء الطلب: ${e.message}`);
       session.stage = STAGES.REVIEW;
@@ -625,7 +604,7 @@ class Bot {
     }
     if (!order || order.state === 'order_creating' || order.state === 'order_creation_unknown') {
       session.stage = STAGES.REVIEW;
-      await this.send(chatId, 'الطلب ما زال قيد التجهيز لدى شركة الشحن. أرسل /start وحاول بعد قليل.');
+      await this.send(chatId, 'الطلب ما زال قيد التجهيز لدى شركة الشحن. افتح «طلباتي» لمتابعة حالته دون إنشاء طلب آخر.');
       return;
     }
 
@@ -645,7 +624,10 @@ class Bot {
     }
     session.couriers = couriers;
     session.stage = STAGES.CHOOSING_CARRIER;
-    await this.send(chatId, carrierListText(couriers), carrierButtons(couriers));
+    await this.experience.event(chatId,'companies');
+    const options=carrierButtons(couriers);options.reply_markup.inline_keyboard.push([{text:'مقارنة التفاصيل',callback_data:'workspace:companies'}]);
+    const selected=couriers.find(c=>String(c.partnerId)===session.preferred?.partnerId);
+    await this.send(chatId,(selected?`اختيارك السابق: ${selected.name} — السعر النهائي ${selected.priceSar} ريال. أكّد الشركة أو غيّرها.\n\n`:'')+carrierListText(couriers), options);
   }
 
   async handleCarrierPicked(chatId, session, partnerId, callbackQueryId) {
@@ -659,7 +641,7 @@ class Bot {
       return;
     }
     session.selectedCourier = courier;
-    await this.telegram.answerCallbackQuery(callbackQueryId, `اخترت ${courier.name}`);
+    if(callbackQueryId)await this.telegram.answerCallbackQuery(callbackQueryId, `اخترت ${courier.name}`);
     const client = this.clientFor(chatId);
     let invoice;
     try {
@@ -688,10 +670,12 @@ class Bot {
     session.paymentUrl = invoice.url;
     await this.prepareEmbeddedCheckout(chatId,session);
     session.stage = STAGES.AWAITING_PAYMENT;
+    await this.experience.event(chatId,'payment');
     session.paymentPolls = 0;
     const text=[`${courier.name} — ${courier.priceSar} ريال`,deliveryLabel(courier),paymentNotice(courier),'',`رقم الطلب: ${session.orderNumber}`,'رابط الدفع صالح 30 دقيقة.'].filter(line=>line!==undefined).join('\n');
-    await this.send(chatId, text, paymentButtons(session));
-    this.rememberPendingPayment(chatId, session);
+    const job=this.rememberPendingPayment(chatId,session);
+    await this.delivery.report(job,'watching');
+    await this.delivery.card(job,text);
     this.startPaymentWatch(chatId, session);
   }
 
@@ -708,75 +692,16 @@ class Bot {
     }
   }
 
-  startPaymentWatch(chatId, session) {
-    session.stopPaymentWatch();
-    session.paymentWatchTimer = setInterval(async () => {
-      try {
-        await this.checkPayment(chatId, session);
-      } catch (e) {
-        // eslint-disable-next-line no-console
-        console.error('[bot] payment watch error:', e.message);
-      }
-    }, this.paymentPollIntervalMs);
-    session.paymentWatchTimer.unref?.();
+  startPaymentWatch(chatId,session) {
+    this.delivery.track(chatId,session);this.delivery.start();session.paymentWatchTimer=true;
   }
-
-  async checkPayment(chatId, session) {
-    session.paymentPolls += 1;
-    const client = this.clientFor(chatId);
-    let order;
-    try {
-      order = await client.syncOrder(session.orderId);
-    } catch (e) {
-      if (e instanceof ShipChatError && e.status === 429) return; // retry next tick
-      throw e;
-    }
-    const result = order.result;
-    if (result && result.trackingId) {
-      session.stopPaymentWatch();
-      await this.deliverWaybill(chatId, session, result);
-      return;
-    }
-    if (['payment_failed', 'payment_expired'].includes(order.state)) {
-      session.stopPaymentWatch();
-      this.forgetPendingPayment(chatId);
-      session.stage = STAGES.CHOOSING_CARRIER;
-      await this.send(chatId, 'انتهت صلاحية الفاتورة أو فشلت محاولة الدفع. اضغط الزر لتحديث الفاتورة؛ سيتحقق النظام من المحاولة السابقة أولًا.', {
-        reply_markup: { inline_keyboard: [[{ text: '🔄 رابط دفع جديد', callback_data: 'newinvoice' }]] },
-      });
-      return;
-    }
-    // The server moved the order out of awaiting_payment, but the
-    // waybill is not issued yet: the payment is confirmed and the
-    // shipment is being prepared. Tell the customer once, so they do
-    // not panic (or pay twice) while the page/watcher catches up —
-    // this is the live 2026-12-09 sh0000000028 case.
-    if ((order.lifecycle?.paymentState === 'paid' || order.state === 'paid') && !session.paymentAcked) {
-      session.paymentAcked = true;
-      this.rememberPendingPayment(chatId,session);
-      await this.send(chatId, 'تم استلام الدفع ✅ جاري إصدار البوليصة… بتصلك هنا خلال لحظات مع رقم التتبع. لا تدفع مرة ثانية.');
-    }
-    if (session.paymentPolls >= this.paymentPollMaxAttempts) {
-      session.stopPaymentWatch();
-      await this.send(chatId, 'ما زال الدفع قيد التأكيد. إذا دفعت بالفعل فستصلك البوليصة هنا فور إصدارها — وإذا لم تدفع بعد، الرابط أعلاه صالح 30 دقيقة من إنشائه. اضغط زر التحديث للتحقق مرة أخرى.', {
-        reply_markup: { inline_keyboard: [[{ text: '🔄 تحديث حالة الدفع', callback_data: 'refresh_payment' }]] },
-      });
-    }
+  async checkPayment(chatId,session) {
+    const job=this.delivery.jobs.get(session.orderId)||this.delivery.track(chatId,session);
+    if(job)return this.delivery.check(job);
   }
-
-  async deliverWaybill(chatId, session, result) {
-    session.stage = STAGES.DONE;
-    this.forgetPendingPayment(chatId);
-    const client = this.clientFor(chatId);
-    try {
-      const pdf = await client.downloadLabel(session.orderId);
-      await this.telegram.sendDocument(chatId, pdf, `waybill-${result.trackingId}.pdf`,
-        `✅ صدرت بوليصتك!\n\nرقم الطلب: ${session.orderNumber}\nرقم التتبع: ${result.trackingId}\nشركة الشحن: ${session.selectedCourier?.name || ''}\nالسعر: ${result.priceSar} ريال`);
-    } catch (e) {
-      await this.send(chatId, `✅ صدرت بوليصتك!\n\nرقم الطلب: ${session.orderNumber}\nرقم التتبع: ${result.trackingId}\nشركة الشحن: ${session.selectedCourier?.name || ''}\nالسعر: ${result.priceSar} ريال\n\nتعذر إرسال ملف البوليصة هنا (${e.message})، لكنها متاحة في موقع شيب شات برقم الطلب.`);
-      return;
-    }
-    await this.send(chatId, 'شكرًا لاستخدامك شيب شات! لطلب شحنة جديدة أرسل /start 🙂');
+  async deliverWaybill(chatId,session,result) {
+    const job=this.delivery.jobs.get(session.orderId)||this.delivery.track(chatId,session);
+    await this.delivery.deliver(job,result);this.delivery.mirror(job);
   }
 
   // ---------- callbacks ----------
@@ -793,13 +718,16 @@ class Bot {
     const [kind, ...rest] = data.split(':');
 
     try {
+      if(['home','orders','accountorders','account','workspace','flow','draft','order','support'].includes(kind)){await this.telegram.answerCallbackQuery(query.id);return this.experience.callback(chatId,session,kind,rest);}
+      if(kind==='pick'&&rest[1]==='item')this.experience.snapshot(session);
       if (kind === 'role') {
         const [token,role]=rest;
         if (token!==session.roleToken || !session.chooseRole(role)) {
           return this.telegram.answerCallbackQuery(query.id,'هذا الاختيار قديم؛ أكمل الخطوة الحالية أو ابدأ طلبًا جديدًا.');
         }
         await this.telegram.answerCallbackQuery(query.id);
-        return this.send(chatId,`نبدأ ببياناتك بصفتك ${role==='sender' ? 'المرسل' : 'المستلم'}. أرسل اسمك وجوالك.\nرمز التحقق بيصلك أنت قبل إنشاء الطلب.`);
+        await this.experience.event(chatId,'role');
+        return this.send(chatId,`نبدأ ببياناتك بصفتك ${role==='sender' ? 'المرسل' : 'المستلم'}. أرسل اسمك وجوالك.\nرمز التحقق بيصلك أنت قبل إنشاء الطلب.`,{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
       }
       if (!session.creatorRole && !session.orderId) {
         await this.telegram.answerCallbackQuery(query.id);
@@ -900,6 +828,7 @@ class Bot {
     session.paymentUrl = invoice.url;
     await this.prepareEmbeddedCheckout(chatId,session);
     session.stage = STAGES.AWAITING_PAYMENT;
+    await this.experience.event(chatId,'payment');
     session.paymentPolls = 0;
     await this.send(chatId, `رابط دفع جديد — ${session.selectedCourier.priceSar} ريال (صالح 30 دقيقة).\n${paymentNotice(session.selectedCourier)}`.trim(), paymentButtons(session));
     this.rememberPendingPayment(chatId, session);
@@ -979,10 +908,11 @@ async function main() {
     paymentPollIntervalMs: config.paymentPollIntervalMs,
     paymentPollMaxAttempts: config.paymentPollMaxAttempts,
   });
-  const shutdown = () => {
-    // eslint-disable-next-line no-console
-    console.log('[bot] Shutting down.');
-    bot.stop();
+  let stopping=false;
+  const shutdown = async () => {
+    if(stopping)return;stopping=true;
+    console.log('[bot] Shutting down; finishing active work.');
+    if(!await bot.drain())console.error('[bot] Stop deadline reached; persisted jobs will resume.');
     process.exit(0);
   };
   process.on('SIGINT', shutdown);

@@ -1,0 +1,51 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {Bot}=require('../bot');const {loadPendingPayments}=require('../pendingPayments');
+function fixture(t){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'delivery-test-'));let sends=0,fail=0,reports=0;
+ const client={ensureSession:async()=>{},getCities:async()=>({data:[]}),syncOrder:async id=>({state:'shipped',result:{trackingId:id+'-track',status:'in_transit',priceSar:20}}),getOrder:async id=>({result:{trackingId:id+'-track',status:'in_transit'}}),downloadLabel:async()=>Buffer.from('%PDF-fixture'),reportDelivery:async()=>{reports++;}};
+ const telegram={sendMessage:async()=>({message_id:100}),editMessageText:async()=>true,sendDocument:async()=>{sends++;if(fail){fail--;throw Object.assign(new Error('unavailable'),{status:502,telegram:true});}return {message_id:101+sends};}};
+ const bot=new Bot({telegram,agent:{},shipchatClientFactory:()=>client,pendingPaymentsPath:path.join(dir,'jobs.json'),paymentPollIntervalMs:60000,paymentPollMaxAttempts:40});
+ t.after(()=>{bot.stop();fs.rmSync(dir,{recursive:true,force:true});});
+ const track=id=>{const s=bot.sessionFor(1);s.orderId=id;s.orderNumber=id;s.selectedCourier={name:'Fixture'};return bot.delivery.track(1,s);};
+ return {bot,client,telegram,track,get sends(){return sends;},set fail(n){fail=n;},get reports(){return reports;}};
+}
+test('two orders in one chat survive /start and each receives its own label',async t=>{
+ const f=fixture(t),a=f.track('order-a'),b=f.track('order-b');await f.bot.handleStart(1,f.bot.sessionFor(1));
+ assert.equal(f.bot.delivery.jobs.size,2);await f.bot.delivery.check(a);await f.bot.delivery.check(b);
+ assert.equal(f.sends,2);assert.ok(a.deliveryMessageId&&b.deliveryMessageId);assert.equal(f.bot.sessionFor(1).orderId,null);
+ await f.bot.delivery.check(a);assert.equal(f.sends,2,'polling never repeats an acknowledged document');
+});
+test('failed label upload stays durable and is retried after a restart',async t=>{
+ const f=fixture(t),job=f.track('order-a');f.fail=1;await f.bot.delivery.check(job);
+ assert.equal(job.deliveryMessageId,undefined);assert.equal(job.deliveryAttempts,1);
+ const stored=loadPendingPayments(f.bot.pendingPaymentsPath);assert.equal(stored.length,1);assert.equal(stored[0].deliveryMessageId,undefined);
+ f.bot.delivery.jobs.clear();f.bot.delivery.load();const restored=f.bot.delivery.jobs.get('order-a');await f.bot.delivery.check(restored);
+ assert.equal(f.sends,2);assert.ok(restored.deliveryMessageId);assert.equal(restored.deliveryAttempts,2);
+});
+test('a failed operational report cannot cause a successful label to be resent',async t=>{
+ const f=fixture(t),job=f.track('order-a');f.client.reportDelivery=async()=>{throw new Error('server unavailable');};
+ await f.bot.delivery.check(job);assert.equal(f.sends,1);assert.ok(job.deliveryMessageId);
+ await f.bot.delivery.check(job);assert.equal(f.sends,1);
+});
+test('overlapping polls of an order perform only one upload',async t=>{
+ const f=fixture(t),job=f.track('order-a');await Promise.all([f.bot.delivery.check(job),f.bot.delivery.check(job)]);assert.equal(f.sends,1);
+});
+test('paid unfinished jobs remain resumable beyond the old two-hour cutoff',async t=>{
+ const f=fixture(t),j=f.track('order-a');j.updatedAt=Date.now()-86400000;f.bot.delivery.save();
+ assert.equal(loadPendingPayments(f.bot.pendingPaymentsPath).length,1);
+});
+test('admin retry unblocks an order and failed uploads never erase its receipt state',async t=>{
+ const f=fixture(t),j=f.track('order-a');j.blocked=true;j.nextAt=Date.now()+60000;f.client.deliveryControl=async()=>({delivery:{retry_requested:1234}});await f.bot.delivery.tick();assert.equal(j.blocked,false);assert.ok(j.deliveryMessageId);assert.equal(j.controlSeen,1234);assert.equal(f.sends,1);
+});
+test('only provider tracking changes notify the customer; refresh updates the existing status card',async t=>{
+ const f=fixture(t),j=f.track('order-a');let messages=0,edits=0;f.telegram.sendMessage=async()=>{messages++;return{message_id:100};};f.telegram.editMessageText=async()=>{edits++;};await f.bot.delivery.check(j);const initial=messages;await f.bot.delivery.check(j);assert.equal(messages,initial);
+ await f.bot.delivery.check(j,{force:true});assert.equal(messages,initial);assert.ok(edits>0);f.client.getOrder=async()=>({result:{trackingId:'track',status:'delivered'}});await f.bot.delivery.check(j);assert.equal(messages,initial+1);assert.equal(j.closed,true);assert.equal(f.sends,1);
+});
+test('late verified payment reopens a closed unpaid watch but never bypasses a blocked Telegram chat',async t=>{
+ const f=fixture(t),j=f.track('order-late');j.closed=true;f.client.deliveryControl=async()=>({paymentState:'paid',labelReady:true});await f.bot.delivery.tick();assert.ok(j.deliveryMessageId);
+ const k=f.track('order-blocked');k.blocked=true;k.closed=false;f.bot.delivery.controlAt=0;await f.bot.delivery.tick();assert.equal(k.blocked,true);assert.equal(k.deliveryMessageId,undefined);
+});
+test('graceful shutdown waits for active delivery work before completing',async t=>{
+ const f=fixture(t);f.bot.delivery.busy.add('in-flight');let completed=false;const draining=f.bot.drain(1000).then(result=>{completed=true;return result;});await new Promise(r=>setTimeout(r,10));assert.equal(completed,false);f.bot.delivery.busy.clear();assert.equal(await draining,true);assert.equal(f.bot.running,false);
+});

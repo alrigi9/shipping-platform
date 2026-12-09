@@ -35,6 +35,7 @@ class TelegramClient {
     if (!res.ok || json?.ok !== true) {
       const err = new Error(`Telegram ${method} failed: HTTP ${res.status} ${json?.description || ''}`.trim());
       err.status = res.status;
+      err.telegram = true;
       err.telegramDescription = json?.description || '';
       throw err;
     }
@@ -59,6 +60,7 @@ class TelegramClient {
   }
 
   async answerCallbackQuery(callbackQueryId, text) {
+    if(!callbackQueryId)return;
     const body = { callback_query_id: callbackQueryId };
     if (text) body.text = text;
     return this.call('answerCallbackQuery', body);
@@ -85,6 +87,7 @@ class TelegramClient {
     if (!res.ok || json?.ok !== true) {
       const err = new Error(`Telegram sendDocument failed: HTTP ${res.status} ${json?.description || ''}`.trim());
       err.status = res.status;
+      err.telegram = true;
       throw err;
     }
     return json.result;

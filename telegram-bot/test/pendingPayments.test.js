@@ -34,7 +34,7 @@ test('missing, corrupt, or non-array files load as an empty list', () => {
   assert.deepEqual(loadPendingPayments(file), []);
 });
 
-test('invalid and stale records are filtered out on load', () => {
+test('invalid records are removed but legacy unfinished jobs survive migration', () => {
   const file = tmpFile();
   const now = Date.now();
   savePendingPayments(file, [
@@ -45,7 +45,7 @@ test('invalid and stale records are filtered out on load', () => {
     'not an object',
     null,
   ]);
-  assert.deepEqual(loadPendingPayments(file), [{ chatId: 1, orderId: 'sh1', updatedAt: now }]);
+  assert.deepEqual(loadPendingPayments(file), [{ chatId: 1, orderId: 'sh1', updatedAt: now },{chatId:4,orderId:'sh4',updatedAt:now-3*60*60*1000}]);
 });
 
 test('the pending-payments file is written mode 0600', () => {
@@ -65,4 +65,7 @@ test('runtime payment cookies are authenticated-encrypted and reject a wrong key
   assert.deepEqual(loadPendingPayments(file,'wrong-fixture-key'),[]);
   const edited=JSON.parse(raw);edited.tag=Buffer.alloc(16).toString('base64');fs.writeFileSync(file,JSON.stringify(edited));
   assert.deepEqual(loadPendingPayments(file,secret),[]);
+});
+test('runtime refuses unreadable encrypted state instead of silently replacing pending orders',()=>{
+ const file=tmpFile();savePendingPayments(file,[{chatId:1,orderId:'paid-order'}],'fixture-key');assert.throws(()=>loadPendingPayments(file,'different-key',true),/حالة البوت المحمية/);assert.deepEqual(loadPendingPayments(file,'fixture-key',true).map(x=>x.orderId),['paid-order']);
 });

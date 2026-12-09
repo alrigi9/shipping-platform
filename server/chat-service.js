@@ -27,6 +27,7 @@ function publicRoutes(app){
   db.prepare('INSERT INTO chat_support_requests(id,owner_hash,request_key,order_id,category,stage,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(id,owner,b.requestId,b.orderId||null,b.category,b.stage,now,now);
   res.json({ok:true,id,status:'open'});
  });
+ app.get('/api/chat/support/:id',(req,res)=>{const row=db.prepare('SELECT id,order_id,status,response,updated_at FROM chat_support_requests WHERE id=? AND owner_hash IN (?,?)').get(req.params.id,...checkout.ownerHashes(req,res));if(!row)fail('طلب المساعدة غير موجود.',404);res.json({ok:true,request:row});});
  app.get('/api/chat/support',(req,res)=>res.json({ok:true,requests:db.prepare('SELECT id,order_id,category,status,response,created_at,updated_at FROM chat_support_requests WHERE owner_hash IN (?,?) ORDER BY created_at DESC LIMIT 10').all(...checkout.ownerHashes(req,res))}));
 }
 function adminRoutes(app){
