@@ -288,13 +288,27 @@ function renderCouriers() {
   const box = document.getElementById('courierList');
   box.innerHTML = '';
   const preferred=matchingCalculatorChoice(state.order);
-  if(preferred){const note=document.createElement('p');note.className='hint';note.textContent=state.couriers.some(c=>String(c.partnerId)===preferred.partnerId)?'اختيارك المبدئي: '+preferred.name+' — راجع السعر وطريقة التسليم المحدثين، ثم أكد اختيار الشركة أدناه.':'الشركة التي اخترتها مبدئيًا غير متاحة لهذه التفاصيل؛ اختر شركة أخرى من العروض الحالية.';box.append(note);}
+  const options=document.createElement('div');options.className='courier-options';
+  const previous=preferred&&state.couriers.find(c=>String(c.partnerId)===preferred.partnerId&&c.available!==false),cards=new Map();
+  if(preferred){
+    const panel=document.createElement('section');panel.className='previous-carrier-choice';panel.setAttribute('aria-label','تأكيد اختيارك السابق');
+    const title=document.createElement('h3');title.textContent='اختيارك السابق — '+(previous?.name||preferred.name);panel.append(title);
+    if(previous){
+      const amount=document.createElement('p');amount.className='previous-carrier-price';amount.textContent='السعر النهائي: '+Number(previous.priceSar).toFixed(2)+' ريال';panel.append(amount);
+      const message=document.createElement('p');message.className='hint';message.textContent=Number(previous.priceSar)!==Number(preferred.priceSar)?'تغيّر السعر عن الحاسبة بعد تحديث تفاصيل الشحنة. راجع السعر الجديد قبل التأكيد.':'راجع السعر وطريقة التسليم، ثم أكد اختيارك للانتقال إلى الدفع.';panel.append(message);
+      appendServiceSummary(panel,previous);const description=document.createElement('p');description.className='hint';description.textContent=courierService(previous).description;panel.append(description);
+      const actions=document.createElement('div');actions.className='action-row';const confirm=document.createElement('button');confirm.type='button';confirm.className='primary';confirm.textContent='تأكيد الاختيار بالسعر النهائي';confirm.addEventListener('click',()=>cards.get(String(previous.partnerId))?.click());
+      const change=document.createElement('button');change.type='button';change.className='secondary';change.textContent='تغيير الشركة';change.setAttribute('aria-expanded','false');change.addEventListener('click',()=>{options.hidden=false;change.setAttribute('aria-expanded','true');options.querySelector('[role=button]')?.focus();});actions.append(confirm,change);panel.append(actions);options.hidden=true;
+    }else{const message=document.createElement('p');message.textContent='اختيارك السابق غير متاح لهذه الشحنة حاليًا. اختر شركة أخرى من العروض المحدثة أدناه.';panel.append(message);}
+    box.append(panel);
+  }
+  box.append(options);
   state.couriers.forEach((c) => {
     const div = document.createElement('div');
     div.className = 'courier';
     div.innerHTML = safeHtml`<div><strong>${c.name}</strong><br><span class="small">${deliveryEstimate(c)}</span></div><div class="price">${c.priceSar} ريال</div>`;
     appendServiceSummary(div.firstElementChild,c);appendWeightPrice(div.firstElementChild,c,true);
-    if(preferred?.partnerId===String(c.partnerId)){const badge=document.createElement('span');badge.className='quote-badge';badge.textContent='اختيارك المبدئي';div.firstElementChild.prepend(badge);}
+    if(preferred?.partnerId===String(c.partnerId)){const badge=document.createElement('span');badge.className='quote-badge';badge.textContent='اختيارك السابق';div.firstElementChild.prepend(badge);}
     const sale = saleInfo(c);
     if (sale) div.querySelector('.price').prepend(...saleBadgeNodes(sale));
     div.setAttribute('aria-pressed','false');div.setAttribute('aria-label',c.name+'، '+c.priceSar+' ريال — اختيار ومتابعة الدفع');
@@ -317,7 +331,7 @@ function renderCouriers() {
       applyApplePayState(document.getElementById('flowApayBtn'), document.getElementById('flowApayNote'));
       document.getElementById('paySection').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
     });
-    box.appendChild(div);
+    cards.set(String(c.partnerId),div);options.appendChild(div);
   });
   hide(document.getElementById('paySection'));
 }
