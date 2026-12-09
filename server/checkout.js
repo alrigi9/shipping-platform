@@ -107,6 +107,7 @@ function customerView(row){
 async function createOrderFor(input,ownerHash,key,options={}) {
   if(gw.APP_MODE==='live'&&!require('./readiness').liveReady())fail('الخدمة غير متاحة حاليًا؛ يجري استكمال ربط الشحن والدفع. حاول لاحقًا.',503);
   const details=validate(input);
+  details.creator=options.creator||null; // Identity comes from the authenticated server session only.
     if(!/^[a-zA-Z0-9_-]{16,80}$/.test(key))fail('حدّث الصفحة ثم أعد إرسال الطلب؛ معرف المحاولة مطلوب.');
     // Ignore untrusted metadata when deciding whether this is the same request.
     const canonical={sender:details.sender,recipientName:details.recipientName,recipientPhone:details.recipientPhone,email:details.email,cityId:details.cityId,districtId:details.districtId,address:details.address,itemDescription:details.itemDescription,orderTotal:details.orderTotal,weightKg:details.weightKg,noOfBox:details.noOfBox,shipmentType:details.shipmentType,payment:'Prepaid'};
@@ -152,14 +153,19 @@ function mount(app, asyncH, applyPricing) {
   });
   app.get('/api/orders/:id/label', asyncH(async (req, res) => {
     const row = owned(req, res, req.params.id);
-    if(!ownerHashes(req,res).includes(row.owner_hash))fail('البوليصة متاحة للمرسل من حسابه.',403);
+    if(!ownerHashes(req,res).includes(row.owner_hash))fail('البوليصة متاحة لصاحب الطلب من حسابه.',403);
     if (!row.result) fail('البوليصة غير متاحة.',404);
     const pdf = await require('./label').download(JSON.parse(row.result).awsLabel);
     res.set({'Content-Type':'application/pdf','Content-Disposition':'inline; filename=waybill.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"});res.send(pdf);
   }));
   app.get('/api/orders/:id', (req, res) => res.json({ ok: true, ...responseView(req,res,owned(req, res, req.params.id)) }));
   app.post('/api/orders/:id/progress',(req,res)=>{const row=owned(req,res,req.params.id);require('./checkout-progress').clientEvent(row,req.body);res.json({ok:true});});
-  app.post('/api/orders', asyncH(async (req,res)=>{const input=require('./accounts').resolveSender(req,req.body||{});const details=validate(input);require('./customer-auth').assertSender(req,details.sender.phone);res.json(await createOrderFor(details,owner(req,res,true),req.get('Idempotency-Key')||'',{allowedCouriers:require('./customer-auth').session(req)?require('./accounts').profile(require('./customer-auth').session(req)).allowedCouriers:[]}));}));
+  app.post('/api/orders', asyncH(async (req,res)=>{
+    const role=req.body?.creatorRole||'sender';if(!['sender','recipient','broker'].includes(role))fail('اختر صفتك في الشحنة.');
+    const account=require('./customer-auth').session(req);if(role==='broker'&&!account)fail('تحقق من جوال حساب الوسيط أولًا.',401);
+    const input=require('./accounts').resolveSender(req,req.body||{}),details=validate(input);require('./customer-auth').assertSender(req,details.sender.phone);
+    res.json(await createOrderFor(details,owner(req,res,true),req.get('Idempotency-Key')||'',{creator:account?{role,accountId:account.account_id,phone:account.phone}:null,allowedCouriers:account?require('./accounts').profile(account).allowedCouriers:[]}));
+  }));
   app.post('/api/orders/:id/retry-creation',asyncH(async(req,res)=>{
     const row=owned(req,res,req.params.id);if(row.state!=='order_creation_failed')fail('لا يمكن تكرار إنشاء طلب غير محسوم.',409);
     await life.locked(row.id,()=>life.prepareOrder(row.id,'customer'));res.json({ok:true,...responseView(req,res,life.rowFor(row.id))});

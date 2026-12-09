@@ -1492,3 +1492,19 @@ test('per-phone SMS budget defaults to ten, is configurable and preserves cooldo
  })().catch(e=>{console.error(e);process.exit(1)});`;
  assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'phone-limit.db')},encoding:'utf8'}),/phone-limit-pass/);
 });
+
+test('broker orders use verified account ownership and audit identity without changing shipping parties',()=>{
+ const script=`
+ const assert=require('node:assert/strict'),crypto=require('node:crypto'),app=require('./server/app'),{db}=require('./server/db'),otp=require('./server/authentica'),t=require('./server/torod'),w=require('./server/wallet');let provider=0;
+ global.fetch=(()=>{const original=global.fetch;return (url,options)=>{if(!String(url).startsWith('http://127.0.0.1:'))throw new Error('External calls forbidden');return original(url,options);};})();
+ t.getCities=async()=>[{id:1,name:'الرياض'}];t.getDistricts=async()=>[{id:2,name:'العليا'}];t.createPickupAddress=async()=> 'fixture-pickup';t.createOrder=async d=>{provider++;assert.equal(d.sender.phone,'0553333333');assert.equal(d.recipientPhone,'0554444444');return{orderId:'fixture-provider'};};t.courierPartners=async()=>[{partnerId:7,name:'SMSA',rate:20}];w.assertNewOrder=async()=>{};w.available=async()=>100000;require('./server/pricing').saveRule('7',{type:'percent',value:0,enabled:true});
+ const makeAccount=phone=>{const id=crypto.randomUUID(),token=crypto.randomBytes(32).toString('hex'),owner=crypto.randomBytes(32).toString('hex'),now=Date.now();db.prepare('INSERT INTO customer_accounts VALUES(?,?,?,?)').run(id,phone,owner,now);db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(otp.hash(token),id,now,now,now+60000);return{id,owner,cookie:'shipping-customer='+token};};const A=makeAccount('+966552222222'),B=makeAccount('+966553333333');
+ const body={creatorRole:'broker',creator:{accountId:B.id,phone:'+966553333333'},senderName:'المرسل الفعلي',senderPhone:'0553333333',senderCityId:1,senderDistrictId:2,senderCity:'الرياض',senderDistrict:'العليا',senderAddress:'شارع الاستلام مبنى 10',recipientName:'المستلم الفعلي',recipientPhone:'0554444444',cityId:1,districtId:2,city:'الرياض',district:'العليا',address:'شارع التسليم مبنى 20',itemDescription:'كتب',orderTotal:100,weightKg:1};
+ const server=app.listen(0,'127.0.0.1',async()=>{try{const call=async(route,body,cookie='')=>{const r=await fetch('http://127.0.0.1:'+server.address().port+route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',cookie,'Idempotency-Key':crypto.randomUUID()},...(body?{body:JSON.stringify(body)}:{})});return{status:r.status,data:await r.json()};};
+ assert.equal((await call('/api/orders',body)).status,401);assert.equal(provider,0);assert.equal((await call('/api/orders',{...body,creatorRole:'admin'},A.cookie)).status,400);
+ const created=await call('/api/orders',body,A.cookie);assert.equal(created.status,200);assert.equal(provider,1);const row=db.prepare('SELECT * FROM customer_orders WHERE id=?').get(created.data.orderId);assert.equal(row.owner_hash,A.owner);assert.deepEqual(JSON.parse(row.details).creator,{role:'broker',accountId:A.id,phone:'+966552222222'});
+ assert.equal((await call('/api/orders/'+row.id,null,B.cookie)).status,404);assert.equal((await call('/api/orders/'+row.id,null,A.cookie)).status,200);assert.equal((await call('/api/couriers',{orderId:row.id,payment:'Prepaid'},A.cookie)).status,200);
+ db.prepare('UPDATE customer_sessions SET expires_at=0 WHERE account_id=?').run(A.id);assert.equal((await call('/api/orders',body,A.cookie)).status,401);assert.equal(provider,1);console.log('broker-owner-pass');server.close(()=>db.close());
+ }catch(e){console.error(e);process.exit(1)}});`;
+ assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'broker.db')},encoding:'utf8'}),/broker-owner-pass/);
+});

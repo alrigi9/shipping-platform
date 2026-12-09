@@ -26,7 +26,7 @@ const {parseContact, isCompoundContact} = require('./input-parser');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const WELCOME = 'هلا فيك في شيب شات 👋\nأنت المرسل أو المستلم في هذه الشحنة؟';
+const WELCOME = 'هلا فيك في شيب شات 👋\nأنت في هذه الشحنة؟';
 
 const HELP_TEXT =
   'أوامر البوت:\n' +
@@ -211,7 +211,7 @@ class Bot {
       if(message.web_app_data?.data)return this.experience.webData(chatId,session,message.web_app_data.data);
       if (message.contact && !session.creatorRole && !session.orderId) return this.promptRole(chatId,session);
       if (message.contact && message.contact.phone_number) {
-        if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,message.contact.phone_number);
+        if (session.stage === STAGES.ACCOUNT_PHONE) return session.verificationPurpose==='broker'?this.brokerPhoneInput(chatId,session,message.contact.phone_number):this.locations.phone(chatId,session,message.contact.phone_number);
         if (!editable(session)) return this.send(chatId,'أكمل الخطوة الحالية أولًا؛ تغيير البيانات متاح قبل إنشاء الطلب.');
         await this.handleContact(chatId, session, message.contact.phone_number, message.contact);
         return;
@@ -238,7 +238,7 @@ class Bot {
 
       if(text==='مستودعاتي وعناويني'&&editable(session)){const group=session.nextStep()?.group;if(['sender','recipient'].includes(group))return this.locations.saved(chatId,session,group==='sender'?'s':'r');return this.promptMissing(chatId,session);}
       if(editable(session)){const answer=this.experience.faq(text,session);if(answer){await this.send(chatId,answer);return this.promptMissing(chatId,session);}this.experience.snapshot(session);}
-      if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,text);
+      if (session.stage === STAGES.ACCOUNT_PHONE) return session.verificationPurpose==='broker'?this.brokerPhoneInput(chatId,session,text):this.locations.phone(chatId,session,text);
       if (session.stage === STAGES.VERIFYING) return this.handleOtpCode(chatId, session, text);
       if (session.pendingChoice) {
         if (session.pendingChoice.saved) return this.locations.render(chatId,session);
@@ -309,7 +309,24 @@ class Bot {
     return this.send(chatId,WELCOME,{reply_markup:{inline_keyboard:[[
       {text:'📦 أنا المرسل',callback_data:`role:${session.roleToken}:sender`},
       {text:'📬 أنا المستلم',callback_data:`role:${session.roleToken}:recipient`},
+    ],[
+      {text:'👤 أنا وسيط شحن',callback_data:`role:${session.roleToken}:broker`},
     ]]}});
+  }
+
+  async beginBroker(chatId,session){
+    const client=this.clientFor(chatId),auth=await client.customerSession();
+    if(auth.authenticated){session.brokerPhone=sanitizeFields({senderPhone:auth.phone}).senderPhone;this.accounts.remember(chatId,client,auth);session.stage=STAGES.COLLECTING;session.verificationPurpose='order';return this.locations.start(chatId,session,{});}
+    session.stage=STAGES.ACCOUNT_PHONE;session.verificationPurpose='broker';
+    return this.send(chatId,'أنت وسيط شحن. شارك جوالك أنت للتحقق وربط الطلبات بحسابك. بعدها ندخل بيانات المرسل والمستلم.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+  }
+  async brokerPhoneInput(chatId,session,text){
+    const phone=sanitizeFields({senderPhone:text}).senderPhone;if(!phone)return this.send(chatId,'أرسل رقم جوالك أنت بصيغة 05xxxxxxxx.');
+    try{const client=this.clientFor(chatId),r=await client.sendOtp(phone);session.brokerPhone=phone;session.otpPhone=phone;
+      if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone){this.accounts.remember(chatId,client,r);session.stage=STAGES.COLLECTING;session.verificationPurpose='order';return this.locations.start(chatId,session,{});}
+      if(!r.challengeId)throw new Error('Missing challenge');session.challengeId=r.challengeId;session.stage=STAGES.VERIFYING;
+      return this.send(chatId,'أرسلنا رمز التحقق إلى جوالك أنت. اكتبه لبدء شحنات عملائك.',{reply_markup:{inline_keyboard:[[{text:'إعادة إرسال الرمز',callback_data:'resend_otp'}]]}});
+    }catch(e){return this.send(chatId,otpErrorMessage(e,true));}
   }
 
   async handleCancel(chatId, session) {
@@ -401,6 +418,7 @@ class Bot {
 
   async promptMissing(chatId, session) {
     if (!session.creatorRole) return this.promptRole(chatId,session);
+    if(session.creatorRole==='broker'&&!session.brokerPhone)return this.beginBroker(chatId,session);
     // Model text is never an authority for completion or backend actions.
     // Ask from the actual stored fields and record the message the user saw.
     session.stage = STAGES.COLLECTING;
@@ -511,6 +529,7 @@ class Bot {
       return;
     }
     if(auth.authenticated)this.accounts.remember(chatId,client,auth);else this.accounts.forget(chatId);
+    if(session.creatorRole==='broker'&&!auth.authenticated&&!auth.enabled)return this.send(chatId,'تحقق حساب الوسيط غير متاح حاليًا. حاول لاحقًا.');
     const creatorPhone=session.creatorPhone();
     const authenticatedPhone=sanitizeFields({senderPhone:auth.phone}).senderPhone;
     if (!auth.enabled && auth.authenticated && authenticatedPhone!==creatorPhone) {
@@ -562,6 +581,7 @@ class Bot {
     await this.experience.event(chatId,'verified');
     await this.send(chatId, 'تم تأكيد جوالك ✅');
     session.stage = STAGES.COLLECTING;
+    if(session.verificationPurpose==='broker'){session.verificationPurpose='order';return this.locations.start(chatId,session,{});}
     if (session.verificationPurpose.startsWith('saved:')) {
       const side=session.verificationPurpose.split(':')[1];
       session.verificationPurpose='order';
@@ -739,6 +759,7 @@ class Bot {
         }
         await this.telegram.answerCallbackQuery(query.id);
         await this.experience.event(chatId,'role');
+        if(role==='broker')return this.beginBroker(chatId,session);
         return this.locations.start(chatId,session,query.from||{});
       }
       if (!session.creatorRole && !session.orderId) {
@@ -884,6 +905,7 @@ class Bot {
     try {
       const sent = await client.sendOtp(session.otpPhone);
       if (sent.authenticated && sanitizeFields({senderPhone:sent.phone}).senderPhone===session.creatorPhone()) {
+        if(session.verificationPurpose==='broker'){session.verificationPurpose='order';session.stage=STAGES.COLLECTING;return this.locations.start(chatId,session,{});}
         session.stage=STAGES.REVIEW;
         return this.handleConfirm(chatId,session);
       }

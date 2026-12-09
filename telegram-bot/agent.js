@@ -80,7 +80,7 @@ const SYSTEM_PROMPT = loadSystemPrompt();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildContents(history, messageText, currentFields, group, creatorRole) {
-  const creator = creatorRole==='sender' ? 'المرسل' : creatorRole==='recipient' ? 'المستلم' : 'غير محدد';
+  const creator = creatorRole==='broker' ? 'وسيط شحن (حسابه مستقل عن المرسل والمستلم؛ لا تضع بياناته ضمن أي منهما)' : creatorRole==='sender' ? 'المرسل' : creatorRole==='recipient' ? 'المستلم' : 'غير محدد';
   const context = `صاحب الطلب هو: ${creator}. عبارات اسمي وجوالي وعنواني تخص صاحب الطلب، ولا تغيّر جهة استلام الطرد من المرسل.\nالمجموعة المطلوبة الآن: ${group || 'استخرج التعديلات الصريحة فقط'}.\nالبيانات المجمعة حتى الآن (لا تسأل عنها مجددًا): ${JSON.stringify(currentFields)}`;
   const parts = [{ text: `${SYSTEM_PROMPT}\n\n${context}` }];
   for (const turn of history.slice(-10)) {

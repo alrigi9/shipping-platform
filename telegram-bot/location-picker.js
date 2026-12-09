@@ -23,9 +23,9 @@ class LocationPicker {
 
 
   async start(chatId,session,user={}){
-    const role=session.creatorRole,side=role==='sender'?'s':'r';
+    const role=session.creatorRole,side=role==='recipient'?'r':'s';
     const name=sanitizeFields({senderName:[user.first_name,user.last_name].filter(v=>typeof v==='string').join(' ')}).senderName;
-    session.nameSuggestion=name?{name,role,token:randomBytes(6).toString('hex')}:null;
+    session.nameSuggestion=role!=='broker'&&name?{name,role,token:randomBytes(6).toString('hex')}:null;
     try{
       const client=this.bot.clientFor(chatId),auth=await client.customerSession();
       if(auth.authenticated){
@@ -39,7 +39,7 @@ class LocationPicker {
   async manualStart(chatId,session){
     const p=session.nameSuggestion,role=session.creatorRole;
     if(p&&p.role===role&&!session.fields[role==='sender'?'senderName':'recipientName'])return this.bot.send(chatId,`اسمك في تيلجرام: ${p.name}\nنستخدمه في الشحنة؟`,{reply_markup:{inline_keyboard:[[{text:'استخدم هذا الاسم',callback_data:`name:${p.token}:use`},{text:'تعديل الاسم',callback_data:`name:${p.token}:edit`}],...this.savedButton(session)]}});
-    return this.bot.send(chatId,`نبدأ ببياناتك بصفتك ${role==='sender'?'المرسل':'المستلم'}. اختر من مستودعاتك وعناوينك المحفوظة، أو أرسل اسمك وجوالك.\nإذا احتجنا تحققًا، سيصلك الرمز أنت.`,{reply_markup:{keyboard:[[{text:'مستودعاتي وعناويني'}],[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+    return this.bot.send(chatId,`${role==='broker'?'تم التحقق من حساب الوسيط. نبدأ ببيانات المرسل الفعلي':`نبدأ ببياناتك بصفتك ${role==='sender'?'المرسل':'المستلم'}`}. اختر من مستودعاتك وعناوينك المحفوظة، أو أرسل ${role==='broker'?'اسم المرسل وجواله':'اسمك وجوالك'}.\n${role==='broker'?'الطلب والبوليصة يتبعان حسابك أنت.':'إذا احتجنا تحققًا، سيصلك الرمز أنت.'}`,{reply_markup:{keyboard:[[{text:'مستودعاتي وعناويني'}],[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
   }
   async confirmName(chatId,session,token,action){
     const p=session.nameSuggestion,role=session.creatorRole,key=role==='sender'?'senderName':'recipientName';

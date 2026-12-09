@@ -196,7 +196,8 @@ async function createOrderAndShowCouriers(order, errorEl, inChat) {
   hideError(errorEl);
   try {
     await sessionReady;
-    if(window.ensureCustomerVerification&&!await window.ensureCustomerVerification(order.senderPhone))return;
+    order={...order,creatorRole:order.creatorRole||document.getElementById('creatorRole').value};
+    if(window.ensureCustomerVerification&&!await window.ensureCustomerVerification(order.creatorRole==='recipient'?order.recipientPhone:order.senderPhone,{role:order.creatorRole}))return;
     const fingerprint=JSON.stringify(order);
     if(!state.requestId||state.requestHash!==fingerprint){state.requestId=requestKey();state.requestHash=fingerprint;saveFlow();}
     const res = await api('/api/orders', { method: 'POST', headers:{'Idempotency-Key':state.requestId}, body: JSON.stringify(order) });
@@ -1021,6 +1022,7 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
   const citySel = document.getElementById('citySelect');
   const districtSel = document.getElementById('districtSelect');
   const order = {
+    creatorRole:f.get('creatorRole')||'sender',
     senderName: f.get('senderName').trim(), senderPhone: '966'+f.get('senderPhone').trim(),
     senderCityId: Number(f.get('senderCityId')), senderDistrictId: Number(f.get('senderDistrictId')),
     senderCity: document.getElementById('senderCitySelect').selectedOptions[0]?.textContent || '',
