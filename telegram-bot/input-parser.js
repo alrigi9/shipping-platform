@@ -80,10 +80,24 @@ function extractContact(text, current, group, {cities=[],districts=[]} = {}) {
 async function parseContact(text, session, catalog, groupOverride) {
   const group=groupOverride || session.nextMissingGroup()?.key;
   const side=SIDES[group];
+  const raw=normalizeDigits(text).trim();
+  if (question(raw) || command(raw)) return {fields:{},complete:!/(?:إلغاء|الغاء|ألغي|الغي)/.test(raw),group};
+  const step=session.nextStep()?.key;
+  if (['weightKg','orderTotal'].includes(step)) {
+    const unit=step==='weightKg' ? /\s*(?:كيلو(?:غرام)?|كجم|كغ|kg)\s*$/i : /\s*(?:ريال|sar)\s*$/i;
+    const value=raw.replace(unit,'').trim();
+    if (/^[\d.,]+$/.test(value)) return {fields:sanitizeFields({[step]:value}),complete:true,group};
+  }
+  if (step==='itemDescription' && raw.length<=100 && /^[\p{L}\p{M}\s.'’-]+$/u.test(raw) && !shipmentDetails(raw)) {
+    return {fields:{itemDescription:raw},complete:true,group};
+  }
   if (!side) return {fields:{},complete:false,group};
   let cities=[],districts=[];
   // Cache reads only; a catalog outage must not discard a clear name/phone.
   try { cities=await catalog.loadCities(); } catch {}
+  if (step?.endsWith('Contact') && !session.fields[side.name] && raw.length<=100 && raw.split(/\s+/).length<=6 && /^[\p{L}\p{M}\s.'’-]+$/u.test(raw) && !/(?:المرسل|المستلم|مدينة|حي |شارع|طريق|عنوان|أبغى|ابي|أريد|اشحن|أشحن)/.test(raw) && !prefixMatch(raw,cities,true)) {
+    return {fields:{[side.name]:raw},complete:true,group};
+  }
   let cityId=session.fields[`${side.city}Id`];
   if (cityId) {try {districts=await catalog.loadDistricts(cityId);} catch {}}
   const initial=extractContact(text,session.fields,group,{cities,districts});

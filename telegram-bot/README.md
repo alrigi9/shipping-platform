@@ -13,7 +13,7 @@ link, and delivers the Torod waybill PDF + tracking number in the chat.
 - `shipchat.js` — ShipChat server client with a per-chat cookie jar.
 - `catalog.js` — Saudi city/district cache + Arabic name matching.
 - `location-picker.js` — API-backed location search, eight-result pages,
-  stale-button protection, back/edit navigation and verified saved addresses.
+  stale-button protection and back/edit navigation.
 - `input-parser.js` — contextual contact-row parsing for single-line and
   multiline input; names/phones/places are collected together, with catalog
   matching for district boundaries. Clear rows do not require a model call.
@@ -43,24 +43,33 @@ node --test test/*.test.js
 Tests use `node:test` and stubbed transports (Telegram, Gemini,
 ShipChat backend). No network, no credentials.
 
-## Location and saved-address buttons
+## Guided collection
 
-`/start`, `/locations`, and collection prompts offer sender/recipient city,
-district, and saved-address buttons. Search text goes directly to the backend
-catalog cache, without Gemini. Even a single exact name match needs a button
-selection. Changing the city clears its previous district; paging/back do not
-discard the other shipment fields. Every rendered picker has a fresh nonce,
-so buttons from older lists cannot change the current selection.
+A new `/start` clears the in-memory draft and asks for the recipient name and
+phone. The next steps are recipient city, district and street address, then
+sender name/phone, city, district and street address. Shipment contents, weight
+and contents value follow, then review and confirmation.
 
-Saved addresses are read from the customer's authenticated API session. A
-guest explicitly signs in with SMS OTP before seeing them. This sign-in only
-opens the address list; it never creates an order. A chosen address is fetched
-again before applying it, without changing the stored address. Bot checkout
-and account details are available in private chats only. SMS, order creation
-and payment otherwise retain the backend's existing controls.
+Only the current location step exposes its button. City selection opens that
+city's districts. `/locations` resumes the current step; old global location
+buttons cannot jump past missing contact fields. Review has an explicit edit
+menu. Saved-address shortcuts are retired, including buttons in older messages:
+they do not read, apply, create or update account addresses. Existing account
+addresses and orders are not deleted by starting a fresh conversation.
 
-Collection prompts only ask for the missing fields in one short message.
-Verification expectations are shown once in the review, not after each reply.
-A contact row pasted during location search returns to collection instead of
-searching for the entire row as a city or district name. Ambiguous prose and
-mixed shipment details continue through model extraction with explicit context.
+Search text goes directly to the API-backed catalog cache, without Gemini.
+Even a single exact name match requires selection. Changing the city clears
+its previous district; paging/back preserve other fields. Each rendered picker
+has a fresh nonce, so older list selections cannot change the current choice.
+Lists show up to eight results with search and pagination, without a large total
+result/page count.
+
+Clear names, phones, contact rows and numeric shipment replies are parsed
+locally. Single-line and multiline contact rows remain supported; future place
+names wait until preceding contact fields are complete. Ambiguous free text
+continues through model extraction. Questions are never used as field values
+by the local parser.
+
+The bot sends one short prompt for the current step. Verification expectations
+appear at review. Order creation, OTP, carrier prices, payment and waybill
+processing keep the backend's existing controls and require private chats.

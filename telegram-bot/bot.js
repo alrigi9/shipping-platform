@@ -21,19 +21,13 @@ const {parseContact, isCompoundContact} = require('./input-parser');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const WELCOME =
-  'هلا فيك في شيب شات! 👋\n\n' +
-  'أنا هنا أساعدك تطلب بوليصة شحن بالمحادثة: تكتب لي تفاصيل الشحنة، أعرض لك شركات الشحن المتاحة وأسعارها، تدفع أونلاين من رابط الدفع، وتوصلك البوليصة هنا في تيلجرام.\n\n' +
-  'نعرض شركات الشحن المتاحة لمسارك من النظام، والدفع مسبق فقط.\n\n' +
-  'عشان نبدأ، اكتب لي تفاصيل الشحنة — مثال:\n' +
-  '«أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال»\n\n' +
-  'أو اكتب من وين الشحنة ورايحة لوين وأنا أسألك عن الباقي 🙂';
+const WELCOME = 'هلا فيك في شيب شات 👋\nنبدأ بالمستلم: أرسل اسمه وجواله.';
 
 const HELP_TEXT =
   'أوامر البوت:\n' +
   '/start — بدء طلب جديد\n' +
   '/cancel — إلغاء الطلب الحالي\n' +
-  '/locations — اختيار المدن والأحياء والعناوين المحفوظة\n' +
+  '/locations — متابعة خطوة العنوان الحالية\n' +
   '/help — هذه المساعدة\n\n' +
   'اكتب تفاصيل شحنتك بأي صيغة، وأنا أجمع البيانات وأعرض لك الشركات والأسعار.';
 
@@ -183,7 +177,7 @@ class Bot {
       if (text === '/locations' && editable(session)) {
         session.pendingChoice=null;
         session.stage=STAGES.COLLECTING;
-        return this.send(chatId,'اختر المدينة أو الحي أو عنوانًا محفوظًا من حسابك:',menu());
+        return this.promptMissing(chatId,session);
       }
 
       if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,text);
@@ -210,6 +204,10 @@ class Bot {
       if (session.stage === STAGES.DONE) {
         await this.send(chatId, 'تم طلبك السابق. لبدء طلب جديد أرسل /start 🙂');
         return;
+      }
+      const step=session.nextStep()?.key;
+      if (['city','district','senderCity','senderDistrict'].includes(step) && !isCompoundContact(text)) {
+        return this.locations.open(chatId,session,step,text);
       }
       await this.handleCollecting(chatId, session, text);
     } catch (e) {
@@ -238,7 +236,7 @@ class Bot {
     }
     // Warm the city catalog in the background so name lookups are instant.
     this.catalogFor(chatId).loadCities().catch(() => {});
-    await this.send(chatId, WELCOME, menu());
+    await this.send(chatId, WELCOME);
   }
 
   async handleCancel(chatId, session) {
@@ -254,11 +252,17 @@ class Bot {
       await this.send(chatId, 'رقم الجوال غير سعودي. اكتب رقمك بصيغة 05xxxxxxxx لو سمحت.');
       return;
     }
-    session.fields.senderPhone = local;
-    delete session.fields.senderAddressId;
-    delete session.fields.senderAddressVersion;
-    await this.send(chatId, 'تمام، حفظت رقمك 👍', { reply_markup: { remove_keyboard: true } });
-    if (session.pendingChoice) return this.locations.render(chatId,session);
+    const step = session.nextStep();
+    if (!step?.key.endsWith('Contact')) {
+      if (session.pendingChoice) return this.locations.render(chatId,session);
+      return this.promptMissing(chatId,session);
+    }
+    const field = step.group === 'recipient' ? 'recipientPhone' : 'senderPhone';
+    session.fields[field] = local;
+    if (field === 'senderPhone') {
+      delete session.fields.senderAddressId;
+      delete session.fields.senderAddressVersion;
+    }
     return this.locations.resume(chatId,session);
   }
 
@@ -322,12 +326,23 @@ class Bot {
     // Model text is never an authority for completion or backend actions.
     // Ask from the actual stored fields and record the message the user saw.
     session.stage = STAGES.COLLECTING;
+    session.pendingChoice = null;
+    const step = session.nextStep();
+    if (!step) return this.showReview(chatId,session);
     const missing = session.missingFields();
-    const group = session.nextMissingGroup();
-    const extra = menu(group?.key);
-    const labels = (group?.fields || []).filter(field => missing.includes(field)).map(field => FIELD_LABELS[field]);
-    const reply = labels.length===1 ? `باقي ${labels[0]} فقط.` : `أرسل ${labels.join('، ')}. تقدر تجمعها برسالة واحدة.`;
-    await this.send(chatId, reply, extra);
+    if (['city','district','senderCity','senderDistrict'].includes(step.key)) {
+      const label = {city:'مدينة المستلم',district:'حي المستلم',senderCity:'مدينة المرسل',senderDistrict:'حي المرسل'}[step.key];
+      return this.send(chatId,`اختر ${label}:`,menu(step.key));
+    }
+    const labels = step.fields.filter(field=>missing.includes(field)).map(field=>FIELD_LABELS[field]);
+    const prompts = {
+      address:'اكتب عنوان المستلم: الشارع ورقم المبنى أو وصف المكان.',
+      senderAddress:'اكتب عنوان المرسل: الشارع ورقم المبنى أو وصف المكان.',
+      itemDescription:'وش محتويات الشحنة؟',
+      weightKg:'كم وزن الشحنة بالكيلو؟',
+      orderTotal:'كم قيمة المحتويات بالريال؟',
+    };
+    await this.send(chatId,prompts[step.key] || `أرسل ${labels.join(' و')}.`);
   }
 
   // Resolves city/district names to catalog IDs and short codes to full
@@ -341,7 +356,8 @@ class Bot {
     // street address in one lookup.
     for (const side of [{ codeField: 'senderShortCode', cityField: 'senderCity', cityIdField: 'senderCityId', districtField: 'senderDistrict', districtIdField: 'senderDistrictId', addressField: 'senderAddress' }, { codeField: 'shortCode', cityField: 'city', cityIdField: 'cityId', districtField: 'district', districtIdField: 'districtId', addressField: 'address' }]) {
       const code = f[side.codeField];
-      if (!code) continue;
+      const step = session.nextStep();
+      if (!code || !step || ![side.cityField,side.districtField,side.addressField].includes(step.key)) continue;
       const needsLookup = !f[side.cityIdField] || !f[side.districtIdField] || !f[side.addressField];
       if (!needsLookup) continue;
       try {
@@ -361,11 +377,10 @@ class Bot {
 
     // Every manually supplied location is confirmed through a backend
     // catalog button, including an exact single match.
-    for (const field of ['senderCity','city','senderDistrict','district']) {
-      if (f[field] && !f[`${field}Id`]) {
-        await this.locations.open(chatId,session,field,f[field]);
-        return false;
-      }
+    const field = session.nextStep()?.key;
+    if (['city','district','senderCity','senderDistrict'].includes(field) && f[field] && !f[`${field}Id`]) {
+      await this.locations.open(chatId,session,field,f[field]);
+      return false;
     }
     return true;
   }
@@ -374,6 +389,7 @@ class Bot {
 
   async showReview(chatId, session) {
     session.stage = STAGES.REVIEW;
+    session.editing = false;
     await this.send(chatId, `${session.summary()}\n\nبعد التأكيد قد يُطلب تحقق الجوال قبل عرض الشركات.`, {
       reply_markup: {
         inline_keyboard: [
@@ -644,11 +660,10 @@ class Bot {
         await this.telegram.answerCallbackQuery(query.id);
         if (!editable(session)) return this.send(chatId,'تعديل العناوين متاح قبل إنشاء الطلب. لطلب جديد أرسل /start.');
         if (kind==='loc') return this.locations.open(chatId,session,rest[0]);
-        if (kind==='saved') return this.locations.saved(chatId,session,rest[0]);
-        if (kind==='login-address') return this.locations.login(chatId,session,rest[0]);
+        if (kind==='saved' || kind==='login-address') return this.promptMissing(chatId,session);
         session.pendingChoice=null;
         session.stage=STAGES.COLLECTING;
-        return this.send(chatId,'اختر ما تريد إدخاله أو تعديله، أو أرسل البيانات كتابةً:',menu());
+        return this.promptMissing(chatId,session);
       }
       if (kind === 'confirm') {
         await this.telegram.answerCallbackQuery(query.id);
@@ -658,9 +673,11 @@ class Bot {
       if (kind === 'edit') {
         await this.telegram.answerCallbackQuery(query.id);
         if (!editable(session)) return this.send(chatId,'هذا الزر يخص خطوة سابقة. لطلب جديد أرسل /start.');
+        if (!session.isComplete()) return this.promptMissing(chatId,session);
         session.pendingChoice=null;
+        session.editing=true;
         session.stage = STAGES.COLLECTING;
-        await this.send(chatId, 'اختر المدينة أو الحي لتعديله، أو اكتب تعديل الاسم والجوال وتفاصيل الشحنة:',menu());
+        await this.send(chatId, 'اكتب البيانات التي تريد تعديلها، أو اختر المدينة أو الحي:',menu('edit'));
         return;
       }
       if (kind === 'city' || kind === 'dist') {

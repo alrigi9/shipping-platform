@@ -10,11 +10,11 @@ test('a fresh session misses every field group', () => {
   assert.equal(s.stage, STAGES.COLLECTING);
   assert.equal(s.isComplete(), false);
   assert.deepEqual(s.missingFields(), [
-    'senderName', 'senderPhone', 'senderCity', 'senderDistrict', 'senderAddress',
     'recipientName', 'recipientPhone', 'city', 'district', 'address',
-    'itemDescription', 'orderTotal', 'weightKg',
+    'senderName', 'senderPhone', 'senderCity', 'senderDistrict', 'senderAddress',
+    'itemDescription', 'weightKg', 'orderTotal',
   ]);
-  assert.equal(s.nextMissingGroup().key, 'sender');
+  assert.equal(s.nextMissingGroup().key, 'recipient');
 });
 
 test('missing fields shrink as fields are filled, group by group', () => {
