@@ -105,3 +105,18 @@ sends none, so server-to-server calls pass). POSTs send
 - The website's structured chat (`public/shipping-chat.js`) is
   frontend-only; the bot has its own conversation flow, mirroring the
   same fields and validation.
+
+## Embedded checkout (payment-only capability)
+
+- `POST /api/orders/:id/telegram-checkout` — authenticated owning session;
+  body `{invoiceId}` must match the current invoice. Returns `{url,expiresAt}`.
+  The URL fragment carries a random limited-scope token, never the session cookie.
+- `GET /api/telegram-checkout/:id` — bearer capability, minimal payment summary;
+  no customer names, phones, street addresses, account access or label access.
+- `POST /api/telegram-checkout/:id/check` — same capability, empty JSON body;
+  refreshes the invoice from Moyasar under the existing order lock, throttles
+  duplicate checks and returns the verified state. Does not create an invoice,
+  charge a card, change a courier, cancel/refund or issue a shipment.
+- `GET /telegram-checkout/:id` — no-store Mini App shell. 3DS returns to this
+  route; the per-checkout token is restored from sessionStorage. Closing the
+  Mini App returns to the bot; its normal watcher handles fulfillment.

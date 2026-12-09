@@ -169,6 +169,12 @@ class ShipChatClient {
     });
   }
 
+  async createEmbeddedCheckout(orderId, invoiceId) {
+    return this.requestWithRetry(`/api/orders/${encodeURIComponent(orderId)}/telegram-checkout`, {
+      method:'POST', body:{invoiceId},
+    });
+  }
+
   async retryCreation(orderId) {
     return this.requestWithRetry(`/api/orders/${encodeURIComponent(orderId)}/retry-creation`, { method: 'POST', body: {} });
   }

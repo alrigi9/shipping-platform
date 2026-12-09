@@ -67,7 +67,8 @@ function paymentNotice(courier) {
 }
 
 function paymentButtons(session) {
-  const buttons=[[{text:'💳 ادفع الآن',url:session.paymentUrl}]];
+  const buttons=[[session.checkoutUrl ? {text:'💳 ادفع داخل تيلجرام',web_app:{url:session.checkoutUrl}} : {text:'💳 ادفع في المتصفح',url:session.paymentUrl}]];
+  buttons.push([{text:'تحديث حالة الدفع',callback_data:'checkpayment'}]);
   if (session.selectedCourier?.service?.warning || session.selectedCourier?.service?.notices?.length) {
     buttons.push([{text:'شروط الشركة',callback_data:`terms:${session.selectedCourier.partnerId}`}]);
   }
@@ -567,11 +568,25 @@ class Bot {
     }
     session.invoiceId = invoice.invoiceId || invoice.id;
     session.paymentUrl = invoice.url;
+    await this.prepareEmbeddedCheckout(chatId,session);
     session.stage = STAGES.AWAITING_PAYMENT;
     session.paymentPolls = 0;
     const text=[`${courier.name} — ${courier.priceSar} ريال`,deliveryLabel(courier),paymentNotice(courier),'',`رقم الطلب: ${session.orderNumber}`,'رابط الدفع صالح 30 دقيقة.'].filter(line=>line!==undefined).join('\n');
     await this.send(chatId, text, paymentButtons(session));
     this.startPaymentWatch(chatId, session);
+  }
+
+  async prepareEmbeddedCheckout(chatId,session) {
+    session.checkoutUrl=null;
+    try {
+      const checkout=await this.clientFor(chatId).createEmbeddedCheckout(session.orderId,session.invoiceId);
+      const url=new URL(checkout.url);
+      if (url.protocol!=='https:' || url.hostname!=='shipchat.app' || !/^\/telegram-checkout\/[a-f0-9]{32}$/.test(url.pathname)) throw new Error('Invalid checkout URL');
+      session.checkoutUrl=checkout.url;
+    } catch {
+      // Keep the same hosted invoice usable during a temporary page/API outage.
+      console.warn('[bot] Embedded checkout unavailable; hosted invoice retained.');
+    }
   }
 
   startPaymentWatch(chatId, session) {
@@ -645,6 +660,13 @@ class Bot {
     const [kind, ...rest] = data.split(':');
 
     try {
+      if (kind === 'checkpayment') {
+        await this.telegram.answerCallbackQuery(query.id);
+        if (session.stage!==STAGES.AWAITING_PAYMENT || !session.orderId) return;
+        await this.checkPayment(chatId,session);
+        if (session.stage===STAGES.AWAITING_PAYMENT) await this.send(chatId,'لم يتأكد الدفع بعد. إذا أكملته انتظر قليلًا ثم حدّث الحالة؛ لا تدفع مرة أخرى.',paymentButtons(session));
+        return;
+      }
       if (kind === 'terms') {
         const courier=session.selectedCourier;
         if (!courier || String(courier.partnerId)!==rest[0] || ![STAGES.AWAITING_PAYMENT,STAGES.CHOOSING_CARRIER].includes(session.stage)) {
@@ -729,6 +751,7 @@ class Bot {
     }
     session.invoiceId = invoice.invoiceId || invoice.id;
     session.paymentUrl = invoice.url;
+    await this.prepareEmbeddedCheckout(chatId,session);
     session.stage = STAGES.AWAITING_PAYMENT;
     session.paymentPolls = 0;
     await this.send(chatId, `رابط دفع جديد — ${session.selectedCourier.priceSar} ريال (صالح 30 دقيقة).\n${paymentNotice(session.selectedCourier)}`.trim(), paymentButtons(session));

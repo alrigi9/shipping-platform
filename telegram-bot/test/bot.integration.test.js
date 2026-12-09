@@ -157,6 +157,11 @@ class StubShipChat {
     return { ok: true, id: 'inv-1', invoiceId: 'inv-1', url: 'https://pay.moyasar.test/inv-1', status: 'initiated', canRetry: true };
   }
 
+  async createEmbeddedCheckout(orderId, invoiceId) {
+    this.checkoutRequested={orderId,invoiceId};
+    return {ok:true,url:'https://shipchat.app/telegram-checkout/'+'a'.repeat(32)+'#checkout='+'b'.repeat(64)};
+  }
+
   async syncOrder(orderId) {
     this.syncCalls += 1;
     if (this.syncCalls >= 2) {
@@ -244,7 +249,7 @@ test('screenshot flow: Arabic amounts -> review -> text confirmation -> OTP -> c
   await bot.handleUpdate(callback(43, 'carrier:1'));
   assert.equal(bot.sessionFor(43).stage, 'awaiting_payment');
   await bot.handleUpdate(update(43, 'وين رابط الدفع؟'));
-  assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].url, 'https://pay.moyasar.test/inv-1');
+  assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].web_app.url, 'https://shipchat.app/telegram-checkout/'+'a'.repeat(32)+'#checkout='+'b'.repeat(64));
   assert.equal(shipchat.syncCalls, 0, 'no payment or fulfillment during this flow');
   assert.equal(telegram.documents.length, 0);
 });
@@ -303,8 +308,8 @@ test('selected carrier conditions stay visible before payment and full terms do 
   assert.match(payment.text,/تسليم للفرع/);
   assert.match(payment.text,/لا إلغاء أو استرداد بعد طباعة البوليصة/);
   assert.doesNotMatch(payment.text,/Provider full terms/);
-  assert.equal(payment.extra.reply_markup.inline_keyboard[0][0].url,'https://pay.moyasar.test/inv-1');
-  assert.equal(payment.extra.reply_markup.inline_keyboard[1][0].callback_data,'terms:1');
+  assert.equal(payment.extra.reply_markup.inline_keyboard[0][0].web_app.url,'https://shipchat.app/telegram-checkout/'+'a'.repeat(32)+'#checkout='+'b'.repeat(64));
+  assert.equal(payment.extra.reply_markup.inline_keyboard[2][0].callback_data,'terms:1');
   await bot.handleUpdate(callback(90,'terms:1'));
   assert.match(telegram.sent.at(-1).text,/Provider full terms/);
   assert.equal(invoices,1);
@@ -608,7 +613,7 @@ test('full order: collect -> review -> carriers -> payment link -> waybill', asy
   await bot.handleUpdate(callback(chatId, 'carrier:1', 51));
   const pay = telegram.sent.at(-1);
   assert.match(pay.text, /سمسا — 16\.99 ريال/);
-  assert.equal(pay.extra.reply_markup.inline_keyboard[0][0].url, 'https://pay.moyasar.test/inv-1');
+  assert.equal(pay.extra.reply_markup.inline_keyboard[0][0].web_app.url, 'https://shipchat.app/telegram-checkout/'+'a'.repeat(32)+'#checkout='+'b'.repeat(64));
 
   // Payment watch: first sync still unpaid, second sync ships.
   const session = bot.sessionFor(chatId);
@@ -658,4 +663,24 @@ test('/cancel resets the session', async (t) => {
   await bot.handleUpdate(update(chatId, '/cancel', 3));
   assert.match(telegram.sent.at(-1).text, /تم إلغاء الطلب/);
   assert.equal(bot.sessionFor(chatId).fields.senderCity, '');
+});
+
+
+test('embedded checkout failures retain the same invoice as a hosted fallback',async(t)=>{
+  const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
+  const session=bot.sessionFor(98);session.stage='choosing_carrier';session.orderId='fixture';session.orderNumber='fixture';session.couriers=COURIERS;
+  shipchat.createEmbeddedCheckout=async()=>{throw new Error('temporary unavailable');};
+  await bot.handleUpdate(callback(98,'carrier:1'));
+  const button=telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0];
+  assert.equal(button.web_app,undefined);assert.equal(button.url,'https://pay.moyasar.test/inv-1');
+  assert.equal(session.invoiceId,'inv-1');assert.equal(shipchat.syncCalls,0);
+});
+test('renewed invoice receives a fresh embedded link bound to its invoice',async(t)=>{
+  const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());
+  const s=bot.sessionFor(99);s.orderId='fixture';s.selectedCourier=COURIERS[0];s.invoiceId='old';
+  shipchat.createInvoice=async()=>({invoiceId:'new',url:'https://pay.moyasar.test/new'});
+  await bot.renewInvoice(99,s);
+  assert.deepEqual(shipchat.checkoutRequested,{orderId:'fixture',invoiceId:'new'});
+  assert.ok(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].web_app);
+  assert.equal(shipchat.syncCalls,0);
 });

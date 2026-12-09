@@ -2,8 +2,8 @@
 
 Order-taking bot for ShipChat on Telegram. A customer chats in free
 Arabic, the Gemini agent collects the shipment fields, the bot shows the
-carrier list with the server's sale prices, sends a Moyasar payment
-link, and delivers the Torod waybill PDF + tracking number in the chat.
+carrier list with the server's sale prices, opens embedded Moyasar payment
+in a Telegram Mini App, and delivers the Torod waybill PDF + tracking number in the chat.
 
 ## Layout
 
@@ -73,3 +73,33 @@ by the local parser.
 The bot sends one short prompt for the current step. Verification expectations
 appear at review. Order creation, OTP, carrier prices, payment and waybill
 processing keep the backend's existing controls and require private chats.
+
+## Embedded payment
+
+After creating the existing Moyasar invoice, the bot requests an owner-authorized
+payment-only link and uses an inline `web_app` button. The Mini App at
+`/telegram-checkout/:id` mounts the self-hosted Moyasar form with `invoice_id`;
+it does not create a second invoice or transfer the account cookie. The amount,
+carrier and handoff come from the stored quote/invoice. The bot's existing
+server-verified payment watcher continues delivering the waybill.
+
+Capabilities expire within 30 minutes or the invoice expiry, whichever is earlier.
+Only their hashes are stored server-side. The token travels in the URL fragment,
+then per-checkout sessionStorage; it is removed from the visible URL and is never
+included in Moyasar's callback URL. The page does not load analytics or session
+recording. It sends card details only through Moyasar's library to Moyasar.
+
+The form is mounted once; repeated submissions are guarded. `/check` refreshes
+payment status server-side, including amount/currency validation. Browser return
+parameters never mark an order paid. Expired/replaced links and pending/settled
+payments cannot produce another payable form. Checks alone do not issue labels.
+
+Apple Pay is offered when the webview reports support. The external-browser
+button opens the same scoped checkout on ShipChat (and the same invoice). If
+embedded-link creation fails, the bot retains the existing hosted invoice as
+an explicitly labeled browser fallback. A real iPhone/payment and bank 3DS
+challenge still require an authorized live-device test; simulated browser checks
+cannot prove those provider/device interactions.
+
+References: [Telegram Mini Apps](https://core.telegram.org/bots/webapps),
+[Moyasar invoice form](https://docs.moyasar.com/guides/references/form-configuration).
