@@ -5,24 +5,24 @@
 // /start — no order is created until the review step, so nothing is
 // lost except the typed fields).
 
-// Field order the bot collects, grouped the way the website form asks:
-// sender -> recipient -> shipment details.
+// Collect one participant at a time, starting with the recipient.
 const FIELD_GROUPS = [
-  {
-    key: 'sender',
-    label: 'بيانات المرسل',
-    fields: ['senderName', 'senderPhone', 'senderCity', 'senderDistrict', 'senderAddress'],
-  },
-  {
-    key: 'recipient',
-    label: 'بيانات المستلم',
-    fields: ['recipientName', 'recipientPhone', 'city', 'district', 'address'],
-  },
-  {
-    key: 'shipment',
-    label: 'تفاصيل الشحنة',
-    fields: ['itemDescription', 'orderTotal', 'weightKg'],
-  },
+  {key:'recipient', label:'بيانات المستلم', fields:['recipientName','recipientPhone','city','district','address']},
+  {key:'sender', label:'بيانات المرسل', fields:['senderName','senderPhone','senderCity','senderDistrict','senderAddress']},
+  {key:'shipment', label:'تفاصيل الشحنة', fields:['itemDescription','weightKg','orderTotal']},
+];
+const STEPS = [
+  {key:'recipientContact', group:'recipient', fields:['recipientName','recipientPhone']},
+  {key:'city', group:'recipient', fields:['city']},
+  {key:'district', group:'recipient', fields:['district']},
+  {key:'address', group:'recipient', fields:['address']},
+  {key:'senderContact', group:'sender', fields:['senderName','senderPhone']},
+  {key:'senderCity', group:'sender', fields:['senderCity']},
+  {key:'senderDistrict', group:'sender', fields:['senderDistrict']},
+  {key:'senderAddress', group:'sender', fields:['senderAddress']},
+  {key:'itemDescription', group:'shipment', fields:['itemDescription']},
+  {key:'weightKg', group:'shipment', fields:['weightKg']},
+  {key:'orderTotal', group:'shipment', fields:['orderTotal']},
 ];
 
 const FIELD_LABELS = {
@@ -86,6 +86,7 @@ class Session {
     };
     // Disambiguation context: {kind: 'senderCity'|'city'|'senderDistrict'|'district', options: [...]}
     this.pendingChoice = null;
+    this.editing = false;
     this.orderId = null;
     this.orderNumber = null;
     this.idempotencyKey = null;
@@ -126,6 +127,11 @@ class Session {
       if (group.fields.some(f => missing.includes(f))) return group;
     }
     return null;
+  }
+
+  nextStep() {
+    const missing = this.missingFields();
+    return STEPS.find(step => step.fields.some(field => missing.includes(field))) || null;
   }
 
   isComplete() {

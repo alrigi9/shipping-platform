@@ -11,16 +11,9 @@ const FIELDS = {
   district: {label:'حي المستلم', city:false, side:'r', id:'districtId', parent:'cityId'},
 };
 const editable = session => !session.orderId && [STAGES.COLLECTING, STAGES.REVIEW, STAGES.NEEDS_CITY, STAGES.NEEDS_DISTRICT].includes(session.stage);
-function menu(group) {
-  const rows=[
-    [{text:'📍 مدينة المرسل',callback_data:'loc:senderCity'},{text:'حي المرسل',callback_data:'loc:senderDistrict'}],
-    [{text:'📍 مدينة المستلم',callback_data:'loc:city'},{text:'حي المستلم',callback_data:'loc:district'}],
-    [{text:'عنوان مرسل محفوظ',callback_data:'saved:s'},{text:'عنوان مستلم محفوظ',callback_data:'saved:r'}],
-  ];
-  if (group==='sender') return {reply_markup:{inline_keyboard:[rows[0],[rows[2][0]]]}};
-  if (group==='recipient') return {reply_markup:{inline_keyboard:[rows[1],[rows[2][1]]]}};
-  if (group==='shipment') return {reply_markup:{inline_keyboard:[[{text:'تعديل العناوين',callback_data:'locations'}]]}};
-  return {reply_markup:{inline_keyboard:rows}};
+function menu(field) {
+  const keys = field === 'edit' ? ['city','district','senderCity','senderDistrict'] : FIELDS[field] ? [field] : [];
+  return {reply_markup:{inline_keyboard:keys.map(key=>[{text:FIELDS[key].label,callback_data:`loc:${key}`}])}};
 }
 
 class LocationPicker {
@@ -29,6 +22,11 @@ class LocationPicker {
   async open(chatId, session, field, query = '') {
     const spec = FIELDS[field];
     if (!spec || !editable(session)) return this.bot.send(chatId, 'تعديل العنوان متاح قبل إنشاء الطلب. لطلب جديد أرسل /start.');
+    // Old global menu buttons must not skip the contact step or switch sides.
+    if (!session.editing && session.nextStep()?.key !== field) {
+      if (session.pendingChoice) return this.render(chatId,session);
+      return this.bot.promptMissing(chatId,session);
+    }
     if (!spec.city && !session.fields[spec.parent]) {
       return this.open(chatId, session, spec.side === 's' ? 'senderCity' : 'city');
     }
@@ -67,8 +65,8 @@ class LocationPicker {
     if (!p.saved) buttons.push([{text:'عرض الكل',callback_data:`${prefix}:all`},{text:'تحديث',callback_data:`${prefix}:refresh`}]);
     buttons.push([{text:'رجوع',callback_data:`${prefix}:back`}]);
     const empty = p.saved ? 'لا توجد عناوين محفوظة في حسابك. ارجع لإدخال العنوان.' : 'ما لقيت نتائج. جرّب جزءًا آخر من الاسم أو اضغط «عرض الكل».';
-    const note = p.saved ? 'اختر عنوانًا من حسابك؛ تطبيقه هنا لا يعدّل العنوان المحفوظ.' : 'اكتب جزءًا من الاسم بالعربي أو الإنجليزي للبحث، ثم اختر من الأزرار.';
-    await this.bot.send(chatId, `${title}${p.query ? ` — البحث: ${p.query}` : ''}\n${error || (p.options.length ? `${p.options.length} نتيجة · صفحة ${p.page+1} من ${totalPages}` : empty)}\n${note}`, {reply_markup:{inline_keyboard:buttons}});
+    const note = p.saved ? 'اختر عنوانًا من حسابك؛ تطبيقه هنا لا يعدّل العنوان المحفوظ.' : 'اختر من الأزرار أو اكتب الاسم للبحث.';
+    await this.bot.send(chatId, `${title}${p.query ? ` — البحث: ${p.query}` : ''}\n${error || (p.options.length ? (p.page ? `صفحة ${p.page+1}` : '') : empty)}\n${note}`, {reply_markup:{inline_keyboard:buttons}});
   }
 
   async handle(chatId, session, query, parts) {
