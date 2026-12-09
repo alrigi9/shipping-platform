@@ -644,7 +644,9 @@
             <div class="settings-box"><h3>بيانات الربط</h3><p id="authenticaStatus"></p>
               <label for="authenticaToken">توكن التطبيق</label><div class="saved-key" id="authenticaTokenSaved"></div><input id="authenticaToken" type="password" autocomplete="new-password" dir="ltr">
               <label for="authenticaTemplate">رقم قالب SMS</label><input id="authenticaTemplate" type="number" min="1" step="1" value="1" inputmode="numeric"><p class="hint">اختر رقم القالب من لوحة Authentica. لغة الرسالة تتبع القالب المختار.</p>
-              <label for="authenticaLimit">الحد الأعلى لمحاولات الإرسال خلال 24 ساعة</label><input id="authenticaLimit" type="number" min="1" max="1000" value="100" inputmode="numeric">
+              <label for="authenticaLimit">الحد الإجمالي للمنصة خلال 24 ساعة</label><input id="authenticaLimit" type="number" min="1" max="1000" value="100" inputmode="numeric">
+              <label for="authenticaPhoneLimit">حد رسائل التحقق لكل رقم خلال 24 ساعة</label><input id="authenticaPhoneLimit" type="number" min="1" max="100" value="10" inputmode="numeric">
+              <p class="hint">دقيقة على الأقل بين الرسائل. يشمل الحد جميع محاولات الإرسال لنفس الرقم خلال آخر 24 ساعة. التحقق الساري يكفي للطلبات التالية؛ لا تُرسل رسالة لكل شحنة.</p>
               <label class="otp-check"><input id="authenticaEnabled" type="checkbox"> تفعيل التحقق بالجوال للعملاء</label><p class="hint">يتطلب نجاح تجربة إرسال الرمز والتحقق منه. تغيير التوكن أو القالب يتطلب اختبار الربط مجددًا.</p>
               <button id="authenticaSave" type="button" class="primary">حفظ والتحقق من الاتصال</button><button id="authenticaClear" type="button" class="secondary">حذف الربط وإيقاف إرسال العملاء</button>
             </div>

@@ -34,7 +34,7 @@ function loadPendingPayments(filePath, secret = process.env.TELEGRAM_BOT_TOKEN, 
   }
   if (!Array.isArray(data)){if(strict)throw new Error('Invalid bot state');return [];}
   const now = Date.now();
-  return data.filter((r) => isValidRecord(r) && (r.orderId==='draft' ? r.expiresAt>now : r.v===2 ? (!r.closed || now-(r.updatedAt||now)<90*86400000) : true));
+  return data.filter((r) => isValidRecord(r) && (['draft','account'].includes(r.orderId) ? r.expiresAt>now : r.v===2 ? (!r.closed || now-(r.updatedAt||now)<90*86400000) : true));
 }
 
 function savePendingPayments(filePath, records, secret = process.env.TELEGRAM_BOT_TOKEN) {

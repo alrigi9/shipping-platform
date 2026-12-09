@@ -1181,7 +1181,7 @@ test('OTP verification enforces expiry, five attempts, concurrent send reservati
  const script=`
  const assert=require('node:assert/strict'),crypto=require('node:crypto'),a=require('./server/authentica'),{db,setSetting}=require('./server/db');let sent=0,checked=0;
  global.fetch=async(url,options)=>{if(url.endsWith('/balance'))return{ok:true,json:async()=>({success:true,data:{balance:100}})};if(url.endsWith('/send-otp')){sent++;await new Promise(r=>setTimeout(r,20));return{ok:true,json:async()=>({success:true})};}checked++;return{ok:true,json:async()=>({status:JSON.parse(options.body).otp==='123456'})};};
- (async()=>{await a.save({token:'fixture-only-token',templateId:1,dailyLimit:50});setSetting('authentica_tested','true');await a.save({templateId:1,dailyLimit:50,enabled:true});
+ (async()=>{await a.save({token:'fixture-only-token',templateId:1,dailyLimit:50,phoneDailyLimit:3});setSetting('authentica_tested','true');await a.save({templateId:1,dailyLimit:50,enabled:true});
  const input={number:'555111111',purpose:'customer',binding:'device',ip:'fixture',requestId:crypto.randomUUID()};const results=await Promise.all([a.send(input),a.send(input)]);assert.equal(sent,1);assert.equal(results[0].challengeId,results[1].challengeId);const v={id:results[0].challengeId,otp:'000000',binding:'device',purpose:'customer'};
  await assert.rejects(a.verify({...v,purpose:'admin_test',otp:'123456'}));assert.equal(checked,0);
  for(let i=0;i<5;i++)await assert.rejects(a.verify(v));await assert.rejects(a.verify({...v,otp:'123456'}),e=>e.status===429);assert.equal(checked,5);
@@ -1472,4 +1472,23 @@ test('embedded Moyasar payment via Payment Intents pays and ships without a host
     assert.notEqual(renewed.intentId, firstIntent.intentId);
     assert.match(renewed.clientSecret, /^pi_secret_/);
   } finally { global.fetch = originalFetch; for (const [key, value] of [['MOYASAR_PUBLISHABLE_KEY', previousKeys.publishable], ['MOYASAR_SECRET_KEY', previousKeys.secret]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+});
+
+test('per-phone SMS budget defaults to ten, is configurable and preserves cooldown and rolling history',()=>{
+ const script=`
+ const assert=require('node:assert/strict'),crypto=require('node:crypto'),a=require('./server/authentica'),{db,setSetting}=require('./server/db');let sends=0;
+ global.fetch=async url=>{if(url.endsWith('/send-otp'))sends++;return{ok:true,json:async()=>({success:true,data:{balance:100}})};};
+ (async()=>{
+ await a.save({token:'fixture-only-token',templateId:1,dailyLimit:100});setSetting('authentica_tested','true');await a.save({templateId:1,dailyLimit:100,enabled:true});assert.equal(a.view().phoneDailyLimit,10);
+ const number='0551234567',input=()=>({number,purpose:'customer',binding:'fixture',ip:crypto.randomUUID(),requestId:crypto.randomUUID()});
+ for(let i=0;i<10;i++){await a.send(input());db.prepare('UPDATE otp_events SET created_at=created_at-61000').run();}
+ await assert.rejects(a.send(input()),e=>e.status===429&&e.message.includes('10 رسائل'));assert.equal(sends,10);
+ await a.save({templateId:1,dailyLimit:100,phoneDailyLimit:12,enabled:true});assert.equal(a.view().phoneDailyLimit,12);await a.send(input());assert.equal(sends,11);
+ await assert.rejects(a.send(input()),e=>e.status===429&&e.message.includes('دقيقة'));assert.equal(sends,11);
+ db.prepare('UPDATE otp_events SET created_at=created_at-61000').run();await a.save({templateId:1,dailyLimit:100,phoneDailyLimit:4,enabled:true});await assert.rejects(a.send(input()),e=>e.status===429&&e.message.includes('4 رسائل'));
+ for(const value of [0,101,1.5,null,'bad'])await assert.rejects(a.save({templateId:1,dailyLimit:100,phoneDailyLimit:value,enabled:true}));
+ assert.equal(a.view().phoneDailyLimit,4);assert.equal(db.prepare('SELECT count(*) n FROM otp_events').get().n,11);
+ db.prepare('UPDATE otp_events SET created_at=created_at-86400000').run();await a.send(input());assert.equal(sends,12);console.log('phone-limit-pass');db.close();
+ })().catch(e=>{console.error(e);process.exit(1)});`;
+ assert.match(execFileSync(process.execPath,['-e',script],{env:{...process.env,DB_PATH:path.join(dir,'phone-limit.db')},encoding:'utf8'}),/phone-limit-pass/);
 });

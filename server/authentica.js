@@ -17,8 +17,8 @@ CREATE INDEX IF NOT EXISTS otp_time ON otp_events(created_at);
 CREATE TABLE IF NOT EXISTS customer_accounts(id TEXT PRIMARY KEY,phone TEXT UNIQUE NOT NULL,owner_hash TEXT UNIQUE NOT NULL,created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS customer_sessions(token_hash TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES customer_accounts(id),created_at INTEGER NOT NULL,last_seen INTEGER NOT NULL,expires_at INTEGER NOT NULL);`);
 function phone(value){let p=String(value||'').trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));if(!/^(?:0|\+?966)?5[0-9]{8}$/.test(p))fail('أدخل 9 أرقام تبدأ بـ5 بعد مفتاح السعودية.');return '+966'+p.replace(/^(?:0|\+?966)/,'');}
-function config(){return {token:getSetting('authentica_token')||'',templateId:Number(getSetting('authentica_template')||1),dailyLimit:Number(getSetting('authentica_daily_limit')||100),enabled:getSetting('authentica_enabled')==='true',version:getSetting('authentica_version')||'',tested:getSetting('authentica_tested')==='true'};}
-function view(){const c=config();return {configured:!!c.token,maskedToken:c.token?'••••••'+c.token.slice(-4):null,templateId:c.templateId,dailyLimit:c.dailyLimit,enabled:c.enabled,tested:c.tested,customerSessionDays:90,adminSessionDays:30};}
+function config(){return {token:getSetting('authentica_token')||'',templateId:Number(getSetting('authentica_template')||1),dailyLimit:Number(getSetting('authentica_daily_limit')||100),phoneDailyLimit:Number(getSetting('authentica_phone_daily_limit')||10),enabled:getSetting('authentica_enabled')==='true',version:getSetting('authentica_version')||'',tested:getSetting('authentica_tested')==='true'};}
+function view(){const c=config();return {configured:!!c.token,maskedToken:c.token?'••••••'+c.token.slice(-4):null,templateId:c.templateId,dailyLimit:c.dailyLimit,phoneDailyLimit:c.phoneDailyLimit,enabled:c.enabled,tested:c.tested,customerSessionDays:90,adminSessionDays:30};}
 async function call(endpoint,body,token=config().token){
  if(!token)fail('أضف توكن Authentica أولًا.');
  let r,data;
@@ -30,9 +30,10 @@ async function call(endpoint,body,token=config().token){
 async function balance(token){const r=await call('balance',null,token);const value=Number(r.data?.balance);if(r.success!==true||r.data?.balance==null||!Number.isFinite(value)||value<0)fail('تعذر قراءة رصيد Authentica.',502);return {balance:value,unit:'credits',checkedAt:new Date().toISOString()};}
 async function save(body){
  const old=config(),token=typeof body.token==='string'&&body.token.trim()?body.token.trim():old.token;
- const templateId=Number(body.templateId),dailyLimit=Number(body.dailyLimit);
+ const templateId=Number(body.templateId),dailyLimit=Number(body.dailyLimit),phoneDailyLimit=body.phoneDailyLimit===undefined?old.phoneDailyLimit:Number(body.phoneDailyLimit);
  if(!token||token.length<8||token.length>4096||/[\r\n]/.test(token))fail('توكن التطبيق غير صالح.');
  if(!Number.isSafeInteger(templateId)||templateId<1||!Number.isInteger(dailyLimit)||dailyLimit<1||dailyLimit>1000)fail('أدخل رقم قالب صحيح وحدًا يوميًا من 1 إلى 1000.');
+ if(!Number.isInteger(phoneDailyLimit)||phoneDailyLimit<1||phoneDailyLimit>100)fail('أدخل حد رسائل لكل رقم من 1 إلى 100 خلال 24 ساعة.');
  const changed=token!==old.token||templateId!==old.templateId;
  if(body.enabled===true&&(changed||!old.tested))fail('احفظ الربط واختبر إرسال الرمز والتحقق منه قبل تفعيله للعملاء.');
  const result=await balance(token);
@@ -40,7 +41,7 @@ async function save(body){
   const current=config();
   if(current.version!==old.version||current.token!==old.token)fail('تغيرت إعدادات الربط أثناء التحقق. حدّث الصفحة وحاول مجددًا.',409);
   if(body.enabled===true&&!current.tested)fail('اختبر الربط الحالي قبل تفعيل العملاء.',409);
-  setSetting('authentica_token',token);setSetting('authentica_template',templateId);setSetting('authentica_daily_limit',dailyLimit);
+  setSetting('authentica_token',token);setSetting('authentica_template',templateId);setSetting('authentica_daily_limit',dailyLimit);setSetting('authentica_phone_daily_limit',phoneDailyLimit);
   if(changed){setSetting('authentica_version',crypto.randomUUID());setSetting('authentica_tested','false');db.prepare("UPDATE otp_events SET outcome='superseded' WHERE outcome='pending'").run();}
   setSetting('authentica_enabled',body.enabled===true?'true':'false');
  }).immediate();
@@ -59,7 +60,7 @@ async function send({number,purpose,binding,ip,requestId}){
   const since=now-86400000,ipHash=hash(ip||'unknown');
   if(db.prepare('SELECT count(*) n FROM otp_events WHERE created_at>?').get(since).n>=c.dailyLimit)fail('وصل إرسال الرسائل للحد اليومي. حاول لاحقًا أو تواصل مع الدعم.',429);
   if(db.prepare('SELECT count(*) n FROM otp_events WHERE phone=? AND created_at>?').get(normalized,now-60000).n)fail('انتظر دقيقة قبل طلب رمز جديد.',429);
-  if(db.prepare('SELECT count(*) n FROM otp_events WHERE phone=? AND created_at>?').get(normalized,since).n>=3)fail('وصل هذا الرقم لحد الرسائل اليومي. استخدم الرمز الأخير أو حاول لاحقًا.',429);
+  if(db.prepare('SELECT count(*) n FROM otp_events WHERE phone=? AND created_at>?').get(normalized,since).n>=c.phoneDailyLimit)fail(`وصل رقمك للحد المسموح: ${c.phoneDailyLimit} رسائل تحقق خلال 24 ساعة. حاول لاحقًا بعد انتهاء الحد.`,429);
   if(db.prepare('SELECT count(*) n FROM otp_events WHERE ip_hash=? AND created_at>?').get(ipHash,now-3600000).n>=10)fail('محاولات كثيرة من هذا الاتصال؛ حاول لاحقًا.',429);
   db.prepare("UPDATE otp_events SET outcome='superseded' WHERE phone=? AND outcome='pending'").run(normalized);
   const id=crypto.randomUUID();

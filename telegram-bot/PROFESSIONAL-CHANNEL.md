@@ -109,3 +109,17 @@ fixtures. This validates UI and callback contracts, not a physical iPhone/Telegr
 client's Apple Pay or bank authentication. No live transaction is needed for CI.
 
 Telegram contracts: [keyboard Mini Apps and sendData](https://core.telegram.org/bots/webapps#keyboard-button-mini-apps), [WebAppInitData](https://core.telegram.org/bots/webapps#webappinitdata).
+
+### Remembered verification and SMS budgets
+
+The admin SMS settings expose `phoneDailyLimit` (default 10, editable 1–100)
+separately from the platform-wide daily budget. Both use rolling 24-hour windows;
+the one-minute send cooldown and other abuse limits remain enforced.
+
+Verified Telegram accounts store only server-issued customer session cookies and
+the server expiry in the encrypted `.accounts` companion state file (0600).
+They survive shipment reset and bot restart. OTP codes and shipment fields are
+not stored there. Checkout and account login always recheck server validity;
+expired/revoked sessions or a different creator phone require verification.
+The existing server session lifetime is 90 days; remembering it does not extend
+that expiry. Include `.accounts` in encrypted state backups and token rotations.

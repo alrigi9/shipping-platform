@@ -1057,7 +1057,7 @@ test('sharing a contact at the account SMS limit shows the real send failure wit
  await bot.handleUpdate(callback(1201,'account:login'));
  await bot.handleUpdate({message:{chat:{id:1201,type:'private'},contact:{phone_number:'+966 55 000 0000'}}});
  const s=bot.sessionFor(1201);assert.equal(s.historyLogin.phase,'phone');assert.equal(s.historyLogin.phone,'0550000000');assert.equal(sends,1);
- assert.match(telegram.sent.at(-1).text,/3 رسائل.*24 ساعة/);assert.doesNotMatch(telegram.sent.at(-1).text,/راجع.*الرمز|أرسلنا/);
+ assert.match(telegram.sent.at(-1).text,/حد رسائل.*24 ساعة/);assert.doesNotMatch(telegram.sent.at(-1).text,/راجع.*الرمز|أرسلنا/);
  assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data,'account:resend');assert.equal(shipchat.lastOrderBody,undefined);
 });
 test('a failed history OTP resend preserves the existing challenge for verification',async t=>{
@@ -1067,4 +1067,28 @@ test('a failed history OTP resend preserves the existing challenge for verificat
  shipchat.sendOtp=async()=>{throw new ShipChatError('انتظر دقيقة قبل طلب رمز جديد.',429);};
  await bot.handleUpdate(callback(1202,'account:resend'));assert.equal(s.historyLogin.phase,'code');assert.equal(s.historyLogin.challengeId,challenge);assert.match(telegram.sent.at(-1).text,/انتظر دقيقة/);
  await bot.handleUpdate(update(1202,'123456'));assert.equal(s.historyLogin,null);assert.equal(shipchat.lastOrderBody,undefined);
+});
+
+test('one successful verification is reused for the next shipment and account history',async t=>{
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1300;
+ seedDetails(bot,id);bot.sessionFor(id).stage='review';await bot.handleUpdate(callback(id,'confirm'));await bot.handleUpdate(update(id,'123456'));assert.equal(shipchat.otpSent.length,1);
+ await bot.handleUpdate(update(id,'/new'));seedDetails(bot,id);bot.sessionFor(id).stage='review';await bot.handleUpdate(callback(id,'confirm'));
+ assert.equal(shipchat.otpSent.length,1);assert.equal(bot.sessionFor(id).stage,'choosing_carrier');
+ let reads=0;shipchat.getOrders=async()=>{reads++;return{orders:[],total:0};};await bot.handleUpdate(callback(id,'account:login'));assert.equal(reads,1);assert.equal(bot.sessionFor(id).historyLogin,null);assert.equal(shipchat.otpSent.length,1);
+ shipchat.authenticated=false;await bot.handleUpdate(update(id,'/new'));seedDetails(bot,id);bot.sessionFor(id).stage='review';await bot.handleUpdate(callback(id,'confirm'));assert.equal(shipchat.otpSent.length,2);assert.equal(bot.sessionFor(id).stage,'verifying');
+});
+
+test('restored account sessions are checked by the server before history and rejected when revoked',async t=>{
+ const {ShipChatClient}=require('../shipchat'),{Accounts}=require('../accounts');const {bot}=makeBot({otpEnabled:true});t.after(()=>bot.stop());let valid=true,reads=0,sends=0;
+ const clientFactory=()=>new ShipChatClient('http://fixture',async(url,options)=>{
+  const route=new URL(url).pathname;let body={ok:true};
+  if(route==='/api/customer/session')body={...body,enabled:true,authenticated:valid&&options.headers.Cookie==='shipping-customer='+'e'.repeat(64),phone:'+966551111111',expiresAt:Date.now()+60000};
+  else if(route==='/api/orders'){reads++;body={...body,orders:[],total:0};}
+  else if(route==='/api/customer/otp/send')sends++;
+  return new Response(JSON.stringify(body),{headers:{'content-type':'application/json'}});
+ });
+ const c=clientFactory();c.jar.cookies.set('shipping-customer','e'.repeat(64));bot.accounts.remember(1400,c,await c.customerSession());
+ bot.clients.clear();bot.shipchatClientFactory=clientFactory;bot.accounts=new Accounts(bot);
+ await bot.handleUpdate(callback(1400,'account:login'));assert.equal(reads,1);assert.equal(sends,0);assert.equal(bot.sessionFor(1400).historyLogin,null);
+ valid=false;await bot.handleUpdate(callback(1400,'account:login'));assert.equal(reads,1);assert.equal(sends,0);assert.equal(bot.sessionFor(1400).historyLogin.phase,'phone');assert.equal(bot.accounts.rows.length,0);
 });

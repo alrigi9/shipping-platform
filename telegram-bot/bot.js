@@ -16,7 +16,8 @@ const {randomUUID}=require('node:crypto');
 const {DeliveryQueue}=require('./delivery');
 const {Experience,nav}=require('./experience');
 const { TelegramClient } = require('./telegram');
-const { ShipChatClient, ShipChatError } = require('./shipchat');
+const { ShipChatClient, ShipChatError, otpErrorMessage } = require('./shipchat');
+const { Accounts } = require('./accounts');
 const { Catalog } = require('./catalog');
 const { Session, STAGES, FIELD_LABELS, SHIPMENT_TYPE_LABELS } = require('./session');
 const { GeminiAgent, sanitizeFields, normalizeDigits } = require('./agent');
@@ -93,6 +94,7 @@ class Bot {
     this.pendingPaymentsPath = pendingPaymentsPath || process.env.SHIPCHAT_PENDING_PAYMENTS_PATH || path.join(__dirname, 'pending-payments.json');
     this.sessions = new Map(); // chatId -> Session
     this.clients = new Map(); // chatId -> ShipChatClient
+    this.accounts = new Accounts(this);
     this.catalogs = new Map(); // chatId -> Catalog
     this.offset = 0;
     this.running = false;
@@ -110,7 +112,7 @@ class Bot {
   clientFor(chatId) {
     const job=this.delivery?.jobs.get(this.sessions.get(chatId)?.orderId);
     if(job&&String(job.chatId)===String(chatId))return this.delivery.client(job);
-    if (!this.clients.has(chatId)) this.clients.set(chatId, this.shipchatClientFactory(chatId));
+    if (!this.clients.has(chatId)) this.clients.set(chatId, this.accounts.restore(chatId,this.shipchatClientFactory(chatId)));
     return this.clients.get(chatId);
   }
 
@@ -280,6 +282,9 @@ class Bot {
   // ---------- commands ----------
 
   async handleStart(chatId, session) {
+    // Promote a valid per-order session before resetting the shipment conversation.
+    const previousClient=this.clientFor(chatId);
+    try{const auth=await previousClient.customerSession();if(auth.authenticated)this.accounts.remember(chatId,previousClient,auth);else this.accounts.forget(chatId);}catch{/* checkout checks again before creating an order */}
     session.resetForNewOrder();
     this.forgetPendingPayment(chatId);
     session.stopPaymentWatch();
@@ -501,6 +506,7 @@ class Bot {
       await this.send(chatId, `تعذر التحقق من حالة الجوال: ${e.message}`);
       return;
     }
+    if(auth.authenticated)this.accounts.remember(chatId,client,auth);else this.accounts.forget(chatId);
     const creatorPhone=session.creatorPhone();
     const authenticatedPhone=sanitizeFields({senderPhone:auth.phone}).senderPhone;
     if (!auth.enabled && auth.authenticated && authenticatedPhone!==creatorPhone) {
@@ -514,6 +520,7 @@ class Bot {
       try {
         const sent = await client.sendOtp(session.otpPhone);
         if (sent.authenticated && sanitizeFields({senderPhone:sent.phone}).senderPhone===creatorPhone) {
+          this.accounts.remember(chatId,client,sent);
           return this.createOrderAndShowCouriers(chatId,session);
         }
         session.challengeId = sent.challengeId;
@@ -522,7 +529,7 @@ class Bot {
         });
       } catch (e) {
         session.stage = STAGES.REVIEW;
-        await this.send(chatId, `تعذر إرسال رمز التحقق: ${e.message} حاول التأكيد مرة أخرى.`);
+        await this.send(chatId,otpErrorMessage(e,true));
       }
       return;
     }
@@ -541,6 +548,7 @@ class Bot {
       if (!auth.authenticated || sanitizeFields({senderPhone:auth.phone}).senderPhone!==session.otpPhone || (session.verificationPurpose==='order' && session.otpPhone!==session.creatorPhone())) {
         throw new Error('تعذر مطابقة الجوال المؤكد مع جوال صاحب الطلب.');
       }
+      this.accounts.remember(chatId,client,auth);
     } catch (e) {
       await this.send(chatId, `رمز التحقق غير صحيح أو انتهت صلاحيته: ${e.message} أعد كتابة الرمز، أو اضغط زر إعادة الإرسال لرمز جديد.`, {
         reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
@@ -854,7 +862,7 @@ class Bot {
   // OTP resend: the SMS may never arrive, and without this the customer
   // is stuck in VERIFYING with no way forward except /start (which
   // drops the whole order). The server rate-limits sends (1/min,
-  // 3/day per phone); its error is shown as-is when the limit hits.
+  // configured daily limit per phone); its error is shown as-is when the limit hits.
   async handleResendOtp(chatId, session, callbackQueryId) {
     if (session.stage !== STAGES.VERIFYING || !session.otpPhone) {
       await this.telegram.answerCallbackQuery(callbackQueryId, 'لا يوجد تحقق جارٍ حاليًا.');
@@ -873,7 +881,7 @@ class Bot {
         reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
       });
     } catch (e) {
-      await this.send(chatId, `تعذر إرسال رمز جديد: ${e.message} حاول بعد قليل، أو أرسل /start لبدء طلب جديد.`);
+      await this.send(chatId,otpErrorMessage(e,true));
     }
   }
 
