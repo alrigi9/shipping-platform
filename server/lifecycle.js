@@ -146,6 +146,24 @@ function paymentToInvoice(p) {
   };
   return { id: String(p.id), status, currency: p.currency, amount: p.amount, url: '', expired_at: null, payments: [payment] };
 }
+// An unlinked intent may have been consumed even if the browser lost the response.
+// Never reuse or replace it based on local expiry alone: verify with the provider.
+async function inspectUnlinkedIntents(row,actor){
+  const attempts=db.prepare("SELECT * FROM invoice_attempts WHERE order_id=? AND kind='intent' AND intent_id IS NOT NULL AND invoice_id IS NULL ORDER BY created_at").all(row.id);
+  for(const attempt of attempts){
+    const remote=await gw.getMoyasarIntent(attempt.intent_id);
+    if(remote.id!==attempt.intent_id||remote.amount!==attempt.amount||remote.currency!==attempt.currency||remote.metadata?.order_id!==row.id||remote.metadata?.attempt_id!==attempt.attempt_id)fail('تعذر مطابقة جلسة الدفع لدى ميسّر. لا تعاود الدفع قبل مراجعة الطلب.');
+    if(remote.status==='fulfilled'){
+      const message='جلسة الدفع السابقة مستخدمة لدى ميسّر، لكن نتيجتها لم تُربط بالطلب. الطلب قيد المراجعة؛ لا تدفع مرة أخرى حتى تتضح النتيجة.';
+      db.prepare("UPDATE invoice_attempts SET status='unknown',updated_at=datetime('now') WHERE attempt_id=?").run(attempt.attempt_id);
+      db.prepare("UPDATE checkout_meta SET payment_state='review',last_error=? WHERE order_id=?").run(message,row.id);
+      state(row.id,'payment_review',actor,{reason:message});fail(message);
+    }
+    if(!['created','canceled'].includes(remote.status)||!Number.isFinite(Date.parse(remote.expires_at)))fail('تعذر تحديد حالة جلسة الدفع لدى ميسّر. حدّث حالة الطلب قبل المحاولة.');
+    const status=remote.status==='canceled'?'cancelled':Date.parse(remote.expires_at)<=Date.now()+60000?'expired':'initiated';
+    db.prepare("UPDATE invoice_attempts SET status=?,expired_at=?,updated_at=datetime('now') WHERE attempt_id=?").run(status,remote.expires_at,attempt.attempt_id);
+  }
+}
 async function refreshPayments(row,actor){
   row=rowFor(row.id);
   bootstrapInvoice(row);
@@ -221,6 +239,7 @@ async function startPayment(id,partnerId,{renew=false,previousInvoiceId}={},acto
     let row=rowFor(id);const m=meta(row);
     if(m.cancel_requested||['cancelled','refund_processing','refund_unknown','refunded','partially_refunded'].includes(row.state))fail('هذا الطلب ملغى أو قيد الاسترداد؛ أنشئ طلبًا جديدًا.');
     if(row.result)return {alreadyShipped:true};
+    if(!row.payment_id)await inspectUnlinkedIntents(row,actor);
     if(row.payment_id){
       if(String(JSON.parse(row.selected_quote).partnerId)!==String(partnerId))fail('للطلب دفع مرتبط بشركة الشحن المختارة.');
       const summary=await refreshPayments(row,actor);row=rowFor(id);
@@ -305,6 +324,7 @@ async function startIntentPayment(id, partnerId, { renew = false, previousPaymen
     let row = rowFor(id); const m = meta(row);
     if (m.cancel_requested || ['cancelled', 'refund_processing', 'refund_unknown', 'refunded', 'partially_refunded'].includes(row.state)) fail('هذا الطلب ملغى أو قيد الاسترداد؛ أنشئ طلبًا جديدًا.');
     if (row.result) return { alreadyShipped: true };
+    if(!row.payment_id)await inspectUnlinkedIntents(row,actor);
     if (row.payment_id) {
       if (String(JSON.parse(row.selected_quote).partnerId) !== String(partnerId)) fail('للطلب دفع مرتبط بشركة الشحن المختارة.');
       const summary = await refreshPayments(row, actor); row = rowFor(id);
@@ -433,6 +453,7 @@ async function syncInternal(id,actor,{fulfill=false}={}){
     const attempt=db.prepare("SELECT * FROM invoice_attempts WHERE order_id=? AND kind='invoice' AND invoice_id IS NULL AND status IN ('creating','unknown') ORDER BY created_at DESC LIMIT 1").get(id);
     if(attempt){const invoice=await gw.findInvoice(id,attempt.attempt_id);if(invoice){saveInvoice(row,invoice,attempt.attempt_id,actor);state(id,'awaiting_payment',actor);row=rowFor(id);}}
   }
+  if(!row.payment_id&&!row.result)await inspectUnlinkedIntents(row,actor);
   let summary;
   if(row.payment_id){summary=await refreshPayments(row,actor);row=rowFor(id);}
   if(['shipping','shipping_unknown'].includes(row.state)){

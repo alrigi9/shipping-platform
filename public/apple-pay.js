@@ -21,11 +21,36 @@ function openApplePay({ amount, loadConfig, prepare, completed, isCurrent }) {
       if (error) reject(error); else resolve();
     };
     const post = async (path, body) => {
-      const response = await fetch('https://api.moyasar.com/v1/' + path, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error('تعذر إتمام طلب Apple Pay. تحقق من حالة الدفع قبل إعادة المحاولة.');
+      const merchant = path === 'applepay/initiate';
+      const failure = (reason, message, status) => {
+        const error = new Error(message);
+        error.checkoutReason = reason;
+        if (Number.isInteger(status) && status >= 100 && status <= 599) error.providerStatus = status;
+        return error;
+      };
+      let response;
+      try {
+        response = await fetch('https://api.moyasar.com/v1/' + path, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+      } catch {
+        throw failure(merchant ? 'applepay_merchant_network' : 'applepay_fulfill_network', merchant
+          ? 'تعذر الاتصال لتهيئة Apple Pay. جرّب لاحقًا أو استخدم البطاقة.'
+          : 'انقطع الاتصال أثناء الدفع. حدّث حالة الطلب من شحناتي قبل إعادة الدفع.');
+      }
+      let result;
+      try { result = await response.json(); } catch {
+        throw failure(merchant ? 'applepay_merchant_response' : 'applepay_fulfill_response', merchant
+          ? 'تعذر تهيئة Apple Pay. جرّب لاحقًا أو استخدم البطاقة.'
+          : 'تعذر قراءة نتيجة Apple Pay. تحقق من حالة الطلب قبل إعادة الدفع.', response.status);
+      }
+      if (!response.ok) {
+        if (!merchant && result?.type === 'intent_not_fulfillable') throw failure('applepay_intent_unavailable',
+          'جلسة الدفع غير متاحة: قد تكون مستخدمة أو منتهية. حدّث حالة الطلب من شحناتي قبل إعادة الدفع.', response.status);
+        throw failure(merchant ? 'applepay_merchant_rejected' : 'applepay_fulfill_rejected', merchant
+          ? 'تعذر تهيئة Apple Pay لدى ميسّر. جرّب لاحقًا أو استخدم البطاقة.'
+          : 'تعذر تأكيد نتيجة Apple Pay. حدّث حالة الطلب من شحناتي قبل إعادة الدفع.', response.status);
+      }
       return result;
     };
     session.onvalidatemerchant = async (event) => {

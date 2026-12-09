@@ -1363,7 +1363,7 @@ test('durable catalogs update atomically, preserve last good data on failure, an
 });
 
 test('embedded Moyasar payment via Payment Intents pays and ships without a hosted invoice', async () => {
-  const originalFetch = global.fetch, payments = new Map();
+  const originalFetch = global.fetch, payments = new Map(), remoteIntents=new Map();
   let providerWarning='You have to drop-off this parcel at the nearest SMSA retail outlet';
   let intentCount = 0, invoiceCount = 0, shipCount = 0, created = 0, client = 200, lastIntentRequest = null;
   const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
@@ -1385,9 +1385,10 @@ test('embedded Moyasar payment via Payment Intents pays and ships without a host
     if (u.hostname === 'api.moyasar.com') {
       if (u.pathname === '/v1/payment_intents' && options.method === 'POST') {
         intentCount++; lastIntentRequest = b;
-        return json({ id: 'pi_intent-' + intentCount, client_secret: 'pi_secret_fixture_' + intentCount, status: 'initiated', expires_at: new Date(Date.now() + 3600e3).toISOString(), amount: b.amount, currency: b.currency });
+        const intent={ id: 'pi_intent-' + intentCount, client_secret: 'pi_secret_fixture_' + intentCount, status: 'created', expires_at: new Date(Date.now() + 3600e3).toISOString(), amount: b.amount, currency: b.currency,metadata:b.metadata };remoteIntents.set(intent.id,intent);return json(intent);
       }
       if (u.pathname.startsWith('/v1/payment_intents/') && u.pathname.endsWith('/cancel')) return json({ id: u.pathname.split('/')[3], status: 'canceled' });
+      if(u.pathname.startsWith('/v1/payment_intents/')&&(!options.method||options.method==='GET'))return json(remoteIntents.get(u.pathname.split('/')[3]));
       if (u.pathname.startsWith('/v1/payments/')) {
         const p = payments.get(u.pathname.split('/')[3]);
         return p ? json(p) : json({ message: 'payment not found' }, 404);
@@ -1434,6 +1435,7 @@ test('embedded Moyasar payment via Payment Intents pays and ships without a host
     assert.match(intent.clientSecret, /^pi_secret_/);
     assert.equal(intent.amountHalalas, expectedHalalas);
     assert.equal(intent.currency, 'SAR');
+    const reused=await (await request('/api/payments/moyasar/intent',{orderId:order.id,courierPartnerId:7},order.h)).json();assert.equal(reused.intentId,intent.intentId);assert.equal(reused.reused,true);
     assert.doesNotMatch(JSON.stringify(intent), /sk_test_/);
     assert.equal(lastIntentRequest.amount, expectedHalalas);
     assert.equal(lastIntentRequest.currency, 'SAR');
@@ -1458,6 +1460,37 @@ test('embedded Moyasar payment via Payment Intents pays and ships without a host
     assert.equal((await request('/api/payments/moyasar/' + mismatch.id + '/attach', { paymentId: 'pay-wrong-amount' }, mismatch.h)).status, 409);
     assert.equal((await view(mismatch)).lifecycle.paymentState, 'pending');
     assert.equal((await view(mismatch)).state, 'awaiting_payment');
+    // A consumed intent without an attached result is never reused or replaced,
+    // even after its local expiry. Read-only sync marks it for review as well.
+    for(const expired of [false,true]){
+      const stuck=await newOrder();
+      await request('/api/couriers',{orderId:stuck.id},stuck.h);
+      const result=await (await request('/api/payments/moyasar/intent',{orderId:stuck.id,courierPartnerId:7},stuck.h)).json();
+      const remote=remoteIntents.get(result.intentId);remote.status='fulfilled';
+      if(expired){remote.expires_at=new Date(Date.now()-10000).toISOString();db.prepare('UPDATE invoice_attempts SET expired_at=? WHERE intent_id=?').run(remote.expires_at,result.intentId);}
+      const before=intentCount;
+      const refused=await request('/api/payments/moyasar/intent',{orderId:stuck.id,courierPartnerId:7},stuck.h);
+      assert.equal(refused.status,409);assert.match((await refused.json()).error,/مستخدمة/);assert.equal(intentCount,before);
+      const sync=await request('/api/orders/'+stuck.id+'/sync',{},stuck.h);assert.equal(sync.status,409);assert.equal(intentCount,before);
+      assert.equal(db.prepare('select state from customer_orders where id=?').get(stuck.id).state,'payment_review');
+      const legacy=await request('/api/invoices/moyasar',{orderId:stuck.id,courierPartnerId:7},stuck.h);assert.equal(legacy.status,409);assert.equal(invoiceCount,0);
+      // A late response can still attach its verified payment and resolve review.
+      const paymentId='pay-late-'+expired;
+      payments.set(paymentId,makePayment(paymentId,'paid',remote.amount,stuck.id,remote.metadata.attempt_id));
+      assert.equal((await request('/api/payments/moyasar/'+stuck.id+'/attach',{paymentId},stuck.h)).status,200);
+      assert.equal((await view(stuck)).lifecycle.paymentState,'paid');
+    }
+    // Failed inspection never permits replacement; genuinely expired unused intents do.
+    const expiring=await newOrder();await request('/api/couriers',{orderId:expiring.id},expiring.h);
+    const expiringIntent=await (await request('/api/payments/moyasar/intent',{orderId:expiring.id,courierPartnerId:7},expiring.h)).json();
+    const stale=remoteIntents.get(expiringIntent.intentId),originalAmount=stale.amount,beforeRenew=intentCount;
+    stale.amount++;
+    assert.equal((await request('/api/payments/moyasar/intent',{orderId:expiring.id,courierPartnerId:7},expiring.h)).status,409);
+    assert.equal(intentCount,beforeRenew);stale.amount=originalAmount;stale.status='unknown';
+    assert.equal((await request('/api/payments/moyasar/intent',{orderId:expiring.id,courierPartnerId:7},expiring.h)).status,409);
+    assert.equal(intentCount,beforeRenew);stale.status='created';stale.expires_at=new Date(Date.now()-10000).toISOString();
+    const fresh=await (await request('/api/payments/moyasar/intent',{orderId:expiring.id,courierPartnerId:7},expiring.h)).json();
+    assert.notEqual(fresh.intentId,expiringIntent.intentId);assert.equal(intentCount,beforeRenew+1);
     // A declined card consumes its intent; retry needs a fresh one.
     const declined = await newOrder();
     await request('/api/couriers', { orderId: declined.id }, declined.h);

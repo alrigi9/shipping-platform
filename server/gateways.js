@@ -123,6 +123,7 @@ async function createMoyasarIntent({ orderId, amountSar, description, attemptId 
   if (json.amount !== amount || json.currency !== 'SAR') throw new Error('بيانات جلسة الدفع لا تطابق الطلب.');
   return { id: String(json.id), clientSecret: json.client_secret, status: json.status, expiresAt: json.expires_at || null };
 }
+async function getMoyasarIntent(id) { return moyasarFetch('/payment_intents/' + encodeURIComponent(id)); }
 async function cancelMoyasarIntent(id) { return moyasarFetch('/payment_intents/' + encodeURIComponent(id) + '/cancel', { method: 'POST' }); }
 async function refundPayment(id, amount) { return moyasarFetch('/payments/'+encodeURIComponent(id)+'/refund',{method:'POST',body:{amount}}); }
 async function findInvoice(orderId,attemptId) {
@@ -147,6 +148,6 @@ module.exports = {
   moyasarConfig,
   createMoyasarInvoice,
   getMoyasarInvoice,
-  createMoyasarIntent, cancelMoyasarIntent,
+  createMoyasarIntent, getMoyasarIntent, cancelMoyasarIntent,
   cancelInvoice, getPayment, refundPayment, findInvoice,
 };

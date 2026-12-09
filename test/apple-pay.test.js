@@ -132,3 +132,26 @@ test('sheet closing error cannot prevent attachment of an existing charge', asyn
   await pending;
   assert.ok(f.events.includes('attached:payment-fixture'));
 });
+
+for (const responseKind of ['consumed', 'unknown', 'malformed', 'network']) {
+  test('Apple Pay ' + responseKind + ' response stops without reporting success or exposing provider details', async () => {
+    const f = fixture();
+    f.context.fetch = async () => { if (responseKind === 'network') throw new Error('confidential network details'); return { ok: false, status: 422, json: async () => {
+      if (responseKind === 'malformed') throw new Error('HTML containing confidential provider details');
+      return { type: responseKind === 'consumed' ? 'intent_not_fulfillable' : 'api_error', message: 'confidential provider details' };
+    } }; };
+    const pending = f.open();
+    const rejected = assert.rejects(pending, error => {
+      assert.match(error.message, /حالة الطلب/);
+      assert.doesNotMatch(error.message, /confidential/);
+      assert.match(error.checkoutReason, /^applepay_/);
+      assert.equal(error.providerStatus, responseKind === 'network' ? undefined : 422);
+      if (responseKind === 'consumed') assert.match(error.message, /مستخدمة أو منتهية/);
+      return true;
+    });
+    await f.sessions[0].onpaymentauthorized(authorization);
+    await rejected;
+    assert.ok(!f.events.includes('complete:1'));
+    assert.ok(!f.events.some(event => event.startsWith('attached:')));
+  });
+}
