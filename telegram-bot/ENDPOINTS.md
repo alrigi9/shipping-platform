@@ -22,7 +22,7 @@ sends none, so server-to-server calls pass). POSTs send
 - `POST /api/customer/otp/send` — body `{phone, requestId}`.
   `requestId` must match `[a-zA-Z0-9_-]{16,80}`. Returns
   `{challengeId, phone, status, outcome, expiresAt, resendAt}`.
-  Sends a real SMS via Authentica. Limits: 1/min and 3/day per phone.
+  Sends a real SMS via Authentica. Limits: 1/min and a configurable per-phone rolling 24-hour limit (default 10).
 - `POST /api/customer/otp/verify` — body `{challengeId, otp}` (4-8
   digits). On success sets the `shipping-customer` session cookie.
   `POST /api/orders` refuses with 401 while OTP is enabled and the

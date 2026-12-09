@@ -219,7 +219,7 @@ class ShipChatClient {
 // Only expose deliberate customer-facing API validation errors, never raw transport errors.
 function otpErrorMessage(error, sending) {
   if (error instanceof ShipChatError && [400, 409, 429, 503].includes(error.status)) {
-    if (/حد الرسائل اليومي/.test(error.message)) return 'وصل رقمك للحد المسموح: 3 رسائل تحقق خلال 24 ساعة. حاول لاحقًا بعد انتهاء الحد.';
+    if (/حد الرسائل اليومي/.test(error.message)) return 'وصل رقمك لحد رسائل التحقق المسموح خلال 24 ساعة. حاول لاحقًا بعد انتهاء الحد.';
     return error.message;
   }
   return sending ? 'تعذر تأكيد إرسال الرمز الآن. انتظر قليلًا ثم حاول مجددًا.' : 'تعذر التحقق الآن. راجع الرمز أو حاول لاحقًا.';

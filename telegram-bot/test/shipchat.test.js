@@ -117,7 +117,7 @@ test('OTP send and verify never automatically repeat a rate-limited request',asy
 });
 test('OTP feedback exposes customer validation but hides transport/provider details',()=>{
  const {otpErrorMessage}=require('../shipchat');
- assert.match(otpErrorMessage(new ShipChatError('وصل هذا الرقم لحد الرسائل اليومي. استخدم الرمز الأخير أو حاول لاحقًا.',429),true),/3 رسائل.*24 ساعة/);
+ assert.match(otpErrorMessage(new ShipChatError('وصل هذا الرقم لحد الرسائل اليومي. استخدم الرمز الأخير أو حاول لاحقًا.',429),true),/حد رسائل.*24 ساعة/);
  assert.equal(otpErrorMessage(new ShipChatError('انتظر دقيقة قبل طلب رمز جديد.',429),true),'انتظر دقيقة قبل طلب رمز جديد.');
  assert.doesNotMatch(otpErrorMessage(new Error('internal-secret'),true),/internal-secret/);
  assert.doesNotMatch(otpErrorMessage(new ShipChatError('provider-secret',502),false),/provider-secret/);
