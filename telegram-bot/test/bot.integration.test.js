@@ -1046,3 +1046,7 @@ test('support responses are delivered once, resume from disk, and stay bound to 
  await bot.experience.support(1106,null,shipchat);await bot.experience.pollSupport();assert.equal(telegram.sent.filter(m=>m.text.includes('تمت مراجعة')).length,1);assert.equal(telegram.sent.some(m=>m.text.includes('foreign')),false);
  bot.experience.supportJobs=loadPendingPayments(bot.experience.supportPath);bot.experience.supportJobs[0].polledAt=0;await bot.experience.pollSupport();assert.equal(telegram.sent.filter(m=>m.text.includes('تمت مراجعة')).length,1);
 });
+test('history sign-in verifies its own phone without creating an order or overwriting a shipment draft',async t=>{
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const s=recipientSession(bot,1107);s.fields.recipientName='سارة';let reads=0;shipchat.getOrders=async()=>{reads++;return{orders:[],total:0};};
+ await bot.handleUpdate(callback(1107,'account:login'));await bot.handleUpdate(update(1107,'0550000000'));assert.equal(s.historyLogin.phase,'code');assert.equal(reads,0);await bot.handleUpdate(update(1107,'000000'));assert.equal(reads,0);assert.equal(shipchat.lastOrderBody,undefined);await bot.handleUpdate(update(1107,'123456'));assert.equal(s.historyLogin,null);assert.equal(reads,1);assert.equal(s.fields.recipientName,'سارة');assert.equal(s.creatorRole,'recipient');assert.equal(shipchat.lastOrderBody,undefined);
+});

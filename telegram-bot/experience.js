@@ -6,11 +6,11 @@ const {loadPendingPayments,savePendingPayments}=require('./pendingPayments');
 const {editable}=require('./location-picker');
 const nav=()=>({reply_markup:{inline_keyboard:[[{text:'رجوع',callback_data:'flow:back'},{text:'تعديل',callback_data:'flow:edit'},{text:'الرئيسية',callback_data:'home'}]]}});
 class Experience {
- constructor(bot){this.bot=bot;this.draftPath=bot.pendingPaymentsPath+'.drafts';this.supportPath=bot.pendingPaymentsPath+'.support';this.supportJobs=loadPendingPayments(this.supportPath);this.supportClients=new Map();}
+ constructor(bot){this.bot=bot;this.draftPath=bot.pendingPaymentsPath+'.drafts';this.supportPath=bot.pendingPaymentsPath+'.support';this.supportJobs=loadPendingPayments(this.supportPath);this.supportClients=new Map();this.authClients=new Map();}
  snapshot(s){if(!editable(s))return;s.undo=s.undo||[];s.undo.push({fields:{...s.fields},creatorRole:s.creatorRole});if(s.undo.length>16)s.undo.shift();}
  async event(chatId,stage){const s=this.bot.sessionFor(chatId);s.journeyId=s.journeyId||crypto.randomUUID();try{await this.bot.clientFor(chatId).journey?.({id:s.journeyId,stage,...(s.orderId?{orderId:s.orderId}:{})});}catch{/* telemetry never changes checkout outcome */}}
  async home(chatId){
-  const s=this.bot.sessionFor(chatId),draft=loadPendingPayments(this.draftPath).find(r=>String(r.chatId)===String(chatId)&&r.expiresAt>Date.now());
+  const s=this.bot.sessionFor(chatId);s.historyLogin=null;this.authClients.delete(chatId);const draft=loadPendingPayments(this.draftPath).find(r=>String(r.chatId)===String(chatId)&&r.expiresAt>Date.now());
   const buttons=[[{text:'📦 شحنة جديدة',callback_data:'home:new'},{text:'حساب السعر',callback_data:'workspace:calculator'}],
    [{text:'طلباتي',callback_data:'home:orders'},{text:'مساعدة',callback_data:'home:help'}]];
   if(s.creatorRole&&!s.orderId)buttons.unshift([{text:'متابعة المسودة الحالية',callback_data:'flow:resume'}]);
@@ -81,12 +81,14 @@ class Experience {
  }
  async orders(chatId,page=1,account=false){
   const local=account?[]:[...this.bot.delivery.jobs.values()].filter(j=>String(j.chatId)===String(chatId));let items=local,total=0;
-  try{const result=await this.bot.clientFor(chatId).getOrders?.(account?Math.floor((page-1)/10)+1:1);total=result?.total||0;if(result?.orders)items=[...local,...result.orders.filter(o=>!local.some(j=>j.orderId===o.id)).map(o=>({orderId:o.id,orderNumber:o.orderNumber,kind:o.state,trackingId:o.result?.trackingId}))];}catch{}
+  try{const accountClient=this.bot.clients.get(chatId)||this.bot.clientFor(chatId);const result=await accountClient.getOrders?.(account?Math.floor((page-1)/10)+1:1);total=result?.total||0;
+  if(accountClient.jar&&result?.orders){for(const o of result.orders){const j=this.bot.delivery.jobs.get(o.id);if(j&&String(j.chatId)===String(chatId)&&!o.recipientOnly){j.cookies=Object.fromEntries(accountClient.jar.cookies);this.bot.delivery.clients.delete(o.id);}}this.bot.delivery.save();}
+  if(result?.orders)items=[...local,...result.orders.filter(o=>!local.some(j=>j.orderId===o.id)).map(o=>({orderId:o.id,orderNumber:o.orderNumber,kind:o.state,trackingId:o.result?.trackingId}))];}catch{}
   items.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
-  if(!items.length)return this.bot.send(chatId,'لا توجد طلبات مرتبطة بهذه المحادثة أو جلستك الحالية.',{reply_markup:{inline_keyboard:[[{text:'شحنة جديدة',callback_data:'home:new'}]]}});
+  if(!items.length)return this.bot.send(chatId,'لا توجد طلبات مرتبطة بهذه المحادثة أو جلستك الحالية.',{reply_markup:{inline_keyboard:[[{text:'تسجيل الدخول لطلباتي السابقة',callback_data:'account:login'}],[{text:'شحنة جديدة',callback_data:'home:new'}]]}});
   const offset=account?((page-1)%10)*5:(page-1)*5;
   for(const j of items.slice(offset,offset+5))await this.bot.send(chatId,`${j.orderNumber||j.orderId}\n${j.deliveryMessageId?'البوليصة أُرسلت':j.paymentAcked?'تم الدفع — متابعة الإصدار':j.kind==='tracking'?'الشحنة تحت المتابعة':'عرض حالة الطلب'}${j.trackingId?'\nالتتبع: '+j.trackingId:''}`,{reply_markup:{inline_keyboard:[[{text:'فتح الطلب',callback_data:`order:${j.orderId}:refresh`},{text:'البوليصة',callback_data:`order:${j.orderId}:label`}]]}});
-  const buttons=[];if((account?total:items.length)>page*5)buttons.push([{text:'المزيد',callback_data:(account?'accountorders:':'orders:')+(page+1)}]);if(!account&&total>50)buttons.push([{text:'كل طلبات الحساب',callback_data:'accountorders:1'}]);if(buttons.length)await this.bot.send(chatId,'تصفح الطلبات',{reply_markup:{inline_keyboard:buttons}});
+  const buttons=[[{text:'طلباتي برقم جوالي',callback_data:'account:login'}]];if((account?total:items.length)>page*5)buttons.push([{text:'المزيد',callback_data:(account?'accountorders:':'orders:')+(page+1)}]);if(!account&&total>50)buttons.push([{text:'كل طلبات الحساب',callback_data:'accountorders:1'}]);if(buttons.length)await this.bot.send(chatId,'تصفح الطلبات',{reply_markup:{inline_keyboard:buttons}});
  }
  async orderAction(chatId,id,action){
   if(!/^[a-zA-Z0-9_-]{1,40}$/.test(id))return;
@@ -103,6 +105,27 @@ class Experience {
    const pdf=await this.bot.delivery.client(j).downloadLabel(id);return this.bot.telegram.sendDocument(chatId,pdf,`waybill-${o.result.trackingId}.pdf`,'نسخة من بوليصة '+j.orderNumber);
   }
   j.blocked=false;return this.bot.delivery.check(j,{force:true});
+ }
+ async login(chatId,s){
+  const {ShipChatClient}=require('./shipchat'),base=this.bot.shipchatClientFactory(chatId);
+  const client=base instanceof ShipChatClient?new ShipChatClient(base.baseUrl,base.fetch):base;
+  await client.ensureSession();this.authClients.set(chatId,client);s.historyLogin={phase:'phone'};
+  return this.bot.send(chatId,'أرسل جوال حسابك لعرض طلباتك السابقة. سنؤكده برمز SMS؛ لن ننشئ شحنة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+ }
+ async loginInput(chatId,s,text){
+  const auth=s.historyLogin,c=this.authClients.get(chatId);if(!auth||!c)return this.home(chatId);
+  try{
+   if(auth.phase==='phone'){
+    const phone=sanitizeFields({senderPhone:text}).senderPhone;if(!phone)return this.bot.send(chatId,'أرسل رقم جوال سعودي صحيح.');
+    const r=await c.sendOtp(phone);auth.phone=phone;
+    if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone){this.bot.clients.set(chatId,c);s.historyLogin=null;return this.orders(chatId,1,true);}
+    if(!r.challengeId)throw new Error('لم يبدأ التحقق.');auth.challengeId=r.challengeId;auth.phase='code';
+    return this.bot.send(chatId,'أرسلنا رمز التحقق إلى '+phone+'. اكتب الرمز لعرض الطلبات.',{reply_markup:{inline_keyboard:[[{text:'إعادة إرسال الرمز',callback_data:'account:resend'},{text:'الرئيسية',callback_data:'home'}]]}});
+   }
+   const code=require('./agent').normalizeDigits(text).replace(/[\s-]/g,'');if(!/^\d{4,8}$/.test(code))return this.bot.send(chatId,'اكتب رمز التحقق المرسل إلى جوالك.');
+   const result=await c.verifyOtp(auth.challengeId,code);if(!result.authenticated||sanitizeFields({senderPhone:result.phone}).senderPhone!==auth.phone)throw new Error('لم يتطابق الجوال.');
+   this.bot.clients.set(chatId,c);this.authClients.delete(chatId);s.historyLogin=null;return this.orders(chatId,1,true);
+  }catch{return this.bot.send(chatId,'تعذر تأكيد الدخول. راجع الرقم والرمز أو أعد إرسال الرمز. لم ننشئ طلبًا.');}
  }
  async pay(j){
   const c=this.bot.delivery.client(j),o=await c.syncOrder(j.orderId);
@@ -141,6 +164,7 @@ class Experience {
   }
  }
  async callback(chatId,s,kind,rest){
+  if(kind==='account'){if(rest[0]==='resend'&&s.historyLogin?.phone){s.historyLogin.phase='phone';return this.loginInput(chatId,s,s.historyLogin.phone);}return this.login(chatId,s);}
   if(kind==='home'){
    if(rest[0]==='new')return this.bot.handleStart(chatId,s);
    if(rest[0]==='orders')return this.orders(chatId);

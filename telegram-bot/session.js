@@ -113,6 +113,7 @@ class Session {
     this.workspace = null;
     this.preferred = null;
     this.journeyId = null;
+    this.historyLogin = null;
   }
 
   touch() {

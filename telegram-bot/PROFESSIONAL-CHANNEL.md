@@ -3,6 +3,10 @@
 ## Customer flow
 
 - `/start`: home; new shipment, quote calculator, my orders, help, current draft.
+- “طلباتي برقم جوالي” verifies the account phone by SMS without creating an
+  order or overwriting the active draft. Its separate cookie jar cannot reassign
+  a previous shipment; existing job credentials refresh only after owned-order
+  reads from the newly verified account.
 - `/new`: choose sender or recipient. Collect that person's name/phone first,
   then city/district/street, the other participant, contents, weight and value.
   Shared contact is only input convenience, never proof of phone ownership.

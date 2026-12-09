@@ -205,6 +205,7 @@ class Bot {
       const session = this.sessionFor(chatId);
       session.touch();
 
+      if(session.historyLogin&&message.contact?.phone_number)return this.experience.loginInput(chatId,session,message.contact.phone_number);
       if(message.web_app_data?.data)return this.experience.webData(chatId,session,message.web_app_data.data);
       if (message.contact && !session.creatorRole && !session.orderId) return this.promptRole(chatId,session);
       if (message.contact && message.contact.phone_number) {
@@ -225,6 +226,7 @@ class Bot {
       if (text === 'رجوع') return this.experience.callback(chatId,session,'flow',['back']);
       if (text === '/cancel') return this.handleCancel(chatId, session);
       if (text === '/help') return this.experience.help(chatId);
+      if(session.historyLogin)return this.experience.loginInput(chatId,session,text);
       if (!session.creatorRole && !session.orderId) return this.promptRole(chatId,session);
       if (text === '/locations' && editable(session)) {
         session.pendingChoice=null;
@@ -716,7 +718,7 @@ class Bot {
     const [kind, ...rest] = data.split(':');
 
     try {
-      if(['home','orders','accountorders','workspace','flow','draft','order','support'].includes(kind)){await this.telegram.answerCallbackQuery(query.id);return this.experience.callback(chatId,session,kind,rest);}
+      if(['home','orders','accountorders','account','workspace','flow','draft','order','support'].includes(kind)){await this.telegram.answerCallbackQuery(query.id);return this.experience.callback(chatId,session,kind,rest);}
       if(kind==='pick'&&rest[1]==='item')this.experience.snapshot(session);
       if (kind === 'role') {
         const [token,role]=rest;
