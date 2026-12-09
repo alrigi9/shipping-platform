@@ -739,6 +739,17 @@ function prefillFormCity(selectId, inputId, cityId, cityName) {
   input.setCustomValidity('');
   select.dispatchEvent(new Event('change', { bubbles: true }));
 }
+// The price calculator starts collapsed to its heading row; tapping the
+// heading or its toggle button expands it. Collapsing only hides the body
+// (CSS class + aria-expanded) — fields and computed results stay in the DOM.
+const quoteSection = document.getElementById('priceCalculator'), quoteToggle = document.getElementById('quoteToggle');
+function setQuoteExpanded(expanded) {
+  quoteSection.classList.toggle('quote-collapsed', !expanded);
+  quoteToggle.setAttribute('aria-expanded', String(expanded));
+  quoteToggle.setAttribute('aria-label', expanded ? 'إخفاء حاسبة الأسعار' : 'إظهار حاسبة الأسعار');
+}
+quoteToggle.addEventListener('click', (e) => { e.stopPropagation(); setQuoteExpanded(quoteSection.classList.contains('quote-collapsed')); });
+document.getElementById('quoteHeading').addEventListener('click', () => setQuoteExpanded(quoteSection.classList.contains('quote-collapsed')));
 document.getElementById('quoteForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fromId = Number(document.getElementById('quoteFromSelect').value);

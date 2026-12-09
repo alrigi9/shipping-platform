@@ -199,7 +199,7 @@
   body.admin-mode .telegram-cta { display:none; }
   .entry-modes a.telegram-cta-link { display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:0 1 auto; padding:10px 20px; font-size:14px; font-weight:700; background:var(--mist); border:1px solid var(--pine); border-radius:10px; color:var(--pine-ink); text-decoration:none; min-height:44px; cursor:pointer; }
   .entry-modes a.telegram-cta-link:hover { background:var(--chat-bg); }
-  @media(max-width:760px) { .entry-modes a.telegram-cta-link { flex:1; padding:10px; } .telegram-cta { font-size:14px; padding:11px 15px; } }
+  @media(max-width:760px) { .entry-modes a.telegram-cta-link { flex:1; padding:10px; } .telegram-cta { font-size:13px; padding:10px 14px; min-height:48px; max-width:calc(100vw - 36px); } }
   main { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
   .back-form { min-height:44px; margin-bottom:8px; font-size:14px; }
   @media(max-width:700px) { header { padding:16px; } header h1 { font-size:19px; } header p { font-size:12px; } }
@@ -319,6 +319,16 @@
   .quote-icon svg{width:26px;height:26px;}
   .quote-heading h2{margin:0;font-size:20px;}
   .quote-heading p{margin:4px 0 0;color:#53695c;}
+  /* Calculator collapses to its heading row; the toggle (or the heading
+     itself) expands it. The body stays in the DOM so quote state and
+     results survive a collapse. */
+  .quote-heading{align-items:center;cursor:pointer;}
+  .quote-toggle{margin-inline-start:auto;flex:0 0 auto;display:grid;place-items:center;width:44px;height:44px;min-height:44px;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--pine);cursor:pointer;}
+  .quote-toggle svg{width:22px;height:22px;transition:transform .3s ease;}
+  .quote-calculator:not(.quote-collapsed) .quote-toggle svg{transform:rotate(180deg);}
+  .quote-body{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible;transition:grid-template-rows .35s ease,opacity .3s ease,visibility 0s;}
+  .quote-body-inner{overflow:hidden;min-height:0;}
+  .quote-calculator.quote-collapsed .quote-body{grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .35s ease,opacity .3s ease,visibility 0s .35s;}
   .quote-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px;}
   @media(max-width:760px){.quote-fields{grid-template-columns:1fr;}}
   .quote-results{margin-top:16px;}
@@ -357,11 +367,13 @@
   <section id="view-form">
     <section id="pendingOrderNotice" class="card resume-notice hidden" aria-label="استكمال طلب سابق"></section>
     <!-- Price calculator: check shipping prices without creating an order. -->
-    <section id="priceCalculator" class="card quote-calculator" aria-labelledby="quoteTitle">
-      <div class="quote-heading">
+    <section id="priceCalculator" class="card quote-calculator quote-collapsed" aria-labelledby="quoteTitle">
+      <div class="quote-heading" id="quoteHeading" title="إظهار أو إخفاء حاسبة الأسعار">
         <span class="quote-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></svg></span>
         <div><h2 id="quoteTitle">حاسبة الأسعار</h2><p>اعرف سعر الشحنة قبل ما تطلب — بدون ما تنشئ طلب.</p></div>
+        <button type="button" id="quoteToggle" class="quote-toggle" aria-expanded="false" aria-controls="quoteBody" aria-label="إظهار حاسبة الأسعار"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
       </div>
+      <div class="quote-body" id="quoteBody"><div class="quote-body-inner">
       <form id="quoteForm">
         <div class="quote-fields">
           <div>
@@ -383,6 +395,7 @@
         <p class="hint" id="quoteStatus" role="status"></p>
       </form>
       <div id="quoteResults" class="quote-results hidden" aria-live="polite"></div>
+      </div></div>
     </section>
     <div class="card">
       <div class="workspace-heading"><div><h2>إنشاء شحنة</h2><p>اختر شركة من الحاسبة، أكمل البيانات، ثم أكد السعر وادفع.</p></div><div class="entry-modes"><a id="telegramCtaForm" class="telegram-cta-link" href="https://t.me/Shipchat1bot" target="_blank" rel="noopener">🤖 سوِّ بوليصتك بالذكاء الاصطناعي</a><button id="startWithForm" type="button" class="primary" aria-pressed="true">عبّئ النموذج</button></div></div><ol id="shipmentSteps" class="shipment-steps" aria-label="مراحل الشحنة"><li aria-current="step">العناوين</li><li>الشحنة</li><li>الشركة</li><li>الدفع</li></ol><div id="wizardMessage" role="status" class="hint"></div>
