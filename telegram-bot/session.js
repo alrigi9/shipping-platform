@@ -1,0 +1,197 @@
+'use strict';
+// Per-chat conversation state. One session per Telegram chat id, so many
+// customers at once never mix. Sessions live in memory; a service restart
+// drops in-flight conversations (the customer just starts again with
+// /start — no order is created until the review step, so nothing is
+// lost except the typed fields).
+
+// Field order the bot collects, grouped the way the website form asks:
+// sender -> recipient -> shipment details.
+const FIELD_GROUPS = [
+  {
+    key: 'sender',
+    label: 'بيانات المرسل',
+    fields: ['senderName', 'senderPhone', 'senderCity', 'senderDistrict', 'senderAddress'],
+  },
+  {
+    key: 'recipient',
+    label: 'بيانات المستلم',
+    fields: ['recipientName', 'recipientPhone', 'city', 'district', 'address'],
+  },
+  {
+    key: 'shipment',
+    label: 'تفاصيل الشحنة',
+    fields: ['itemDescription', 'orderTotal', 'weightKg'],
+  },
+];
+
+const FIELD_LABELS = {
+  senderName: 'اسم المرسل',
+  senderPhone: 'جوال المرسل',
+  senderCity: 'مدينة المرسل',
+  senderDistrict: 'حي المرسل',
+  senderAddress: 'عنوان المرسل',
+  recipientName: 'اسم المستلم',
+  recipientPhone: 'جوال المستلم',
+  city: 'مدينة الوصول',
+  district: 'حي الوصول',
+  address: 'عنوان الوصول',
+  itemDescription: 'وصف الشحنة',
+  orderTotal: 'قيمة الشحنة',
+  weightKg: 'الوزن',
+};
+
+// Stages of one order conversation.
+const STAGES = {
+  COLLECTING: 'collecting', // gathering fields with the AI agent
+  NEEDS_CITY: 'needs_city', // a city name needs disambiguation (buttons)
+  NEEDS_DISTRICT: 'needs_district', // a district name needs disambiguation
+  REVIEW: 'review', // summary shown, waiting for confirm
+  VERIFYING: 'verifying', // SMS OTP in progress
+  CHOOSING_CARRIER: 'choosing_carrier', // carrier buttons shown
+  AWAITING_PAYMENT: 'awaiting_payment', // payment link sent, watching
+  DONE: 'done', // waybill delivered
+};
+
+const SHIPMENT_TYPES = ['normal', 'cold', 'quick'];
+const SHIPMENT_TYPE_LABELS = { normal: 'عادي', cold: 'مبرد', quick: 'سريع' };
+
+class Session {
+  constructor(chatId) {
+    this.chatId = chatId;
+    this.stage = STAGES.COLLECTING;
+    this.fields = {
+      senderName: '',
+      senderPhone: '',
+      senderCity: '',
+      senderCityId: null,
+      senderDistrict: '',
+      senderDistrictId: null,
+      senderAddress: '',
+      senderShortCode: '',
+      recipientName: '',
+      recipientPhone: '',
+      city: '',
+      cityId: null,
+      district: '',
+      districtId: null,
+      address: '',
+      shortCode: '',
+      itemDescription: '',
+      orderTotal: null,
+      weightKg: null,
+      noOfBox: 1,
+      shipmentType: 'normal',
+    };
+    // Disambiguation context: {kind: 'senderCity'|'city'|'senderDistrict'|'district', options: [...]}
+    this.pendingChoice = null;
+    this.orderId = null;
+    this.orderNumber = null;
+    this.idempotencyKey = null;
+    this.couriers = [];
+    this.selectedCourier = null;
+    this.invoiceId = null;
+    this.paymentUrl = null;
+    this.challengeId = null;
+    this.otpPhone = null;
+    this.paymentPolls = 0;
+    this.paymentWatchTimer = null;
+    this.updatedAt = Date.now();
+  }
+
+  touch() {
+    this.updatedAt = Date.now();
+  }
+
+  // Fields the bot still needs (labels, in collection order).
+  missingFields() {
+    const missing = [];
+    for (const group of FIELD_GROUPS) {
+      for (const field of group.fields) {
+        const value = this.fields[field];
+        if (value === '' || value === null || value === undefined) missing.push(field);
+      }
+    }
+    return missing;
+  }
+
+  // Next group that still has missing fields, or null when complete.
+  nextMissingGroup() {
+    for (const group of FIELD_GROUPS) {
+      if (group.fields.some((f) => {
+        const v = this.fields[f];
+        return v === '' || v === null || v === undefined;
+      })) return group;
+    }
+    return null;
+  }
+
+  isComplete() {
+    return this.missingFields().length === 0;
+  }
+
+  // Plain-text summary for the review step. Prices are NOT here — the
+  // customer picks the carrier (and sees its price) in the next step.
+  summary() {
+    const f = this.fields;
+    const lines = [
+      '📦 تأكيد بيانات الشحنة:',
+      '',
+      `المرسل: ${f.senderName} — ${f.senderPhone}`,
+      `من: ${f.senderCity}، حي ${f.senderDistrict}`,
+      `عنوان الاستلام: ${f.senderAddress}`,
+      '',
+      `المستلم: ${f.recipientName} — ${f.recipientPhone}`,
+      `إلى: ${f.city}، حي ${f.district}`,
+      `عنوان التوصيل: ${f.address}`,
+      '',
+      `الشحنة: ${f.itemDescription}`,
+      `الوزن: ${f.weightKg} كغ`,
+      `قيمة الشحنة: ${f.orderTotal} ريال`,
+      `النوع: ${SHIPMENT_TYPE_LABELS[f.shipmentType] || 'عادي'}`,
+      `عدد الصناديق: ${f.noOfBox}`,
+    ];
+    return lines.join('\n');
+  }
+
+  // Body for POST /api/orders, exactly the website's field names.
+  orderBody() {
+    const f = this.fields;
+    return {
+      senderName: f.senderName,
+      senderPhone: f.senderPhone,
+      senderCityId: f.senderCityId,
+      senderDistrictId: f.senderDistrictId,
+      senderCity: f.senderCity,
+      senderDistrict: f.senderDistrict,
+      senderAddress: f.senderAddress,
+      recipientName: f.recipientName,
+      recipientPhone: f.recipientPhone,
+      cityId: f.cityId,
+      districtId: f.districtId,
+      city: f.city,
+      district: f.district,
+      address: f.address,
+      itemDescription: f.itemDescription,
+      orderTotal: f.orderTotal,
+      weightKg: f.weightKg,
+      noOfBox: f.noOfBox,
+      shipmentType: f.shipmentType,
+    };
+  }
+
+  resetForNewOrder() {
+    const chatId = this.chatId;
+    const fresh = new Session(chatId);
+    Object.assign(this, fresh);
+  }
+
+  stopPaymentWatch() {
+    if (this.paymentWatchTimer) {
+      clearInterval(this.paymentWatchTimer);
+      this.paymentWatchTimer = null;
+    }
+  }
+}
+
+module.exports = { Session, STAGES, FIELD_GROUPS, FIELD_LABELS, SHIPMENT_TYPES, SHIPMENT_TYPE_LABELS };
