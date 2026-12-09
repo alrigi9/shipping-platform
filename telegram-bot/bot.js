@@ -49,19 +49,35 @@ function carrierButtons(couriers) {
 }
 
 function carrierListText(couriers) {
-  const lines = ['🚚 شركات الشحن المتاحة (مرتبة من الأرخص):', ''];
+  const lines = ['اختر شركة الشحن:', ''];
   for (const c of couriers) {
-    const was = c.regularPriceSar && c.regularPriceSar > c.priceSar
-      ? ` (بدل ${c.regularPriceSar} ريال)`
-      : '';
-    const days = c.days ? ` — ${c.days} ${c.days === 1 ? 'يوم' : 'أيام'} تقريبًا` : '';
-    lines.push(`• ${c.name}: ${c.priceSar} ريال${was}${days}`);
-    if (c.service?.label) lines.push(`  طريقة التسليم: ${c.service.label}`);
-    for (const notice of c.service?.notices || []) lines.push(`  تنبيه: ${notice}`);
-    if (c.service?.warning) lines.push(`  ${c.service.warning}`);
+    const days=Number(c.days);
+    const duration=days>0 && Number.isFinite(days) ? (days===1 ? 'يوم' : days===2 ? 'يومان' : `${days} ${days<=10 ? 'أيام' : 'يومًا'}`) : '';
+    lines.push(`${c.name} — ${c.priceSar} ريال`);
+    const details=[duration,deliveryLabel(c)].filter(Boolean).join(' · ');
+    if (details) lines.push(details);
+    lines.push('');
   }
-  lines.push('', 'اختر الشركة من الأزرار بالأسفل.');
-  return lines.join('\n');
+  return lines.join('\n').trim();
+}
+
+function deliveryLabel(courier) {
+  return ({branch:'تسليم للفرع',pickup:'استلام من عنوانك',locker:'تسليم للخزانة',point:'تسليم لنقطة الشركة',no_pickup:'الاستلام من عنوانك غير متاح',unknown:'طريقة التسليم غير محددة'})[courier.service?.method] || courier.service?.label || '';
+}
+
+function paymentNotice(courier) {
+  const notices=(courier?.service?.notices || []).map(notice=>
+    /استرداد.*بعد طباعة|إلغاء.*بعد طباعة/.test(notice) ? 'لا إلغاء أو استرداد بعد طباعة البوليصة.' : notice.replace(/^بحسب شروط الشركة:\s*/,''));
+  if (courier?.service?.warning && !notices.length) notices.push('راجع شروط الشركة قبل الدفع.');
+  return [...new Set(notices)].join('\n');
+}
+
+function paymentButtons(session) {
+  const buttons=[[{text:'💳 ادفع الآن',url:session.paymentUrl}]];
+  if (session.selectedCourier?.service?.warning || session.selectedCourier?.service?.notices?.length) {
+    buttons.push([{text:'شروط الشركة',callback_data:`terms:${session.selectedCourier.partnerId}`}]);
+  }
+  return {reply_markup:{inline_keyboard:buttons}};
 }
 
 class Bot {
@@ -188,9 +204,7 @@ class Bot {
         return;
       }
       if (session.stage === STAGES.AWAITING_PAYMENT) {
-        await this.send(chatId, `طلبك ${session.orderNumber} بانتظار الدفع. افتح رابط الدفع من الزر:`, {
-          reply_markup: { inline_keyboard: [[{ text: '💳 فتح رابط الدفع', url: session.paymentUrl }]] },
-        });
+        await this.send(chatId, `طلبك ${session.orderNumber} بانتظار الدفع.\n${paymentNotice(session.selectedCourier)}`.trim(), paymentButtons(session));
         return;
       }
       if (session.stage === STAGES.DONE) {
@@ -498,7 +512,7 @@ class Bot {
     }
     session.couriers = couriers;
     session.stage = STAGES.CHOOSING_CARRIER;
-    await this.send(chatId, `${carrierListText(couriers)}\n\nرقم الطلب: ${session.orderNumber}`, carrierButtons(couriers));
+    await this.send(chatId, carrierListText(couriers), carrierButtons(couriers));
   }
 
   async handleCarrierPicked(chatId, session, partnerId, callbackQueryId) {
@@ -539,11 +553,8 @@ class Bot {
     session.paymentUrl = invoice.url;
     session.stage = STAGES.AWAITING_PAYMENT;
     session.paymentPolls = 0;
-    await this.send(chatId, `اخترت ${courier.name} — ${courier.priceSar} ريال.\n\nادفع من الرابط بالأسفل (يفتح صفحة الدفع في المتصفح). الرابط صالح 30 دقيقة.\nرقم الطلب: ${session.orderNumber}`, {
-      reply_markup: {
-        inline_keyboard: [[{ text: `💳 ادفع الآن — ${courier.priceSar} ريال`, url: invoice.url }]],
-      },
-    });
+    const text=[`${courier.name} — ${courier.priceSar} ريال`,deliveryLabel(courier),paymentNotice(courier),'',`رقم الطلب: ${session.orderNumber}`,'رابط الدفع صالح 30 دقيقة.'].filter(line=>line!==undefined).join('\n');
+    await this.send(chatId, text, paymentButtons(session));
     this.startPaymentWatch(chatId, session);
   }
 
@@ -618,6 +629,16 @@ class Bot {
     const [kind, ...rest] = data.split(':');
 
     try {
+      if (kind === 'terms') {
+        const courier=session.selectedCourier;
+        if (!courier || String(courier.partnerId)!==rest[0] || ![STAGES.AWAITING_PAYMENT,STAGES.CHOOSING_CARRIER].includes(session.stage)) {
+          return this.telegram.answerCallbackQuery(query.id,'اختر الشركة أولًا لعرض شروطها.');
+        }
+        await this.telegram.answerCallbackQuery(query.id);
+        const details=[courier.service?.description,...(courier.service?.notices || []),courier.service?.warning].filter(Boolean);
+        await this.send(chatId,`شروط ${courier.name}:\n\n${[...new Set(details)].join('\n\n') || 'لم يرد تنبيه إضافي من الشركة.'}`);
+        return;
+      }
       if (kind === 'pick') return this.locations.handle(chatId,session,query,rest);
       if (['loc','saved','login-address','locations'].includes(kind)) {
         await this.telegram.answerCallbackQuery(query.id);
@@ -693,9 +714,7 @@ class Bot {
     session.paymentUrl = invoice.url;
     session.stage = STAGES.AWAITING_PAYMENT;
     session.paymentPolls = 0;
-    await this.send(chatId, `رابط دفع جديد — ${session.selectedCourier.priceSar} ريال (صالح 30 دقيقة):`, {
-      reply_markup: { inline_keyboard: [[{ text: `💳 ادفع الآن — ${session.selectedCourier.priceSar} ريال`, url: invoice.url }]] },
-    });
+    await this.send(chatId, `رابط دفع جديد — ${session.selectedCourier.priceSar} ريال (صالح 30 دقيقة).\n${paymentNotice(session.selectedCourier)}`.trim(), paymentButtons(session));
     this.startPaymentWatch(chatId, session);
   }
 
