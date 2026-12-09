@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const {STAGES}=require('./session');
 const {sanitizeFields}=require('./agent');
+const {otpErrorMessage}=require('./shipchat');
 const {loadPendingPayments,savePendingPayments}=require('./pendingPayments');
 const {editable}=require('./location-picker');
 const nav=()=>({reply_markup:{inline_keyboard:[[{text:'رجوع',callback_data:'flow:back'},{text:'تعديل',callback_data:'flow:edit'},{text:'الرئيسية',callback_data:'home'}]]}});
@@ -112,20 +113,25 @@ class Experience {
   await client.ensureSession();this.authClients.set(chatId,client);s.historyLogin={phase:'phone'};
   return this.bot.send(chatId,'أرسل جوال حسابك لعرض طلباتك السابقة. سنؤكده برمز SMS؛ لن ننشئ شحنة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
  }
- async loginInput(chatId,s,text){
+ async loginInput(chatId,s,text,{resend=false}={}){
   const auth=s.historyLogin,c=this.authClients.get(chatId);if(!auth||!c)return this.home(chatId);
+  const sending=resend||auth.phase==='phone';
   try{
-   if(auth.phase==='phone'){
+   if(sending){
     const phone=sanitizeFields({senderPhone:text}).senderPhone;if(!phone)return this.bot.send(chatId,'أرسل رقم جوال سعودي صحيح.');
-    const r=await c.sendOtp(phone);auth.phone=phone;
-    if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone){this.bot.clients.set(chatId,c);s.historyLogin=null;return this.orders(chatId,1,true);}
+    if(auth.phase==='phone')auth.phone=phone;
+    const r=await c.sendOtp(phone);
+    if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone){this.bot.clients.set(chatId,c);this.authClients.delete(chatId);s.historyLogin=null;return this.orders(chatId,1,true);}
     if(!r.challengeId)throw new Error('لم يبدأ التحقق.');auth.challengeId=r.challengeId;auth.phase='code';
     return this.bot.send(chatId,'أرسلنا رمز التحقق إلى '+phone+'. اكتب الرمز لعرض الطلبات.',{reply_markup:{inline_keyboard:[[{text:'إعادة إرسال الرمز',callback_data:'account:resend'},{text:'الرئيسية',callback_data:'home'}]]}});
    }
    const code=require('./agent').normalizeDigits(text).replace(/[\s-]/g,'');if(!/^\d{4,8}$/.test(code))return this.bot.send(chatId,'اكتب رمز التحقق المرسل إلى جوالك.');
    const result=await c.verifyOtp(auth.challengeId,code);if(!result.authenticated||sanitizeFields({senderPhone:result.phone}).senderPhone!==auth.phone)throw new Error('لم يتطابق الجوال.');
    this.bot.clients.set(chatId,c);this.authClients.delete(chatId);s.historyLogin=null;return this.orders(chatId,1,true);
-  }catch{return this.bot.send(chatId,'تعذر تأكيد الدخول. راجع الرقم والرمز أو أعد إرسال الرمز. لم ننشئ طلبًا.');}
+  }catch(e){
+   console.warn('[bot] account OTP '+(sending?'send':'verify')+' failed; status='+(Number(e.status)||'transport'));
+   return this.bot.send(chatId,otpErrorMessage(e,sending),{reply_markup:{inline_keyboard:[[{text:sending?'إعادة محاولة الإرسال':'إعادة إرسال الرمز',callback_data:'account:resend'},{text:'الرئيسية',callback_data:'home'}]]}});
+  }
  }
  async pay(j){
   const c=this.bot.delivery.client(j),o=await c.syncOrder(j.orderId);
@@ -164,7 +170,7 @@ class Experience {
   }
  }
  async callback(chatId,s,kind,rest){
-  if(kind==='account'){if(rest[0]==='resend'&&s.historyLogin?.phone){s.historyLogin.phase='phone';return this.loginInput(chatId,s,s.historyLogin.phone);}return this.login(chatId,s);}
+  if(kind==='account'){if(rest[0]==='resend'&&s.historyLogin?.phone){return this.loginInput(chatId,s,s.historyLogin.phone,{resend:true});}return this.login(chatId,s);}
   if(kind==='home'){
    if(rest[0]==='new')return this.bot.handleStart(chatId,s);
    if(rest[0]==='orders')return this.orders(chatId);

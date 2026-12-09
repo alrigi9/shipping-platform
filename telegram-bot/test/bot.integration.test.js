@@ -1050,3 +1050,21 @@ test('history sign-in verifies its own phone without creating an order or overwr
  const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const s=recipientSession(bot,1107);s.fields.recipientName='سارة';let reads=0;shipchat.getOrders=async()=>{reads++;return{orders:[],total:0};};
  await bot.handleUpdate(callback(1107,'account:login'));await bot.handleUpdate(update(1107,'0550000000'));assert.equal(s.historyLogin.phase,'code');assert.equal(reads,0);await bot.handleUpdate(update(1107,'000000'));assert.equal(reads,0);assert.equal(shipchat.lastOrderBody,undefined);await bot.handleUpdate(update(1107,'123456'));assert.equal(s.historyLogin,null);assert.equal(reads,1);assert.equal(s.fields.recipientName,'سارة');assert.equal(s.creatorRole,'recipient');assert.equal(shipchat.lastOrderBody,undefined);
 });
+
+test('sharing a contact at the account SMS limit shows the real send failure without asking for a code',async t=>{
+ const {ShipChatError}=require('../shipchat');const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());let sends=0;
+ shipchat.sendOtp=async()=>{sends++;throw new ShipChatError('وصل هذا الرقم لحد الرسائل اليومي. استخدم الرمز الأخير أو حاول لاحقًا.',429);};
+ await bot.handleUpdate(callback(1201,'account:login'));
+ await bot.handleUpdate({message:{chat:{id:1201,type:'private'},contact:{phone_number:'+966 55 000 0000'}}});
+ const s=bot.sessionFor(1201);assert.equal(s.historyLogin.phase,'phone');assert.equal(s.historyLogin.phone,'0550000000');assert.equal(sends,1);
+ assert.match(telegram.sent.at(-1).text,/3 رسائل.*24 ساعة/);assert.doesNotMatch(telegram.sent.at(-1).text,/راجع.*الرمز|أرسلنا/);
+ assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data,'account:resend');assert.equal(shipchat.lastOrderBody,undefined);
+});
+test('a failed history OTP resend preserves the existing challenge for verification',async t=>{
+ const {ShipChatError}=require('../shipchat');const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());shipchat.getOrders=async()=>({orders:[],total:0});
+ await bot.handleUpdate(callback(1202,'account:login'));await bot.handleUpdate(update(1202,'0550000000'));
+ const s=bot.sessionFor(1202),challenge=s.historyLogin.challengeId;
+ shipchat.sendOtp=async()=>{throw new ShipChatError('انتظر دقيقة قبل طلب رمز جديد.',429);};
+ await bot.handleUpdate(callback(1202,'account:resend'));assert.equal(s.historyLogin.phase,'code');assert.equal(s.historyLogin.challengeId,challenge);assert.match(telegram.sent.at(-1).text,/انتظر دقيقة/);
+ await bot.handleUpdate(update(1202,'123456'));assert.equal(s.historyLogin,null);assert.equal(shipchat.lastOrderBody,undefined);
+});

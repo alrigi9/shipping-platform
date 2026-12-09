@@ -107,3 +107,18 @@ test('label download accepts PDF bytes only, not a successful HTML or pending JS
   const client=new ShipChatClient('http://127.0.0.1:3000',async()=>new Response(body,{status}));if(valid)assert.match((await client.downloadLabel('fixture')).toString(),/^%PDF-/);else await assert.rejects(()=>client.downloadLabel('fixture'),/PDF/);
  }
 });
+
+test('OTP send and verify never automatically repeat a rate-limited request',async()=>{
+ for(const action of ['send','verify']){
+  let calls=0;const client=new ShipChatClient('http://fixture',async()=>{calls++;return jsonResponse(429,{ok:false,error:'وصل هذا الرقم لحد الرسائل اليومي.'});});
+  await assert.rejects(()=>action==='send'?client.sendOtp('0550000000'):client.verifyOtp('challenge','123456'),e=>e.status===429);
+  assert.equal(calls,1);
+ }
+});
+test('OTP feedback exposes customer validation but hides transport/provider details',()=>{
+ const {otpErrorMessage}=require('../shipchat');
+ assert.match(otpErrorMessage(new ShipChatError('وصل هذا الرقم لحد الرسائل اليومي. استخدم الرمز الأخير أو حاول لاحقًا.',429),true),/3 رسائل.*24 ساعة/);
+ assert.equal(otpErrorMessage(new ShipChatError('انتظر دقيقة قبل طلب رمز جديد.',429),true),'انتظر دقيقة قبل طلب رمز جديد.');
+ assert.doesNotMatch(otpErrorMessage(new Error('internal-secret'),true),/internal-secret/);
+ assert.doesNotMatch(otpErrorMessage(new ShipChatError('provider-secret',502),false),/provider-secret/);
+});
