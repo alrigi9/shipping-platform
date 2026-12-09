@@ -40,7 +40,7 @@ in a Telegram Mini App, and delivers the Torod waybill PDF + tracking number in 
   order-creation errors must never be presented as payment received. The per-order worker keeps watching independently of the conversation, with
   persistent upload receipts and retries. “طلباتي” opens the same order card.
 - OTP: the verification message and the wrong-code message both carry
-  a "🔄 إعادة إرسال الرمز" button (server limits: 1/min, 3/day).
+  a "🔄 إعادة إرسال الرمز" button (server limits: 1/min; configurable per-phone rolling 24-hour limit, default 10).
 - Replies during collection are built from the real stored fields,
   never from the model's free-form text; the model only extracts.
 
