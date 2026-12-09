@@ -18,6 +18,7 @@ const {Experience,nav}=require('./experience');
 const { TelegramClient } = require('./telegram');
 const { ShipChatClient, ShipChatError, otpErrorMessage } = require('./shipchat');
 const { Accounts } = require('./accounts');
+const { SharedPhone } = require('./shared-phone');
 const { Catalog } = require('./catalog');
 const { Session, STAGES, FIELD_LABELS, SHIPMENT_TYPE_LABELS } = require('./session');
 const { GeminiAgent, sanitizeFields, normalizeDigits } = require('./agent');
@@ -95,6 +96,7 @@ class Bot {
     this.sessions = new Map(); // chatId -> Session
     this.clients = new Map(); // chatId -> ShipChatClient
     this.accounts = new Accounts(this);
+    this.sharedPhone = new SharedPhone(this);
     this.catalogs = new Map(); // chatId -> Catalog
     this.offset = 0;
     this.running = false;
@@ -206,6 +208,7 @@ class Bot {
       }
       const session = this.sessionFor(chatId);
       session.touch();
+      if(message.contact)this.sharedPhone.remember(message);
 
       if(session.historyLogin&&message.contact?.phone_number)return this.experience.loginInput(chatId,session,message.contact.phone_number);
       if(message.web_app_data?.data)return this.experience.webData(chatId,session,message.web_app_data.data);
@@ -426,6 +429,7 @@ class Bot {
     const step = session.nextStep();
     if (!step) return this.showReview(chatId,session);
     const missing = session.missingFields();
+    if(await this.locations.offerPhone(chatId,session))return;
     if (['city','district','senderCity','senderDistrict'].includes(step.key)) {
       const label = {city:'مدينة المستلم',district:'حي المستلم',senderCity:'مدينة المرسل',senderDistrict:'حي المرسل'}[step.key];
       await this.experience.event(chatId,'address');
@@ -766,6 +770,7 @@ class Bot {
         await this.telegram.answerCallbackQuery(query.id);
         return this.promptRole(chatId,session);
       }
+      if(kind==='phone'){await this.telegram.answerCallbackQuery(query.id);return this.locations.confirmPhone(chatId,session,rest[0],rest[1]);}
       if(kind==='name'){await this.telegram.answerCallbackQuery(query.id);return this.locations.confirmName(chatId,session,rest[0],rest[1]);}
       if (kind === 'terms') {
         const courier=session.selectedCourier;

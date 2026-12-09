@@ -1162,3 +1162,31 @@ test('expired broker authentication rechecks the broker phone, never either ship
  const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1701,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0552222222';await chooseRole(bot,id,'broker');seedDetails(bot,id);s.stage='review';shipchat.authenticated=false;
  await bot.handleUpdate(callback(id,'confirm'));assert.deepEqual(shipchat.otpSent,['0552222222']);assert.equal(shipchat.lastOrderBody,undefined);await bot.handleUpdate(update(id,'123456'));assert.equal(s.stage,'choosing_carrier');assert.equal(s.fields.senderPhone,'0550000000');assert.equal(s.fields.recipientPhone,'0551111111');
 });
+
+test('own shared phone is suggested after /new and restart without granting verification',async t=>{
+ const {bot,telegram,shipchat,pendingPaymentsPath}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1800,s=bot.sessionFor(id);
+ await chooseRole(bot,id,'sender');await bot.handleUpdate({message:{chat:{id,type:'private'},from:{id},contact:{user_id:id,phone_number:'+966550000000',first_name:'Ahmed'}}});
+ assert.equal(s.fields.senderPhone,'0550000000');assert.equal(bot.sharedPhone.get(id),'0550000000');assert.notEqual(shipchat.authenticated,true);
+ await bot.handleUpdate(update(id,'/new'));await chooseRole(bot,id,'sender');await bot.handleUpdate(update(id,'أحمد محمد'));
+ assert.match(telegram.sent.at(-1).text,/جوالك المنتهي بـ 0000/);assert.equal(s.fields.senderPhone,'');const stale=s.phoneSuggestion.token;
+ await bot.handleUpdate(callback(id,`phone:${stale}:use`));assert.equal(s.fields.senderPhone,'0550000000');assert.equal(s.nextStep().key,'senderCity');assert.equal(s.fields.recipientPhone,'');
+ seedDetails(bot,id);s.stage='review';await bot.handleConfirm(id,s);assert.deepEqual(shipchat.otpSent,['0550000000']);assert.equal(shipchat.lastOrderBody,undefined);
+ const restarted=new Bot({telegram,agent:new StubAgent(),shipchatClientFactory:()=>shipchat,pendingPaymentsPath});t.after(()=>restarted.stop());
+ await chooseRole(restarted,id,'recipient');await restarted.handleUpdate(update(id,'أحمد محمد'));const rs=restarted.sessionFor(id);assert.match(telegram.sent.at(-1).text,/جوالك المنتهي بـ 0000/);
+ await restarted.handleUpdate(callback(id,`phone:${stale}:use`));assert.equal(rs.fields.recipientPhone,'');
+ await restarted.handleUpdate(callback(id,`phone:${rs.phoneSuggestion.token}:use`));assert.equal(rs.fields.recipientPhone,'0550000000');assert.equal(rs.fields.senderPhone,'');
+});
+test('verified account phone can be reused without sharing and change-number preserves manual choice',async t=>{
+ const {bot,telegram,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1801,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0551111111';
+ await chooseRole(bot,id,'sender');await bot.handleUpdate(update(id,'أحمد محمد'));assert.match(telegram.sent.at(-1).text,/1111/);const token=s.phoneSuggestion.token;
+ await bot.handleUpdate(callback(id,`phone:${token}:edit`));assert.equal(s.fields.senderPhone,'');assert.equal(s.phoneSuggestion,null);
+ await bot.handleUpdate(update(id,'0552222222'));assert.equal(s.fields.senderPhone,'0552222222');await bot.handleUpdate(callback(id,`phone:${token}:use`));assert.equal(s.fields.senderPhone,'0552222222');
+ assert.equal(shipchat.otpSent.length,0);
+});
+test('another person contact cannot become own-phone suggestion and brokers never fill shipping contacts with own phone',async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1802,s=bot.sessionFor(id);
+ await chooseRole(bot,id,'sender');await bot.handleUpdate({message:{chat:{id,type:'private'},from:{id},contact:{user_id:999,phone_number:'0553333333',first_name:'Other'}}});assert.equal(bot.sharedPhone.get(id),null);
+ await bot.handleUpdate({message:{chat:{id,type:'private'},from:{id},contact:{user_id:id,phone_number:'0552222222'}}});
+ shipchat.authenticated=true;shipchat.authPhone='0552222222';await bot.handleUpdate(update(id,'/new'));await chooseRole(bot,id,'broker');assert.equal(s.brokerPhone,'0552222222');assert.equal(s.phoneSuggestion,null);
+ await bot.handleUpdate(update(id,'أحمد محمد'));assert.equal(s.fields.senderPhone,'');assert.doesNotMatch(telegram.sent.at(-1).text,/جوالك المنتهي/);assert.equal(shipchat.otpSent.length,0);
+});
