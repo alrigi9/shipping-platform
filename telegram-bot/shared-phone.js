@@ -11,6 +11,11 @@ class SharedPhone {
   this.rows=this.rows.filter(r=>String(r.chatId)!==String(chat.id)&&r.expiresAt>Date.now());
   this.rows.push({chatId:chat.id,orderId:'shared-phone',phone,expiresAt:Date.now()+90*86400000});this.save();return true;
  }
+ rememberVerified(chatId,auth){
+  const phone=auth?.authenticated&&sanitizeFields({senderPhone:auth.phone}).senderPhone;if(!phone||this.get(chatId)===phone)return;
+  this.rows=this.rows.filter(r=>String(r.chatId)!==String(chatId)&&r.expiresAt>Date.now());
+  this.rows.push({chatId,orderId:'shared-phone',phone,expiresAt:Date.now()+90*86400000});this.save();
+ }
  get(chatId){return this.rows.find(r=>String(r.chatId)===String(chatId)&&r.expiresAt>Date.now())?.phone||null;}
  forget(chatId){this.rows=this.rows.filter(r=>String(r.chatId)!==String(chatId));this.save();}
  prune(){const before=this.rows.length;this.rows=this.rows.filter(r=>r.expiresAt>Date.now());if(before!==this.rows.length)this.save();}

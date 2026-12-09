@@ -41,7 +41,11 @@ class LocationPicker {
     return this.manualStart(chatId,session);
   }
   async manualStart(chatId,session){
-    const p=session.nameSuggestion,role=session.creatorRole;
+    const p=session.nameSuggestion,role=session.creatorRole,phone=session.phoneSuggestion;
+    if(p&&phone&&p.role===role&&phone.role===role&&role!=='broker'&&session.nextStep()?.key===role+'Contact'&&!session.fields[role==='sender'?'senderName':'recipientName']&&!session.fields[role==='sender'?'senderPhone':'recipientPhone']){
+      const token=randomBytes(6).toString('hex');session.identitySuggestion={token,role,name:p.name,phone:phone.phone};
+      return this.bot.send(chatId,`نستخدم هذه البيانات للشحنة؟\nالاسم: ${p.name}\nالجوال: ينتهي بـ ${phone.phone.slice(-4)}`,{reply_markup:{inline_keyboard:[[{text:'استخدم بياناتي',callback_data:`identity:${token}:use`},{text:'تعديل البيانات',callback_data:`identity:${token}:edit`}],...this.savedButton(session)]}});
+    }
     if(p&&p.role===role&&!session.fields[role==='sender'?'senderName':'recipientName'])return this.bot.send(chatId,`اسمك في تيلجرام: ${p.name}\nنستخدمه في الشحنة؟`,{reply_markup:{inline_keyboard:[[{text:'استخدم هذا الاسم',callback_data:`name:${p.token}:use`},{text:'تعديل الاسم',callback_data:`name:${p.token}:edit`}],...this.savedButton(session)]}});
     return this.bot.send(chatId,`${role==='broker'?'تم التحقق من حساب الوسيط. نبدأ ببيانات المرسل الفعلي':`نبدأ ببياناتك بصفتك ${role==='sender'?'المرسل':'المستلم'}`}. اختر من مستودعاتك وعناوينك المحفوظة، أو أرسل ${role==='broker'?'اسم المرسل وجواله':'اسمك وجوالك'}.\n${role==='broker'?'الطلب والبوليصة يتبعان حسابك أنت.':'إذا احتجنا تحققًا، سيصلك الرمز أنت.'}`,{reply_markup:{keyboard:[[{text:'مستودعاتي وعناويني'}],[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
   }
@@ -52,6 +56,31 @@ class LocationPicker {
     if(action==='use')session.fields[key]=p.name;
     await this.bot.send(chatId,action==='use'?`تم اختيار الاسم: ${p.name}.`:'اكتب الاسم الذي تريده على الشحنة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
     if(action==='use')return this.resume(chatId,session);
+  }
+
+  async confirmIdentity(chatId,session,token,action){
+    const p=session.identitySuggestion,role=session.creatorRole,prefix=role==='sender'?'sender':'recipient';
+    if(!editable(session)||session.pendingChoice||!p||p.token!==token||p.role!==role||role==='broker'||session.nextStep()?.key!==role+'Contact'||session.fields[prefix+'Name']||session.fields[prefix+'Phone']||!['use','edit'].includes(action))return this.bot.send(chatId,'استخدم الخيارات في الخطوة الحالية.');
+    session.identitySuggestion=null;session.nameSuggestion=null;session.phoneSuggestion=null;
+    if(action==='use')return this.bot.handleContact(chatId,session,p.phone,{first_name:p.name});
+    return this.bot.send(chatId,'أرسل الاسم والجوال اللذين تريدهما للشحنة، في رسالة واحدة أو كلًّا على حدة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+  }
+
+  async accountPhonePrompt(chatId,session,purpose,text){
+    const phone=this.bot.sharedPhone.get(chatId);
+    session.accountPhoneSuggestion=phone?{phone,purpose,token:randomBytes(6).toString('hex')}:null;
+    if(!phone)return this.bot.send(chatId,text,{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+    const p=session.accountPhoneSuggestion;
+    return this.bot.send(chatId,`نرسل رمز التحقق إلى جوالك المنتهي بـ ${phone.slice(-4)}؟`,{reply_markup:{inline_keyboard:[[{text:'استخدم رقمي',callback_data:`accountphone:${p.token}:use`},{text:'رقم آخر',callback_data:`accountphone:${p.token}:edit`}]]}});
+  }
+  async confirmAccountPhone(chatId,session,token,action){
+    const p=session.accountPhoneSuggestion;
+    if(!p||p.token!==token||!['use','edit'].includes(action)||(p.purpose==='history'?session.historyLogin?.phase!=='phone':session.stage!==STAGES.ACCOUNT_PHONE||session.verificationPurpose!==p.purpose))return this.bot.send(chatId,'انتهى هذا الاختيار؛ تابع من أحدث رسالة.');
+    session.accountPhoneSuggestion=null;
+    if(action==='edit')return this.bot.send(chatId,'اكتب جوال حسابك، أو شاركه من الزر.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+    if(p.purpose==='history')return this.bot.experience.loginInput(chatId,session,p.phone);
+    if(p.purpose==='broker')return this.bot.brokerPhoneInput(chatId,session,p.phone);
+    return this.phone(chatId,session,p.phone);
   }
 
   async offerPhone(chatId,session){
@@ -217,10 +246,11 @@ class LocationPicker {
     session.pendingChoice=null;
     session.verificationPurpose=`saved:${side}`;
     session.stage=STAGES.ACCOUNT_PHONE;
-    await this.bot.send(chatId,'اكتب جوال حسابك بصيغة 05xxxxxxxx. سنرسل رمز تحقق لعرض عناوينك المحفوظة؛ لن يتم إنشاء طلب بهذه الخطوة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+    return this.accountPhonePrompt(chatId,session,session.verificationPurpose,'اكتب جوال حسابك بصيغة 05xxxxxxxx. سنرسل رمز تحقق لعرض عناوينك المحفوظة؛ لن يتم إنشاء طلب بهذه الخطوة.');
   }
 
   async phone(chatId, session, text) {
+    session.accountPhoneSuggestion=null;
     const phone=sanitizeFields({senderPhone:text}).senderPhone;
     if (!phone) return this.bot.send(chatId,'اكتب رقم جوال سعودي صحيح بصيغة 05xxxxxxxx، أو /cancel للإلغاء.');
     try {
