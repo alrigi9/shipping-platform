@@ -27,15 +27,7 @@
  new MutationObserver(()=>{if(quoteMode)render();}).observe(el('paySection'),{attributes:true,attributeFilter:['class']});
  window.refreshShipmentWorkspace=()=>{quoteMode=false;step=0;render();};
  document.addEventListener('customer-view',event=>{const name=event.detail.name;if(name==='form'&&flow.parentElement!==content)content.append(flow);else if(name!=='form'&&flow.parentElement===content)el('view-checkout').after(flow);document.body.classList.toggle('customer-form-active',name==='form');document.querySelectorAll('#customerNav a').forEach(a=>{if(a.hash===customerRoutes[name])a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});if(name==='form'){quoteMode=!flow.classList.contains('hidden');render();}});
- function toChat(){
-  if(paymentStartPending||paymentSubmitting||chatSubmitting)return;
-  if(state.orderId){openChat();chatLastOrder=state.orderId;chatPhase='checkout';chatTrack();return;}
-  const data=snapshot();if(data.senderName||data.recipientName){chatClear();chatStarted=true;chatStartedAt=Date.now();chatPhase='collect';for(const step of BASE_CHAT_STEPS){const v=data[step.key];if(v!=null&&v!==''&&step.validate(String(v))===true)chatAnswers[step.key]=v;}for(const key of ['senderCityId','senderDistrictId','cityId','districtId'])if(Number(data[key])>0)chatAnswers[key]=Number(data[key]);
-   if(data.senderCityId)chatAnswers.senderShortAddress='';if(data.cityId)chatAnswers.shortAddress='';openChat();chatAdvance();
-  }else openChat();
- }
- el('startWithChat').addEventListener('click',toChat);el('startWithForm').addEventListener('click',()=>{closeChat();render(true);});
- const formLink=document.querySelector('.chat-links a[href="#/new"]');formLink.addEventListener('click',async e=>{e.preventDefault();if(chatSubmitting||paymentStartPending||paymentSubmitting)return;if(chatStarted&&!['checkout','complete'].includes(chatPhase)){try{await window.fillShippingDraft(chatAnswers);window.refreshShipmentWorkspace();}catch(err){el('webError').textContent=err.message;show(el('webError'));}}else showView('form');});
+el('startWithForm').addEventListener('click',()=>{render(true);});
  function nav(){document.querySelectorAll('#customerNav a').forEach(a=>{if(a.hash===(location.hash.split('?')[0]||'#/new'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});}nav();addEventListener('hashchange',nav);
  // Fill missing label associations without changing submitted fields.
  form.querySelectorAll('label:not([for])').forEach((label,i)=>{const input=label.nextElementSibling;if(input?.matches('input,select,textarea')){input.id||='shipmentInput'+i;label.htmlFor=input.id;}});

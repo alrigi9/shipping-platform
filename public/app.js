@@ -1,5 +1,5 @@
 'use strict';
-/* Shipment form -> courier -> payment. Guided chat is optional. */
+/* Shipment form -> courier -> payment. */
 function safeHtml(strings, ...values) {
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   return strings.reduce((out, part, i) => out + part + (i < values.length ? escape(values[i]) : ''), '');
@@ -40,53 +40,7 @@ async function api(path, opts = {}) {
 
 // ---------- customer navigation ----------
 const customerRoutes={form:'#/new',shipments:'#/orders',account:'#/account',team:'#/team',receive:'#/receive',checkout:'#/checkout'};
-const chatPanel=document.getElementById('view-chat'),chatLauncher=document.getElementById('chatLauncher');
-function fitChatPanel(){
-  const viewport=window.visualViewport;
-  chatPanel.classList.toggle('chat-short',(viewport?.height||window.innerHeight)<550);
-  chatPanel.style.setProperty('--chat-viewport-height',(viewport?.height||window.innerHeight)+'px');
-  chatPanel.style.setProperty('--chat-keyboard-offset',Math.max(0,window.innerHeight-(viewport?.height||window.innerHeight)-(viewport?.offsetTop||0))+'px');
-}
-function openChat(){
-  if(document.body.classList.contains('admin-mode'))return;
-  if(window.matchMedia('(max-width:760px)').matches&&!chatPanel.dataset.expansionChosen){chatPanel.classList.add('is-expanded');document.getElementById('chatExpand').setAttribute('aria-pressed','true');document.getElementById('chatExpand').setAttribute('aria-label','تصغير المحادثة');chatPanel.setAttribute('aria-modal','true');}
-  fitChatPanel();show(chatPanel);document.body.classList.add('chat-mode');chatLauncher.setAttribute('aria-expanded','true');
-  document.body.classList.toggle('chat-expanded',chatPanel.classList.contains('is-expanded'));
-  document.getElementById('chatClose').focus({preventScroll:true});
-}
-function closeChat(restoreFocus=true){
-  const wasOpen=!chatPanel.classList.contains('hidden');
-  hide(chatPanel);document.body.classList.remove('chat-mode','chat-expanded');chatLauncher.setAttribute('aria-expanded','false');
-  if(location.hash==='#/chat')history.replaceState(null,'',location.pathname+location.search+'#/');
-  if(wasOpen&&restoreFocus){const trigger=chatLauncher.getClientRects().length?chatLauncher:document.getElementById('startWithChat');trigger?.focus({preventScroll:true});}
-}
-document.getElementById('chatExpand').addEventListener('click',()=>{
-  chatPanel.dataset.expansionChosen='true';
-  const expanded=chatPanel.classList.toggle('is-expanded');
-  const button=document.getElementById('chatExpand');
-  const label=expanded?'تصغير المحادثة':'تكبير المحادثة لملء الشاشة';
-  button.setAttribute('aria-pressed',String(expanded));
-  button.setAttribute('aria-label',label);button.title=label;
-  chatPanel.setAttribute('aria-modal',String(expanded));
-  document.body.classList.toggle('chat-expanded',expanded);
-  fitChatPanel();
-});
-document.addEventListener('keydown',e=>{
-  if(e.key!=='Tab'||!document.body.classList.contains('chat-expanded')||!chatPanel.contains(document.activeElement))return;
-  const controls=[...chatPanel.querySelectorAll('button,a[href],input,select,textarea,[tabindex="0"]')].filter(el=>!el.disabled&&el.getClientRects().length);
-  const first=controls[0],last=controls.at(-1);
-  if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}
-  else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}
-});
-document.getElementById('chatClose').addEventListener('click',()=>closeChat());
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!chatPanel.classList.contains('hidden')){e.preventDefault();closeChat();}});
-document.addEventListener('pointerdown',e=>{if(!chatPanel.classList.contains('hidden')&&!chatPanel.contains(e.target)&&!chatLauncher.contains(e.target))closeChat(false);});
-window.addEventListener('resize',fitChatPanel);
-window.visualViewport?.addEventListener('resize',fitChatPanel);
-window.visualViewport?.addEventListener('scroll',fitChatPanel);
 function showView(name,{navigate=true,load=true}={}) {
-  if(name==='chat')return openChat();
-  closeChat(false);
   if(!customerRoutes[name])name='form';
   for(const [id,view] of [['customerLogin','account'],['customerOrdersLink','shipments']]){const link=document.getElementById(id);if(name===view)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');}
   for(const v of Object.keys(customerRoutes))document.getElementById('view-'+v).classList.toggle('hidden',v!==name);
@@ -102,7 +56,6 @@ function showView(name,{navigate=true,load=true}={}) {
   document.dispatchEvent(new CustomEvent('customer-view',{detail:{name}}));
   window.scrollTo(0,0);
 }
-document.getElementById('chatLauncher').addEventListener('click',()=>showView('chat'));
 document.querySelectorAll('[data-form]').forEach(b=>b.addEventListener('click',()=>showView('form')));
 
 // ---------- shared order state ----------
@@ -137,14 +90,6 @@ function trackCheckout(step,details={},orderId=state.orderId){
 }
 function saveFlow() { sessionStorage.setItem('shippingFlow', JSON.stringify(state)); }
 
-// Disable courier/payment buttons left in the chat history. They stay
-// visible, but after a shipment ends (or a new one starts) they must not
-// be tappable — otherwise an old button could pay/ship with a stale
-// courier choice. Chips ("أبغى شحنة جديدة") live in #chatChips, outside
-// #chatBox, so they stay enabled.
-function disableStaleChatButtons() {
-  document.querySelectorAll('#chatBox button').forEach((b) => { b.disabled = true; });
-}
 function clearFormPayment() {
   document.querySelectorAll('#paySection a').forEach(link=>link.remove());
   clearCardPayment();
@@ -165,7 +110,6 @@ function resetSelection() {
   state.paymentKind = null; state.renew = null;
   state.gateway = 'moyasar';
   sessionStorage.removeItem('shippingFlow');
-  disableStaleChatButtons();
   hide(document.getElementById('flowCard'));
   hide(document.getElementById('paySection'));
   clearFormPayment();
@@ -187,9 +131,8 @@ function applePayAvailable() {
 }
 
 // ---------- step 1: create order ----------
-// inChat=true renders couriers/payment/waybill inside the chat;
-// inChat=false uses the shared flowCard (form flow).
-async function createOrderAndShowCouriers(order, errorEl, inChat) {
+// Renders couriers/payment/waybill in the shared flowCard (form flow).
+async function createOrderAndShowCouriers(order, errorEl) {
   // Fresh shipment: never carry the previous courier/payment into a new
   // order — the customer must always pick from the fresh courier list.
   resetSelection();
@@ -207,12 +150,10 @@ async function createOrderAndShowCouriers(order, errorEl, inChat) {
     const list = await api('/api/couriers', { method: 'POST', body: JSON.stringify({ orderId: res.orderId, payment: order.payment }) });
     state.couriers = list.couriers;if(list.couriers.length)window.shipAnalytics?.stage(2);
     if (!state.couriers.length) throw new Error('لا توجد شركات شحن متاحة لهذا الطلب حالياً — جرّب مرة ثانية.');
-    if (inChat) chatShowCouriers();
-    else { renderCouriers(); show(document.getElementById('flowCard')); document.getElementById('flowCard').scrollIntoView({ behavior: 'smooth' }); }
+    renderCouriers(); show(document.getElementById('flowCard')); document.getElementById('flowCard').scrollIntoView({ behavior: 'smooth' });
   } catch (e) {
     trackCheckout('checkout_error',{phase:'quotes'});
     showError(errorEl, e.message);
-    if (inChat) chatMsg('صار خطأ: ' + e.message, 'bot');
   }
 }
 
@@ -264,23 +205,22 @@ function servicePanel(courier) {
 }
 
 let courierRefreshPending=false;
-async function refreshCourierOptions(inChat=false) {
+async function refreshCourierOptions() {
   if(courierRefreshPending||paymentStartPending||paymentSubmitting||!state.orderId)return;
-  const orderId=state.orderId,previousCouriers=state.couriers,err=document.getElementById(inChat?'chatError':'flowError');
+  const orderId=state.orderId,err=document.getElementById('flowError');
   courierRefreshPending=true;hideError(err);
   const buttons=[...document.querySelectorAll('.refresh-couriers')];buttons.forEach(b=>{b.disabled=true;b.setAttribute('aria-busy','true');});
   try {
     const list=await api('/api/couriers',{method:'POST',body:JSON.stringify({orderId})});
     if(state.orderId!==orderId)return;
     clearCardPayment();state.selected=null;state.couriers=list.couriers;
-    chatBox.querySelectorAll('.chat-payment-actions').forEach(node=>node.remove());
     hide(document.getElementById('paySection'));
-    renderCouriers();if(inChat)chatShowCouriers();
+    renderCouriers();
     if(!state.couriers.length)throw new Error('لا توجد شركات متاحة لهذا المسار ونوع الشحنة حاليًا.');
-  }catch(e){if(state.orderId===orderId){trackCheckout('checkout_error',{phase:'quotes'},orderId);showError(err,e.message);if(inChat)chatMsg(e.message,'bot');}}
-  finally{courierRefreshPending=false;buttons.forEach(b=>{b.disabled=!!b.closest('#chatBox')&&(state.orderId!==orderId||state.couriers!==previousCouriers);b.removeAttribute('aria-busy');});}
+  }catch(e){if(state.orderId===orderId){trackCheckout('checkout_error',{phase:'quotes'},orderId);showError(err,e.message);}}
+  finally{courierRefreshPending=false;buttons.forEach(b=>{b.disabled=false;b.removeAttribute('aria-busy');});}
 }
-document.getElementById('refreshCouriers').addEventListener('click',()=>refreshCourierOptions(false));
+document.getElementById('refreshCouriers').addEventListener('click',()=>refreshCourierOptions());
 
 function renderCouriers() {
   trackCheckout('quotes_viewed');
@@ -337,38 +277,6 @@ function renderCouriers() {
   hide(document.getElementById('paySection'));
 }
 
-// ---------- step 2b: courier list INSIDE the chat ----------
-function chatShowCouriers() {
-  chatBox.querySelectorAll('.courier-btn,.refresh-couriers').forEach(button=>button.disabled=true);
-  trackCheckout('quotes_viewed');
-  const courierOrderId=state.orderId,courierOptions=state.couriers;
-  chatMsg('تمام، هذه شركات الشحن المتاحة — مرتبة من الأرخص للأغلى. اضغط على الشركة اللي تبيها:', 'bot');
-  const bubble = chatBubble();
-  const wrap = document.createElement('div');
-  state.couriers.forEach((c) => {
-    const b = document.createElement('button');
-    b.className = 'courier-btn';b.disabled=c.available===false;
-    b.innerHTML = safeHtml`<strong>${c.name}</strong><span class="price">${c.priceSar} ريال</span><br><span class="small">${deliveryEstimate(c)}</span>`;
-    appendServiceSummary(b,c);appendWeightPrice(b,c,true);
-    const sale = saleInfo(c);
-    if (sale) b.querySelector('.price').prepend(...saleBadgeNodes(sale));
-    if(c.available===false){const note=document.createElement('span');note.className='courier-unavailable';note.textContent='غير متاحة مؤقتًا';b.append(note);}
-    b.addEventListener('click', () => {
-      if(courierRefreshPending||paymentStartPending||paymentSubmitting||state.orderId!==courierOrderId||state.couriers!==courierOptions)return;
-      clearCardPayment();
-      state.selected = c;saveFlow();trackCheckout('courier_selected',{courierId:c.partnerId});window.shipAnalytics?.stage(3);
-      wrap.querySelectorAll('.courier-btn').forEach((x) => x.classList.remove('selected'));
-      b.classList.add('selected');
-      chatMsg(`اخترت شركة ${c.name} — ${c.priceSar} ريال.`, 'user');
-      chatShowPayment();
-    });
-    wrap.appendChild(b);
-  });
-  bubble.appendChild(wrap);
-  const refresh=document.createElement('button');refresh.type='button';refresh.className='secondary refresh-couriers';refresh.textContent='تحديث شركات الشحن';
-  refresh.addEventListener('click',()=>{if(state.orderId===courierOrderId&&state.couriers===courierOptions)refreshCourierOptions(true);});bubble.append(refresh);
-}
-
 function applyApplePayState(btn, noteEl) {
   if (!btn) return;
   const ok = applePayAvailable();
@@ -376,43 +284,6 @@ function applyApplePayState(btn, noteEl) {
   if (noteEl) noteEl.classList.toggle('hidden', ok);
 }
 
-// ---------- step 3: payment INSIDE the chat ----------
-// Buttons are built with createElement/textContent — never innerHTML — so
-// no user-supplied string can reach the DOM as markup here.
-function chatShowPayment() {
-  chatBox.querySelectorAll('.chat-payment-actions').forEach(node=>node.remove());
-  const paymentOrderId=state.orderId;
-  chatMsg('الآن الدفع — الدفع مسبق فقط. اختر طريقة الدفع:', 'bot');
-  const bubble = chatBubble();
-  bubble.classList.add('chat-payment-actions');
-  bubble.append(servicePanel(state.selected));
-  const apayOk = applePayAvailable();
-  const payBtn = (cls, label, disabled) => {
-    const b = document.createElement('button');
-    b.className = cls; b.textContent = label; b.disabled = !!disabled;
-    bubble.appendChild(b);
-    return b;
-  };
-  const note = (text) => {
-    const d = document.createElement('div');
-    d.className = 'pay-note'; d.textContent = text;
-    bubble.appendChild(d);
-  };
-  const appleBtn = payBtn('apay-btn', ' Pay — ادفع عبر Apple Pay', !apayOk);
-  if (!apayOk) note('Apple Pay غير متوفر على هذا الجهاز/المتصفح — استخدم البطاقة بالأسفل.');
-  const cardBtn = payBtn('pay-card-btn', 'ادفع بالبطاقة — مدى / فيزا / ماستركارد', false);
-  note('الدفع يتم هنا داخل الموقع عبر ميسر — بيانات بطاقتك لا تصل إلى خوادمنا. Apple Pay يفتح نافذة الدفع مباشرة على أجهزة آبل المدعومة. بعد تأكيد الدفع تُصدر البوليصة فورًا.');
-  const verifyBtn = payBtn('primary hidden', 'تحقق من الدفع والشحن وإصدار البوليصة', false);
-  appleBtn.addEventListener('click', async () => {
-    if(state.orderId!==paymentOrderId)return;
-    await startPayment('moyasar', 'chat', verifyBtn, true);
-  });
-  cardBtn.addEventListener('click', async () => {
-    if(state.orderId!==paymentOrderId)return;
-    await startPayment('moyasar', 'chat', verifyBtn, false);
-  });
-  verifyBtn.addEventListener('click', () => {if(state.orderId===paymentOrderId)verifyAndShip('chat');});
-}
 
 // ---------- embedded Moyasar payment form (in-site, no hosted redirect) ----------
 // Moyasar.js is self-hosted (public/moyasar/) and loaded lazily, only
@@ -444,7 +315,7 @@ function clearCardPayment() {
 }
 
 // Both methods use the same server-approved intent and settlement checks.
-function paymentCallbacks(orderId, selected, context, verifyBtn, container) {
+function paymentCallbacks(orderId, selected, container) {
   const isCurrent = () => state.orderId === orderId && state.selected === selected;
   const approvedIntent = r => {
     if (!isCurrent()) return false;
@@ -454,15 +325,14 @@ function paymentCallbacks(orderId, selected, context, verifyBtn, container) {
     state.renew = null; saveFlow();
     return { payment_intent: { id: r.intentId, client_secret: r.clientSecret } };
   };
-  const showVerify = () => { if (context === 'chat') show(verifyBtn); else show(document.getElementById('shipBtn')); };
+  const showVerify = () => show(document.getElementById('shipBtn'));
   const failPayment = (message) => {
     trackCheckout('checkout_error',{phase:'payment'},orderId);
-    showError(context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError'), message);
-    if (context === 'chat') chatMsg('تعذر إتمام الدفع: ' + message, 'bot');
+    showError(document.getElementById('flowError'), message);
   };
   return {
     on_initiating: async () => {
-      // A stale form (an older bubble) must never pay for a newer order.
+      // A stale form (an older render) must never pay for a newer order.
       if (state.orderId !== orderId || state.selected !== selected) return false;
       const body = { orderId, courierPartnerId: selected.partnerId };
       if (state.renew) { body.renew = true; body.previousPaymentId = state.renew.previousPaymentId; }
@@ -471,8 +341,8 @@ function paymentCallbacks(orderId, selected, context, verifyBtn, container) {
         r = await api('/api/payments/moyasar/intent', { method: 'POST', body: JSON.stringify(body) });
       } catch (e) { failPayment(e.message); return false; }
       if (!isCurrent()) return false;
-      if (r.alreadyShipped) { if (context === 'chat') chatWaybill(r.result); else { showOk('البوليصة صدرت مسبقًا.'); appendWaybillLinks(document.getElementById('flowOk'), r.result); } return false; }
-      if (r.alreadyPaid) { state.paymentId = r.paymentId; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow(); await verifyAndShip(context); return false; }
+      if (r.alreadyShipped) { showOk('البوليصة صدرت مسبقًا.'); appendWaybillLinks(document.getElementById('flowOk'), r.result); return false; }
+      if (r.alreadyPaid) { state.paymentId = r.paymentId; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow(); await verifyAndShip(); return false; }
       if (r.resumeInvoice) {
         // A payable legacy invoice keeps its own hosted link; the
         // embedded form cannot resume it.
@@ -512,7 +382,7 @@ function paymentCallbacks(orderId, selected, context, verifyBtn, container) {
       }
       if (!isCurrent()) return;
       state.paymentId = payment.id; state.paymentKind = 'intent'; state.gateway = 'moyasar'; saveFlow();
-      if (payment.status === 'paid') { await verifyAndShip(context); showVerify(); return; }
+      if (payment.status === 'paid') { await verifyAndShip(); showVerify(); return; }
       // initiated: the form redirects to the bank's 3DS page itself;
       // the verify button stays as a fallback after the return.
       showVerify();
@@ -521,7 +391,7 @@ function paymentCallbacks(orderId, selected, context, verifyBtn, container) {
 }
 
 // Card rendering is a singleton; repeating the outer button reuses it.
-async function renderEmbeddedPayment(container, context, verifyBtn) {
+async function renderEmbeddedPayment(container) {
   const orderId = state.orderId, selected = state.selected;
   const config = await api('/api/payments/moyasar/config');
   if (state.orderId !== orderId || state.selected !== selected) return;
@@ -533,8 +403,8 @@ async function renderEmbeddedPayment(container, context, verifyBtn) {
   formEl.className = 'mysr-form';
   host.appendChild(formEl);
   container.appendChild(host);
-  activeCardForm = { host, orderId, selected, context };
-  const callbacks = paymentCallbacks(orderId, selected, context, verifyBtn, container);
+  activeCardForm = { host, orderId, selected };
+  const callbacks = paymentCallbacks(orderId, selected, container);
   try {
     window.Moyasar.init({
       element: '#' + formEl.id,
@@ -553,7 +423,7 @@ async function renderEmbeddedPayment(container, context, verifyBtn) {
           return approved;
         } catch (error) {
           paymentSubmitting = false;
-          showError(document.getElementById(context === 'chat' ? 'chatError' : 'flowError'), error.message);
+          showError(document.getElementById('flowError'), error.message);
           return false;
         }
       },
@@ -567,21 +437,21 @@ async function renderEmbeddedPayment(container, context, verifyBtn) {
 }
 
 // Native Apple Pay starts synchronously, before loading config or an intent.
-async function startPayment(gateway, context, verifyBtn, viaApplePay) {
+async function startPayment(gateway, viaApplePay) {
   if(courierRefreshPending||paymentStartPending||paymentSubmitting)return;
-  const err = context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError');
+  const err = document.getElementById('flowError');
   hideError(err);
   if(!state.orderId||!state.selected){showError(err,'اختر شركة الشحن أولًا.');return;}
   const orderId=state.orderId,selected=state.selected;
   trackCheckout('payment_clicked',{courierId:selected.partnerId,method:viaApplePay?'applepay':'card'},orderId);
   window.shipAnalytics?.stage(4);window.shipAnalytics?.order(orderId);
-  if (!viaApplePay && activeCardForm?.host.isConnected && activeCardForm.orderId === orderId && activeCardForm.selected === selected && activeCardForm.context === context) {
+  if (!viaApplePay && activeCardForm?.host.isConnected && activeCardForm.orderId === orderId && activeCardForm.selected === selected) {
     activeCardForm.host.scrollIntoView({ block: 'center', behavior: 'smooth' });
     activeCardForm.host.querySelector('input')?.focus({ preventScroll: true });
     return;
   }
   paymentStartPending=true;
-  const controls=[...document.querySelectorAll('.apay-btn,.pay-card-btn,.courier-btn,.refresh-couriers')].map(button=>({button,disabled:button.disabled}));
+  const controls=[...document.querySelectorAll('.apay-btn,.pay-card-btn,.refresh-couriers')].map(button=>({button,disabled:button.disabled}));
   const couriers=[...document.querySelectorAll('.courier')].map(element=>({element,disabled:element.getAttribute('aria-disabled')}));
   controls.forEach(({button})=>{button.disabled=true;button.setAttribute('aria-busy','true');});
   couriers.forEach(({element})=>element.setAttribute('aria-disabled','true'));
@@ -589,8 +459,8 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
     if (viaApplePay) {
       if (!applePayAvailable()) throw new Error('Apple Pay غير متوفر على هذا الجهاز — استخدم البطاقة.');
       clearCardPayment();
-      const container = context === 'chat' ? verifyBtn.parentElement : document.getElementById('paySection');
-      const callbacks = paymentCallbacks(orderId, selected, context, verifyBtn, container);
+      const container = document.getElementById('paySection');
+      const callbacks = paymentCallbacks(orderId, selected, container);
       await openApplePay({
         amount: Math.round(selected.priceSar * 100),
         loadConfig: () => api('/api/payments/moyasar/config'),
@@ -600,35 +470,34 @@ async function startPayment(gateway, context, verifyBtn, viaApplePay) {
     } else {
       await loadMoyasarForm();
       if(state.orderId!==orderId || state.selected!==selected)return;
-      const container = context === 'chat' ? verifyBtn.parentElement : document.getElementById('paySection');
-      await renderEmbeddedPayment(container, context, verifyBtn);
+      const container = document.getElementById('paySection');
+      await renderEmbeddedPayment(container);
       if(state.orderId===orderId&&activeCardForm?.host.isConnected)trackCheckout('card_ready',{courierId:selected.partnerId,method:'card'},orderId);
       if (state.orderId !== orderId || state.selected !== selected) return;
-      if (context !== 'chat') showOk('أكمل الدفع بالبطاقة في النموذج بالأسفل.');
+      showOk('أكمل الدفع بالبطاقة في النموذج بالأسفل.');
     }
   } catch (e) {
     if(state.orderId===orderId){
       trackCheckout('checkout_error',{phase:'payment'},orderId);
       showError(err, e.message);
-      if (context === 'chat') chatMsg('صار خطأ في الدفع: ' + e.message, 'bot');
     }
   } finally {
     paymentStartPending=false;
     controls.forEach(({button,disabled})=>{
       if(!button.isConnected)return;
       button.removeAttribute('aria-busy');
-      button.disabled=disabled||(state.orderId!==orderId&&!!button.closest('#chatBox'));
+      button.disabled=disabled;
     });
     couriers.forEach(({element,disabled})=>{if(element.isConnected)element.setAttribute('aria-disabled',disabled);});
   }
 }
 
-// Form-flow payment buttons (same shared logic as the chat).
+// Form-flow payment buttons.
 document.getElementById('flowApayBtn').addEventListener('click', async () => {
-  await startPayment('moyasar', 'form', null, true);
+  await startPayment('moyasar', true);
 });
 document.getElementById('flowCardBtn').addEventListener('click', async () => {
-  await startPayment('moyasar', 'form', null, false);
+  await startPayment('moyasar', false);
 });
 
 function showOk(msg) {
@@ -637,8 +506,8 @@ function showOk(msg) {
 }
 
 // ---------- step 4: verify payment, ship & waybill ----------
-async function verifyAndShip(context) {
-  const err = context === 'chat' ? document.getElementById('chatError') : document.getElementById('flowError');
+async function verifyAndShip() {
+  const err = document.getElementById('flowError');
   hideError(err);
   try {
     // Intent flow: make sure the payment is linked before shipping.
@@ -658,19 +527,13 @@ async function verifyAndShip(context) {
       city: o.city, district: o.district, address: o.address,
       itemDescription: o.itemDescription, orderTotal: o.orderTotal, weightKg: o.weightKg,
     }) });
-    if (context === 'chat') {
-      chatWaybill(r);
-    } else {
-      showOk(`تم إصدار البوليصة بنجاح!\nرقم الطلب: ${r.orderNumber || state.orderNumber || state.orderId}\nرقم التتبع: ${r.trackingId}\nشركة الشحن: ${state.selected.name}\nالسعر: ${r.priceSar} ريال\nالحالة: ${r.status}`);
-      const ok = document.getElementById('flowOk');
-      appendWaybillLinks(ok, r);
-    }
-    disableStaleChatButtons();
+    showOk(`تم إصدار البوليصة بنجاح!\nرقم الطلب: ${r.orderNumber || state.orderNumber || state.orderId}\nرقم التتبع: ${r.trackingId}\nشركة الشحن: ${state.selected.name}\nالسعر: ${r.priceSar} ريال\nالحالة: ${r.status}`);
+    const ok = document.getElementById('flowOk');
+    appendWaybillLinks(ok, r);
     sessionStorage.removeItem('shippingFlow');
     loadShipments();
   } catch (e) {
     showError(err, e.message);
-    if (context === 'chat') chatMsg('تعذر إصدار البوليصة: ' + e.message, 'bot');
   }
 }
 
@@ -690,27 +553,7 @@ function appendWaybillLinks(container, r) {
   }
 }
 
-// Waybill INSIDE the chat, with a "عرض البوليصة" button.
-function chatWaybill(r) {
-  chatMsg('تم الدفع بنجاح، وصدرت بوليصتك!', 'bot');
-  const bubble = chatBubble();
-  const card = document.createElement('div');
-  card.className = 'waybill-card';
-  card.innerHTML = safeHtml`
-    <strong>البوليصة جاهزة</strong><br>
-    رقم الطلب: ${r.orderNumber || state.orderNumber || state.orderId}<br>
-    رقم التتبع: <strong>${r.trackingId}</strong><br>
-    شركة الشحن: ${state.selected.name}<br>
-    السعر: ${r.priceSar} ريال<br>
-    الحالة: ${r.status || ''}`;
-  appendWaybillLinks(card,r);
-  bubble.appendChild(card);
-  chatShipmentCompleted(state.orderId);
-}
-
-document.getElementById('shipBtn').addEventListener('click', () => verifyAndShip('form'));
-
-// The conversation engine is in shipping-chat.js.
+document.getElementById('shipBtn').addEventListener('click', () => verifyAndShip());
 
 // Saudi phone input: editable national number, fixed country prefix.
 function nationalMobile(value) {
@@ -734,8 +577,6 @@ boxCountInput.addEventListener('input',()=>{
   boxCountInput.setAttribute('aria-invalid',String(!valid));
   const error=document.getElementById('boxCountError');error.textContent=message;error.classList.toggle('hidden',valid);
 });
-
-// Chat accepts correction/help commands even while asking for a phone number.
 
 const citySearches=[];
 function normalizeCityName(value){return String(value).normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').toLowerCase().trim();}
@@ -1047,7 +888,7 @@ document.getElementById('webForm').addEventListener('submit', async (e) => {
   // New shipment: never reuse the previous courier/payment choice.
   resetSelection();
   // Keep the same request key when a network retry submits unchanged details.
-  try { if(window.reviewShipment&&!await window.reviewShipment(order))return;await createOrderAndShowCouriers(order, document.getElementById('webError'), false);if(state.orderId)sessionStorage.removeItem('shippingFormDraft'); } finally { submit.disabled = false; }
+  try { if(window.reviewShipment&&!await window.reviewShipment(order))return;await createOrderAndShowCouriers(order, document.getElementById('webError'));if(state.orderId)sessionStorage.removeItem('shippingFormDraft'); } finally { submit.disabled = false; }
 });
 
 // ---------- shipments list ----------
@@ -1071,13 +912,12 @@ function route() {
   document.body.classList.toggle('admin-mode', isAdmin);
   document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
   if (isAdmin) {
-    closeChat(false);
     Object.keys(customerRoutes).forEach((v) => document.getElementById('view-' + v).classList.add('hidden'));
     hide(document.getElementById('flowCard'));
     initAdmin();
   } else {
-    // The form is the entry screen. Chat opens only through its launcher,
-    // including when an old shared link still contains #/chat.
+    // The form is the entry screen; old shared links that still contain
+    // #/chat land on the form too (the in-site chat is retired).
     const target = hashRoute.startsWith('#/receive/') ? 'receive'
       : Object.keys(customerRoutes).find(v => customerRoutes[v] === hashRoute) || 'form';
     showView(target, { navigate: false });

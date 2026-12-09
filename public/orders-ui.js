@@ -72,20 +72,26 @@ function renderOrderHistory(parent,events){
   const footer=document.createElement('div');footer.className='order-history-footer';const count=document.createElement('span');count.className='small';count.setAttribute('role','status');const more=document.createElement('button');more.type='button';more.className='secondary';more.addEventListener('click',addPage);footer.append(count,more);section.append(footer);addPage();
 }
 function adoptOrder(order){Object.assign(state,{orderId:order.id,orderNumber:order.orderNumber,order:order.order,selected:order.selected,paymentId:order.paymentId||order.invoiceId,gateway:'moyasar'});saveFlow();}
-// Pay / retry from the orders page: open the chat payment step with the
+// Pay / retry from the orders page: open the form payment step with the
 // embedded form — no hosted invoice page, no new tab. Renew info rides
 // in state.renew and is consumed by on_initiating.
 async function customerPay(order,renew=false,sameTab=false){
   if(paymentStartPending||paymentSubmitting)throw new Error('انتظر انتهاء عملية الدفع الحالية.');
   resetFlow();
   adoptOrder(order);
-  chatAdoptOrder(order);
   const current=(order.lifecycle?.invoices||[]).find(i=>i.invoice_id===(order.lifecycle?.invoiceId||order.paymentId));
   state.paymentKind=current?.kind==='invoice'?'invoice':'intent';
   if(renew)state.renew={renew:true,previousPaymentId:order.lifecycle?.invoiceId||order.paymentId};
   saveFlow();
-  showView('chat');
-  chatShowPayment();
+  showView('form');
+  // Present the adopted order's courier + payment step in the form flow,
+  // exactly as if its courier card had just been picked.
+  document.getElementById('flowServiceDetails').replaceChildren(servicePanel(state.selected));
+  show(document.getElementById('flowCard'));
+  show(document.getElementById('paySection'));
+  document.getElementById('shipBtn').classList.add('hidden');
+  applyApplePayState(document.getElementById('flowApayBtn'),document.getElementById('flowApayNote'));
+  document.getElementById('flowCard').scrollIntoView({behavior:'smooth'});
 }
 function orderCard(order,isAdmin=false){
   const info=isAdmin?order:order.lifecycle,d=order.order||{},card=document.createElement('details');card.className='order-card'+(isAdmin?' admin-order-card':'');card.dataset.orderId=order.id;

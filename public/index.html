@@ -63,34 +63,16 @@
   .courier.selected { border-color: var(--pine); background: var(--mist); }
   .courier .price { font-weight: 700; font-size: 19px; color: var(--pine); font-variant-numeric:tabular-nums; }
 
-  /* Optional guided conversation. */
-  .chat { background: var(--chat-bg); border-radius: var(--radius); padding: 12px; min-height: 200px; }
-  .msg { max-width: 88%; padding: 10px 12px; border-radius: 14px; margin: 8px 0; font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
-  .msg.bot { background: var(--card); border:1px solid var(--line); margin-inline-end: auto; }
-  .msg.user { background: #D8EFE2; color:var(--ink); margin-inline-start: auto; }
-  .msg.bot a { color: var(--pine); }
-  .chat-input { display: flex; gap: 8px; margin-top: 10px; }
-  .chat-input input { flex: 1; }
-  .chat-input button { padding: 11px 18px; background: var(--pine); color: #fff; border: none; border-radius: 10px; cursor: pointer; min-height:44px; font-weight:600; }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-  .chip { background: var(--card); border: 1px solid var(--pine); color: var(--pine); border-radius: 999px; padding: 10px 16px; cursor: pointer; font-size: 14px; font-weight:600; min-height:44px; }
-  .chip.primary-chip { background: var(--pine); color: #fff; font-weight: 700; }
   .view-link { background: none; border: none; color: var(--pine); text-decoration: underline; cursor: pointer; font-size: 13px; padding: 6px 0; min-height:44px; }
-  /* courier buttons inside the chat */
-  .courier-btn { display: block; width: 100%; text-align: right; background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px; margin-top: 8px; cursor: pointer; font-size: 15px; line-height: 1.5; }
-  .courier-btn .price { font-weight: 700; color: var(--pine); float: left; font-size:17px; font-variant-numeric:tabular-nums; }
-  .courier-btn.selected { border-color: var(--pine); background: var(--mist); }
   /* Apple Pay button (black, prominent) */
   .apay-btn { background: #000; color: #fff; border: none; border-radius: 10px; padding: 14px; width: 100%; font-size: 18px; font-weight: bold; cursor: pointer; margin-top: 8px; }
   .apay-btn:disabled { opacity: .35; cursor: default; }
   .pay-card-btn { background: var(--pine); color: #fff; border: none; border-radius: 12px; padding: 13px; width: 100%; font-size: 16px; font-weight:600; cursor: pointer; margin-top: 8px; min-height:48px; }
   .pay-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
-  .waybill-card { background: var(--ok-bg); border: 1px solid #B7DFC2; border-radius: 12px; padding: 12px; margin-top: 8px; font-size: 15px; line-height: 1.7; }
-  .waybill-card a { color: var(--pine); font-weight: bold; }
   .ship { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px; margin-top: 8px; font-size: 14px; }
   .ship a { color: var(--pine); }
   .hidden { display: none !important; }
-  html.payment-return #view-form,html.payment-return #view-shipments,html.payment-return #flowCard,html.payment-return #chatLauncher { display:none !important; }
+  html.payment-return #view-form,html.payment-return #view-shipments,html.payment-return #flowCard,html.payment-return #telegramCta { display:none !important; }
   html.payment-return #paymentReturn { display:block !important; }
   .payment-return-card { text-align:center; padding:32px 20px; }
   .payment-return-card h2 { margin-top:0; }
@@ -211,63 +193,13 @@
   .courier-setting .saved-rule { padding:10px; border-radius:8px; background:var(--chat-bg); overflow-wrap:anywhere; }
   .courier-setting .courier-save { width:100%; margin-top:8px; }
   @media(max-width:760px) { .courier-settings-grid { grid-template-columns:1fr; } .courier-setting .courier-fields { grid-template-columns:1fr; gap:0; } }
-  .chat-launcher { position:fixed; left:max(18px,env(safe-area-inset-left)); bottom:calc(18px + env(safe-area-inset-bottom)); width:56px; height:56px; display:grid; place-items:center; border:2px solid #fff; border-radius:50%; background:var(--pine); color:#fff; box-shadow:0 4px 16px rgba(16,24,21,.28); cursor:pointer; z-index:20; }
-  .chat-launcher:hover { background:var(--pine-deep); }
-  .chat-launcher svg { width:27px; height:27px; }
-  body.admin-mode .chat-launcher, body.chat-mode .chat-launcher { display:none; }
-  /* Optional chat stays above the current form, with an always-visible close button. */
-  .chat-panel { position:fixed; z-index:30; left:max(12px,env(safe-area-inset-left)); bottom:calc(var(--chat-keyboard-offset,0px) + max(12px,env(safe-area-inset-bottom))); width:min(370px,calc(100vw - 24px)); height:480px; max-height:calc(var(--chat-viewport-height,100dvh) - 24px); border:1px solid var(--line-strong); border-radius:18px; background:var(--paper); box-shadow:0 12px 40px rgba(16,24,21,.28); overflow:hidden; }
-  .chat-window { height:100%; max-width:720px; width:100%; margin-inline:auto; display:flex; flex-direction:column; padding:0 12px 8px; }
-  .chat-topbar { display:flex; align-items:center; justify-content:space-between; flex-shrink:0; gap:8px; margin:0 -12px; padding:8px 12px; background:var(--pine-deep); border-bottom:1px solid var(--pine-deep); }
-  .chat-topbar h2 { font-size:17px; margin:0; color:#fff; }
-  .chat-brand { display:inline-flex; align-items:center; gap:10px; min-width:0; }
-  .chat-brand-mark { display:grid; place-items:center; width:38px; height:38px; flex-shrink:0; background:rgba(255,255,255,.14); color:#fff; border-radius:10px; }
-  .chat-brand-mark svg { width:22px; height:22px; }
-  .chat-brand small { display:block; font-size:11px; font-weight:400; color:#cdeeda; }
-  .chat-links { display:flex; gap:18px; justify-content:center; flex-shrink:0; padding:8px 0 0; font-size:13px; }
-  .chat-links a { color:var(--pine); }
-  .chat-controls { display:flex; flex-shrink:0; gap:6px; }
-  #chatClose, #chatExpand { width:44px; height:44px; flex-shrink:0; border:0; border-radius:50%; color:#fff; background:rgba(255,255,255,.16); font-size:30px; line-height:1; cursor:pointer; }
-  #chatExpand { display:grid; place-items:center; }
-  #chatExpand svg { width:22px; height:22px; }
-  #chatExpand .collapse-icon, .chat-panel.is-expanded #chatExpand .expand-icon { display:none; }
-  .chat-panel.is-expanded #chatExpand .collapse-icon { display:block; }
-  .chat-panel .chat-brand-mark { display:none; }
-  .chat-panel .chat-brand h2 { font-size:15px; }
-  .chat-panel.is-expanded { left:0; bottom:var(--chat-keyboard-offset,0px); width:100%; height:var(--chat-viewport-height,100dvh); max-height:none; border:0; border-radius:0; }
-  .chat-panel.is-expanded .chat-window { max-width:none; padding-bottom:max(8px,env(safe-area-inset-bottom)); }
-  .chat-panel.is-expanded .chat-topbar { padding-top:max(8px,env(safe-area-inset-top)); padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right)); }
-  body.chat-expanded { overflow:hidden; }
-  .chat-panel .chat { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; margin-top:10px; padding:8px; background:var(--chat-bg); }
-  .chat-panel .msg { font-size:14px; max-width:95%; }
-  .chat-panel .chips { flex-shrink:0; max-height:82px; overflow-y:auto; margin-top:8px; }
-  .chat-panel .chat-input { flex-shrink:0; margin-top:8px; }
-  .chat-panel .chat-input input { min-width:0; }
-  .chat-progress { display:flex; justify-content:space-between; gap:4px; list-style:none; padding:8px 0 0; margin:0; font-size:10px; flex-shrink:0; }
-  .chat-progress li { flex:1; text-align:center; padding:4px 0; color:var(--muted); border-bottom:3px solid var(--line); }
-  .chat-progress [aria-current=step] { color:var(--pine); font-weight:700; border-color:var(--pine); }
-  .chat-progress .done { border-color:#a6cbb7; }
-  .chat-tools { display:flex; gap:5px; justify-content:space-between; flex-shrink:0; padding-top:6px; }
-  .chat-tools button { flex:1; min-height:36px; padding:4px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--pine); font-size:11px; cursor:pointer; }
-  .chat-tools button:disabled { opacity:.45; cursor:default; }
-  .chat-draft-state { margin:3px 0 0; font-size:9px; line-height:1.4; color:var(--muted); flex-shrink:0; }
-  .chat-review-card { width:100%; }
-  .chat-review-card h3 { margin:0 0 10px; font-size:16px; }
-  .chat-review-card h4 { margin:12px 0 5px; color:var(--pine); }
-  .chat-review-row { display:flex; gap:8px; align-items:center; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--line); }
-  .chat-review-row span { overflow-wrap:anywhere; }
-  .chat-review-row button { flex-shrink:0; min-height:36px; margin:0; padding:4px 8px; }
-  .chat-tracking-card p { white-space:pre-line; }
-  @media(max-height:550px) { .chat-panel .chat-links,.chat-panel .chat-draft-state { display:none; } .chat-tools { padding-top:2px; } .chat-progress { padding-top:3px; } }
-  .chat-panel.chat-short .chat-links,.chat-panel.chat-short .chat-draft-state { display:none; }
-  .chat-panel.chat-short .chips { max-height:48px; }
-  .chat-location-options { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center; }
-  .chat-location-options .chip { margin:0; min-height:44px; }
-  .chat-location-note { margin:0; }
-  .chat-panel .msg.user { background:#D8EFE2; color:var(--ink); }
-  .chat-panel .chip { border-color:var(--pine); color:var(--pine); }
-  .chat-panel .chip.primary-chip, .chat-panel .chat-input button { background:var(--pine); color:#fff; }
-  .chat-panel .error { max-height:64px; overflow-y:auto; flex-shrink:0; margin-top:0; }
+  /* Floating Telegram bot CTA — replaces the retired in-site chat launcher. */
+  .telegram-cta { position:fixed; left:max(18px,env(safe-area-inset-left)); bottom:calc(18px + env(safe-area-inset-bottom)); display:inline-flex; align-items:center; gap:8px; min-height:52px; padding:12px 18px; border:2px solid var(--amber); border-radius:999px; background:var(--pine); color:#fff; font-size:15px; font-weight:700; line-height:1.3; text-decoration:none; box-shadow:0 4px 16px rgba(16,24,21,.28); cursor:pointer; z-index:20; }
+  .telegram-cta:hover { background:var(--pine-deep); }
+  body.admin-mode .telegram-cta { display:none; }
+  .entry-modes a.telegram-cta-link { display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:0 1 auto; padding:10px 20px; font-size:14px; font-weight:700; background:var(--mist); border:1px solid var(--pine); border-radius:10px; color:var(--pine-ink); text-decoration:none; min-height:44px; cursor:pointer; }
+  .entry-modes a.telegram-cta-link:hover { background:var(--chat-bg); }
+  @media(max-width:760px) { .entry-modes a.telegram-cta-link { flex:1; padding:10px; } .telegram-cta { font-size:14px; padding:11px 15px; } }
   main { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
   .back-form { min-height:44px; margin-bottom:8px; font-size:14px; }
   @media(max-width:700px) { header { padding:16px; } header h1 { font-size:19px; } header p { font-size:12px; } }
@@ -453,7 +385,7 @@
       <div id="quoteResults" class="quote-results hidden" aria-live="polite"></div>
     </section>
     <div class="card">
-      <div class="workspace-heading"><div><h2>إنشاء شحنة</h2><p>اختر شركة من الحاسبة، أكمل البيانات، ثم أكد السعر وادفع.</p></div><div class="entry-modes"><button id="startWithChat" type="button" class="secondary">مساعدة بالشات</button><button id="startWithForm" type="button" class="primary" aria-pressed="true">عبّئ النموذج</button></div></div><ol id="shipmentSteps" class="shipment-steps" aria-label="مراحل الشحنة"><li aria-current="step">العناوين</li><li>الشحنة</li><li>الشركة</li><li>الدفع</li></ol><div id="wizardMessage" role="status" class="hint"></div>
+      <div class="workspace-heading"><div><h2>إنشاء شحنة</h2><p>اختر شركة من الحاسبة، أكمل البيانات، ثم أكد السعر وادفع.</p></div><div class="entry-modes"><a id="telegramCtaForm" class="telegram-cta-link" href="https://t.me/Shipchat1bot" target="_blank" rel="noopener">🤖 سوِّ بوليصتك بالذكاء الاصطناعي</a><button id="startWithForm" type="button" class="primary" aria-pressed="true">عبّئ النموذج</button></div></div><ol id="shipmentSteps" class="shipment-steps" aria-label="مراحل الشحنة"><li aria-current="step">العناوين</li><li>الشحنة</li><li>الشركة</li><li>الدفع</li></ol><div id="wizardMessage" role="status" class="hint"></div>
       <div id="draftNotice" class="settings-box hidden"><p>لديك بيانات شحنة لم تكملها على هذا الجهاز.</p><button id="restoreDraft" class="secondary" type="button">استكمال البيانات</button><button id="discardDraft" class="secondary" type="button">حذف المسودة</button></div><p class="checkout-roadmap" data-verification-notice>يمكنك مقارنة الشركات واختيار شركة مبدئيًا دون تحقق. قد يُطلب تأكيد الجوال بعد مراجعة البيانات وقبل تأكيد الشركة والدفع.</p><div id="calculatorChoiceNotice" class="settings-box hidden" role="status"></div><form id="webForm">
         <div class="settings-box" id="creatorRoleBox"><label for="creatorRole">أنت في هذه الشحنة؟</label><select id="creatorRole" name="creatorRole"><option value="sender">📦 أنا المرسل</option><option value="recipient">📬 أنا المستلم</option><option value="broker">👤 أنا وسيط شحن</option></select><p class="hint" id="creatorRoleHint">الطلب يتبع حسابك المتحقق. بيانات المرسل والمستلم مخصصة لاستلام الطرد وتوصيله.</p></div>
         <fieldset class="shipment-section sender-section">
@@ -744,27 +676,13 @@
     </div>
   </section>
 </main>
-<section id="view-chat" class="chat-panel hidden" role="dialog" aria-modal="false" aria-labelledby="chatTitle">
-  <div class="chat-window">
-    <div class="chat-topbar"><div class="chat-brand"><span class="chat-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg></span><h2 id="chatTitle">ShipChat · شيب شات<small>بوليصات شحن بالمحادثة</small></h2></div><div class="chat-controls"><button id="chatExpand" type="button" aria-label="تكبير المحادثة لملء الشاشة" title="تكبير المحادثة لملء الشاشة" aria-pressed="false" aria-controls="view-chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="expand-icon" d="M8 3H3v5m0-5 6 6m7-6h5v5m0-5-6 6M3 16v5h5m-5 0 6-6m12 1v5h-5m5 0-6-6"/><path class="collapse-icon" d="M3 9h6V3m0 6L3 3m18 6h-6V3m0 6 6-6M3 15h6v6m0-6-6 6m18-6h-6v6m0-6 6 6"/></svg></button><button id="chatClose" type="button" aria-label="إغلاق المحادثة" title="إغلاق المحادثة">×</button></div></div>
-    <ol id="chatProgress" class="chat-progress" aria-label="مراحل الشحنة"></ol><div class="chat-tools"><button id="chatBack" type="button">رجوع</button><button id="chatReview" type="button">مراجعة</button><button id="chatHelp" type="button">مساعدة</button><button id="chatDiscard" type="button">مسودة جديدة</button></div><div class="chat-links"><a href="#/new">أو عبّي النموذج</a><a href="#/orders">شحناتي</a></div>
-    <div class="chat" id="chatBox" role="log" aria-label="رسائل المحادثة" aria-live="polite"><div class="card hidden" id="chatSummaryCard"></div></div>
-    <div class="chips" id="chatChips"></div>
-    <div class="chat-input"><span id="chatPhonePrefix" class="phone-prefix hidden">+966</span><input id="chatInput" type="text" aria-label="رسالتك" placeholder="اكتب رسالتك…" autocomplete="off"><button id="chatSend">إرسال</button></div>
-    <p id="chatDraftState" class="chat-draft-state"></p><div id="chatError" class="error hidden"></div>
-  </div>
-</section>
-<button class="chat-launcher" id="chatLauncher" type="button" aria-label="فتح محادثة ShipChat" aria-controls="view-chat" aria-expanded="false" title="ShipChat — المحادثة">
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 10h9M8 14h6"/></svg>
-</button>
+<a class="telegram-cta" id="telegramCta" href="https://t.me/Shipchat1bot" target="_blank" rel="noopener" aria-label="سوِّ بوليصتك بالذكاء الاصطناعي عبر بوت شيب شات في التيليجرام" title="ShipChat — بوت التيليجرام"><span aria-hidden="true">🤖</span> سوِّ بوليصتك بالذكاء الاصطناعي</a>
 <dialog id="customerOtpDialog" aria-labelledby="customerOtpTitle"><form method="dialog"><button class="secondary otp-close" aria-label="إغلاق التحقق">×</button></form><h2 id="customerOtpTitle">تأكيد رقم الجوال</h2><p>نحتفظ بتسجيل دخولك على هذا الجهاز لمدة تصل إلى 90 يومًا لتقليل رسائل التحقق.</p><label for="customerOtpPhone">رقم الجوال</label><div class="phone-field"><span class="phone-prefix">+966</span><input id="customerOtpPhone" type="tel" inputmode="numeric" maxlength="9" placeholder="5xxxxxxxx" dir="ltr"></div><button id="customerOtpSend" class="primary">إرسال رمز التحقق</button><form id="customerOtpCodeBox" class="hidden" autocomplete="on"><label for="customerOtpCode">رمز التحقق</label><input id="customerOtpCode" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,8}" minlength="4" maxlength="8" enterkeyhint="done" autocapitalize="off" spellcheck="false" required dir="ltr" aria-describedby="customerOtpHint"><p id="customerOtpHint" class="hint">اضغط الرمز إذا ظهر فوق لوحة المفاتيح، أو انسخه من الرسالة والصقه هنا.</p><button id="customerOtpVerify" type="submit" class="primary">تأكيد ومتابعة</button></form><p id="customerOtpMessage" role="status"></p><div id="customerLogoutBox" class="hidden"><button id="customerLogout" class="secondary">تسجيل الخروج من هذا الجهاز</button><button id="customerLogoutAll" class="secondary">تسجيل الخروج من كل الأجهزة</button></div></dialog>
 <button id="analyticsPrivacy" type="button" class="view-link analytics-privacy hidden">خصوصية الزيارة</button><p id="analyticsPrivacyMessage" class="hint" role="status"></p>
 <dialog id="analyticsConsent" aria-labelledby="analyticsConsentTitle"><h3 id="analyticsConsentTitle">ساعدنا نحسّن تجربة الشحن</h3><p>بموافقتك نحلل الصفحات والمراحل والأخطاء بمعرّف عشوائي لهذا المتصفح. ويمكنك اختيار تسجيل مبسط للنقرات والتمرير والتنقل بين الحقول؛ لا نسجل نصوص الصفحة أو بيانات الحقول أو المحادثات أو الدفع ورموز التحقق.</p><p class="hint">تُحفظ الزيارات 30 يومًا، وأحداث التفاعل 7 أيام داخل المنصة. يمكنك تغيير اختيارك وحذف سجل هذا المتصفح من «خصوصية الزيارة».</p><p>بشكل مستقل عن إحصاءات الزيارة، نحفظ حالة طلبك وخطوات إكماله لمساعدتك على الاستكمال وحل الأخطاء، دون بيانات البطاقة أو محتوى الحقول.</p><div class="analytics-consent-actions"><button type="button" class="secondary" data-analytics-consent="none">بدون تتبع</button><button type="button" class="secondary" data-analytics-consent="basic">إحصاءات الزيارة فقط</button><button type="button" class="secondary" data-analytics-consent="replay">إحصاءات وتسجيل التفاعل</button></div><button type="button" class="view-link" id="analyticsDelete">إيقاف التتبع وحذف سجل هذا المتصفح</button></dialog>
 <script src="/analytics-schema.js"></script>
 <script src="/format.js"></script>
 <script src="/apple-pay.js"></script>
-<script src="/chat-language.js"></script>
-<script src="/shipping-chat.js"></script>
 <script src="/app.js"></script>
 <script src="/address-entry.js"></script>
 <script src="/admin-ui.js"></script>
