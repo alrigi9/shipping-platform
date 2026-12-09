@@ -113,14 +113,14 @@ class ShipChatClient {
   }
 
   async sendOtp(phone) {
-    return this.requestWithRetry('/api/customer/otp/send', {
+    return this.request('/api/customer/otp/send', {
       method: 'POST',
       body: { phone, requestId: newRequestId() },
     });
   }
 
   async verifyOtp(challengeId, otp) {
-    return this.requestWithRetry('/api/customer/otp/verify', {
+    return this.request('/api/customer/otp/verify', {
       method: 'POST',
       body: { challengeId, otp },
     });
@@ -216,4 +216,12 @@ class ShipChatClient {
   }
 }
 
-module.exports = { ShipChatClient, ShipChatError, CookieJar, newIdempotencyKey, newRequestId };
+// Only expose deliberate customer-facing API validation errors, never raw transport errors.
+function otpErrorMessage(error, sending) {
+  if (error instanceof ShipChatError && [400, 409, 429, 503].includes(error.status)) {
+    if (/حد الرسائل اليومي/.test(error.message)) return 'وصل رقمك للحد المسموح: 3 رسائل تحقق خلال 24 ساعة. حاول لاحقًا بعد انتهاء الحد.';
+    return error.message;
+  }
+  return sending ? 'تعذر تأكيد إرسال الرمز الآن. انتظر قليلًا ثم حاول مجددًا.' : 'تعذر التحقق الآن. راجع الرمز أو حاول لاحقًا.';
+}
+module.exports = { otpErrorMessage, ShipChatClient, ShipChatError, CookieJar, newIdempotencyKey, newRequestId };
