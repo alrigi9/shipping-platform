@@ -37,9 +37,8 @@ in a Telegram Mini App, and delivers the Torod waybill PDF + tracking number in 
 
 - Payment: only a server-confirmed paid state permits the bot to acknowledge
   payment before a tracking ID exists. Review, cancellation, refund and
-  order-creation errors must never be presented as payment received. After the
-  watch expires, a "🔄 تحديث حالة الدفع" button re-syncs and restarts
-  the watch — the bot never goes silent on a paid order.
+  order-creation errors must never be presented as payment received. The per-order worker keeps watching independently of the conversation, with
+  persistent upload receipts and retries. “طلباتي” opens the same order card.
 - OTP: the verification message and the wrong-code message both carry
   a "🔄 إعادة إرسال الرمز" button (server limits: 1/min, 3/day).
 - Replies during collection are built from the real stored fields,
@@ -67,7 +66,7 @@ ShipChat backend). No network, no credentials.
 
 ## Guided collection
 
-A new `/start` clears the draft and offers “I am the sender” / “I am the recipient”.
+`/start` opens home without clearing a draft. `/new` or “شحنة جديدة” starts a new draft and offers “I am the sender” / “I am the recipient”.
 The selected creator supplies their name/phone, city, district and street address
 first; the other participant follows in the same order. Shipment contents,
 weight and contents value precede review and confirmation. Old role buttons
@@ -148,6 +147,8 @@ Environment=SHIPCHAT_PENDING_PAYMENTS_PATH=/var/lib/shipchat-telegram/pending-pa
 The already encrypted runtime bot credential is injected in memory by the
 launcher; no additional plaintext key file is created. Pending records include
 the scoped checkout link and session cookies needed for server polling, encrypted
-at rest. Bot-token rotation invalidates existing encrypted pending records;
-coordinate rotation with outstanding payment watches. Backend orders and payment
-records remain authoritative. New collection drafts still live only in memory.
+at rest. The encryption key is derived from the bot credential. Before rotation, migrate
+all encrypted state files using the old credential; an unreadable state file
+now stops startup instead of silently abandoning pending orders. Backend orders and payment
+records remain authoritative. Collection drafts live in memory unless the user explicitly saves a two-hour
+encrypted snapshot. See `PROFESSIONAL-CHANNEL.md` for operations and retention.

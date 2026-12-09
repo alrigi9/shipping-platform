@@ -291,7 +291,7 @@ test('a new order clears the previous model conversation', async (t) => {
   const { bot } = makeBot();
   t.after(() => bot.stop());
   recipientSession(bot, 45).history.push({ role: 'user', text: 'old order private details' });
-  await bot.handleUpdate(update(45, '/start'));
+  await bot.handleUpdate(update(45, '/new'));
   await chooseRole(bot,45,'recipient');
   assert.ok(!recipientSession(bot, 45).history.some(h => /old order/.test(h.text)));
 });
@@ -330,8 +330,8 @@ test('selected carrier conditions stay visible before payment and full terms do 
   assert.match(payment.text,/لا إلغاء أو استرداد بعد طباعة البوليصة/);
   assert.doesNotMatch(payment.text,/Provider full terms/);
   assert.equal(payment.extra.reply_markup.inline_keyboard[0][0].web_app.url,'https://shipchat.app/telegram-checkout/'+'a'.repeat(32)+'#checkout='+'b'.repeat(64));
-  assert.equal(payment.extra.reply_markup.inline_keyboard[2][0].callback_data,'terms:1');
-  await bot.handleUpdate(callback(90,'terms:1'));
+  assert.equal(payment.extra.reply_markup.inline_keyboard[2][0].callback_data,'order:test-order:terms');
+  await bot.handleUpdate(callback(90,'order:test-order:terms'));
   assert.match(telegram.sent.at(-1).text,/Provider full terms/);
   assert.equal(invoices,1);
   assert.equal(shipchat.syncCalls,0);
@@ -352,8 +352,8 @@ test('guided order asks contact, city, district and address for recipient then s
   const id=90,s=recipientSession(bot, id);
   bot.agent.respond=async()=>{throw new Error('simple guided replies must work without Gemini');};
   const last=()=>telegram.sent.at(-1);
-  const keys=()=>last().extra.reply_markup?.inline_keyboard.flat().map(b=>b.callback_data) || [];
-  await bot.handleUpdate(update(id,'/start'));
+  const keys=()=>last().extra.reply_markup?.inline_keyboard?.flat().map(b=>b.callback_data).filter(k=>!['flow:back','flow:edit','home','workspace:location'].includes(k)) || [];
+  await bot.handleUpdate(update(id,'/new'));
   await chooseRole(bot,id,'recipient');
   assert.match(last().text,/المستلم.*اسمك وجوالك/);
   assert.deepEqual(keys(),[]);
@@ -364,7 +364,7 @@ test('guided order asks contact, city, district and address for recipient then s
   }
   await bot.handleUpdate(update(id,'سارة أحمد'));
   assert.equal(s.fields.recipientName,'سارة أحمد');
-  assert.equal(last().text,'أرسل جوال المستلم.');
+  assert.equal(last().text.split('\n').at(-1),'أرسل جوال المستلم.');
   assert.deepEqual(keys(),[]);
   await bot.handleUpdate(update(id,'٠٥٥١١١١١١١'));
   assert.deepEqual(keys(),['loc:city']);
@@ -377,10 +377,10 @@ test('guided order asks contact, city, district and address for recipient then s
   assert.equal(s.pendingChoice.field,'district');
   await bot.handleUpdate(update(id,'الروضة'));
   await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
-  assert.equal(last().text,'اكتب عنوان المستلم: الشارع ورقم المبنى أو وصف المكان.');
+  assert.equal(last().text.split('\n').at(-1),'اكتب عنوان المستلم: الشارع ورقم المبنى أو وصف المكان.');
   assert.deepEqual(keys(),[]);
   await bot.handleUpdate(update(id,'شارع التحلية مبنى 5'));
-  assert.equal(last().text,'أرسل اسم المرسل وجوال المرسل.');
+  assert.equal(last().text.split('\n').at(-1),'أرسل اسم المرسل وجوال المرسل.');
   assert.deepEqual(keys(),[]);
   await bot.handleUpdate(update(id,'محمد أحمد 0550000000'));
   assert.deepEqual(keys(),['loc:senderCity']);
@@ -393,14 +393,14 @@ test('guided order asks contact, city, district and address for recipient then s
   await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
   assert.match(last().text,/اكتب عنوان المرسل/);
   await bot.handleUpdate(update(id,'شارع الملك فهد مبنى 10'));
-  assert.equal(last().text,'وش محتويات الشحنة؟');
+  assert.equal(last().text.split('\n').at(-1),'وش محتويات الشحنة؟');
   await bot.handleUpdate(update(id,'كتب'));
-  assert.equal(last().text,'كم وزن الشحنة بالكيلو؟');
+  assert.equal(last().text.split('\n').at(-1),'كم وزن الشحنة بالكيلو؟');
   await bot.handleUpdate(update(id,'٥'));
-  assert.equal(last().text,'كم قيمة المحتويات بالريال؟');
+  assert.equal(last().text.split('\n').at(-1),'كم قيمة المحتويات بالريال؟');
   await bot.handleUpdate(update(id,'١٠٠'));
   assert.equal(s.stage,'review');
-  assert.deepEqual(keys(),['confirm','edit']);
+  assert.deepEqual(keys(),['confirm','workspace:review']);
   assert.equal(s.fields.recipientPhone,'0551111111');
   assert.equal(s.fields.senderPhone,'0550000000');
   assert.equal(s.fields.weightKg,5);
@@ -416,8 +416,8 @@ test('cities supplied before contact details stay pending and cannot jump ahead 
   bot.agent.respond=async()=>({fields:{city:'جدة',district:'الروضة'},wantsCancel:false});
   await bot.handleUpdate(update(91,'الشحنة رايحة جدة حي الروضة'));
   assert.equal(recipientSession(bot, 91).pendingChoice,null);
-  assert.equal(telegram.sent.at(-1).text,'أرسل اسم المستلم وجوال المستلم.');
-  assert.equal(telegram.sent.at(-1).extra.reply_markup,undefined);
+  assert.equal(telegram.sent.at(-1).text.split('\n').at(-1),'أرسل اسم المستلم وجوال المستلم.');
+  assert.ok(telegram.sent.at(-1).extra.reply_markup);
   await bot.handleUpdate(update(91,'سارة 0551111111'));
   assert.equal(recipientSession(bot, 91).pendingChoice.field,'city');
   assert.equal(shipchat.lastOrderBody,undefined);
@@ -435,7 +435,7 @@ test('combined contact rows work without Gemini and preserve the other participa
     assert.equal(f.address,'شارع التحلية');assert.equal(f.senderName,'محمد');
     assert.equal(recipientSession(bot, chatId).pendingChoice.field,'district');
     await choosePending(bot,chatId);
-    assert.equal(telegram.sent.at(-1).text,'كم وزن الشحنة بالكيلو؟');
+    assert.equal(telegram.sent.at(-1).text.split('\n').at(-1),'كم وزن الشحنة بالكيلو؟');
     assert.ok(telegram.sent.at(-1).text.length<100);
     assert.doesNotMatch(telegram.sent.at(-1).text,/بعد اكتمال|تحقق الجوال|إنشاء الطلب/);
   }
@@ -457,16 +457,16 @@ test('collection prompts stay compact and only show controls for the current par
   const message=telegram.sent.at(-1);
   assert.ok(message.text.length<150);
   assert.doesNotMatch(message.text,/بعد اكتمال|تحقق الجوال|أزرار الدفع/);
-  assert.equal(message.extra.reply_markup,undefined);
-  assert.equal(message.text,'أرسل اسم المستلم وجوال المستلم.');
+  assert.ok(message.extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='flow:back'));
+  assert.equal(message.text.split('\n').at(-1),'أرسل اسم المستلم وجوال المستلم.');
 });
 
 test('city search uses API choices for Arabic variants and English aliases, including a single match', async (t) => {
   const {bot,telegram}=makeBot(); t.after(()=>bot.stop());
   bot.agent.respond=async()=>{throw new Error('search must not use the model');};
-  await bot.handleUpdate(update(61,'/start'));
+  await bot.handleUpdate(update(61,'/new'));
   await chooseRole(bot,61,'recipient');
-  assert.equal(telegram.sent.at(-1).extra.reply_markup,undefined);
+  assert.ok(telegram.sent.at(-1).extra.reply_markup);
   seedDetails(bot,61);
   Object.assign(recipientSession(bot, 61).fields,{senderCity:'',senderCityId:null,senderDistrict:'',senderDistrictId:null});
   for (const name of ['جده','جدة','Jeddah','jeddah','Jiddah']) {
@@ -556,7 +556,7 @@ test('retired saved-address buttons never load account addresses or send OTP', a
     await bot.handleUpdate(callback(65,action));
     assert.equal(recipientSession(bot, 65).pendingChoice,null);
     assert.equal(recipientSession(bot, 65).stage,'collecting');
-    assert.equal(telegram.sent.at(-1).text,'أرسل اسم المستلم وجوال المستلم.');
+    assert.equal(telegram.sent.at(-1).text.split('\n').at(-1),'أرسل اسم المستلم وجوال المستلم.');
   }
   assert.equal(shipchat.addressReads,undefined);
   assert.equal(shipchat.otpSent.length,0);
@@ -595,7 +595,7 @@ test('full order: collect -> review -> carriers -> payment link -> waybill', asy
   t.after(() => bot.stop());
   const chatId = 888209277;
 
-  await bot.handleUpdate(update(chatId, '/start'));
+  await bot.handleUpdate(update(chatId, '/new'));
   await chooseRole(bot,chatId,'recipient');
   assert.match(telegram.sent.at(-1).text, /المستلم/);
 
@@ -634,7 +634,7 @@ test('full order: collect -> review -> carriers -> payment link -> waybill', asy
   assert.match(carriers.text, /ريدبوكس — 13\.99 ريال/);
   assert.match(carriers.text, /سمسا — 16\.99 ريال/);
   assert.ok(carriers.text.indexOf('ريدبوكس') < carriers.text.indexOf('سمسا'), 'cheapest first');
-  assert.equal(carriers.extra.reply_markup.inline_keyboard.length, 4);
+  assert.equal(carriers.extra.reply_markup.inline_keyboard.filter(row=>row[0].callback_data.startsWith('carrier:')).length, 4);
 
   await bot.handleUpdate(callback(chatId, 'carrier:1', 51));
   const pay = telegram.sent.at(-1);
@@ -658,7 +658,7 @@ test('OTP gate: confirm asks for the SMS code, then the order proceeds', async (
   t.after(() => bot.stop());
   const chatId = 777;
 
-  await bot.handleUpdate(update(chatId, '/start'));
+  await bot.handleUpdate(update(chatId, '/new'));
   await chooseRole(bot,chatId,'recipient');
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
   await choosePending(bot,chatId);
@@ -685,11 +685,11 @@ test('/cancel resets the session', async (t) => {
   const { bot, telegram } = makeBot();
   t.after(() => bot.stop());
   const chatId = 555;
-  await bot.handleUpdate(update(chatId, '/start'));
+  await bot.handleUpdate(update(chatId, '/new'));
   await chooseRole(bot,chatId,'recipient');
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض لجدة', 2));
   await bot.handleUpdate(update(chatId, '/cancel', 3));
-  assert.match(telegram.sent.at(-1).text, /تم إلغاء الطلب/);
+  assert.match(telegram.sent.at(-1).text, /تم إغلاق المسودة/);
   assert.equal(recipientSession(bot, chatId).fields.senderCity, '');
 });
 
@@ -766,13 +766,13 @@ test('after the payment watch expires, the refresh button re-syncs and restarts 
   assert.equal(session.paymentPolls, 40);
   assert.equal(session.paymentWatchTimer, null);
   const maxMsg = telegram.sent.at(-1);
-  assert.match(maxMsg.text, /ما زال الدفع قيد التأكيد/);
-  assert.equal(maxMsg.extra.reply_markup.inline_keyboard[0][0].callback_data, 'refresh_payment');
+  assert.match(maxMsg.text, /بانتظار تأكيد الدفع/);
+  assert.equal(maxMsg.extra.reply_markup.inline_keyboard[1][0].callback_data, 'order:sh0000000099:refresh');
   await bot.handleUpdate(callback(chatId, 'refresh_payment'));
   assert.equal(telegram.answers.at(-1).text, 'جاري التحقق من حالة الدفع…');
   assert.equal(session.stage, 'awaiting_payment');
   assert.notEqual(session.paymentWatchTimer, null, 'watch restarted');
-  assert.equal(session.paymentPolls, 1, 'poll counter reset, then one sync ran');
+  assert.ok(session.paymentPolls>=40, 'durable monitoring continues beyond the old cutoff');
 });
 
 // OTP: if the SMS never arrives, the customer was stuck in VERIFYING
@@ -823,7 +823,7 @@ test('a payment in flight is recorded, survives a restart, and is delivered afte
   t.after(() => bot.stop());
   const chatId = 610;
 
-  await bot.handleUpdate(update(chatId, '/start'));
+  await bot.handleUpdate(update(chatId, '/new'));
   await chooseRole(bot,chatId,'recipient');
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
   // Guided flow (#15) asks recipient first: one picker confirmation after
@@ -876,12 +876,12 @@ test('a payment in flight is recorded, survives a restart, and is delivered afte
   assert.match(telegram2.documents[0].filename, /291758770148/);
   assert.equal(resumed.stage, 'done');
   // Delivery forgets the record: a later restart has nothing to resume.
-  assert.deepEqual(loadPendingPayments(pendingPaymentsPath), []);
+  assert.equal(loadPendingPayments(pendingPaymentsPath)[0].deliveryMessageId,999,'accepted document receipt retained across restarts');
 });
 
 // Resume must ignore stale records and must never clobber a live
 // conversation that already has an order in progress.
-test('resume ignores stale records and never clobbers a live session', async (t) => {
+test('resume migrates legacy pending records and never clobbers a live session', async (t) => {
   const { bot, pendingPaymentsPath } = makeBot();
   t.after(() => bot.stop());
   const now = Date.now();
@@ -893,7 +893,7 @@ test('resume ignores stale records and never clobbers a live session', async (t)
   const live = recipientSession(bot, 612);
   live.fields.senderName = 'محمد';
   await bot.resumePendingPayments();
-  assert.equal(bot.sessions.has(611), false, 'stale record not resumed');
+  assert.equal(bot.sessions.has(611), true, 'legacy pending orders remain tracked until resolved');
   assert.equal(recipientSession(bot, 612).stage, 'collecting', 'live session untouched');
   assert.equal(recipientSession(bot, 612).fields.senderName, 'محمد');
   assert.equal(recipientSession(bot, 612).orderId, null);
@@ -916,7 +916,7 @@ for (const role of ['sender','recipient']) {
     const {bot,telegram,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());
     const id=1001,s=bot.sessionFor(id);
     bot.agent.respond=async()=>{throw new Error('guided input must not require a model');};
-    await bot.handleUpdate(update(id,'/start'));
+    await bot.handleUpdate(update(id,'/new'));
     const buttons=telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat();
     assert.deepEqual(buttons.map(b=>b.text),['📦 أنا المرسل','📬 أنا المستلم']);
     assert.equal(s.nextStep(),null);
@@ -962,7 +962,7 @@ test('role choice cannot be skipped by text, shared contacts or old buttons and 
   const {bot,telegram,shipchat}=makeBot();t.after(()=>bot.stop());const id=1002;
   const s=bot.sessionFor(id),empty={...s.fields};
   bot.agent.respond=async()=>{throw new Error('no extraction before role selection');};
-  await bot.handleUpdate(update(id,'/start'));
+  await bot.handleUpdate(update(id,'/new'));
   const oldToken=s.roleToken;
   for(const event of [update(id,'محمد 0550000000'),callback(id,'loc:city'),callback(id,'confirm'),{message:{chat:{id,type:'private'},contact:{phone_number:'0550000000'}}}]){
     await bot.handleUpdate(event);
@@ -973,7 +973,7 @@ test('role choice cannot be skipped by text, shared contacts or old buttons and 
   await chooseRole(bot,id,'sender');
   await bot.handleUpdate(callback(id,`role:${oldToken}:recipient`));
   assert.equal(s.creatorRole,'sender');
-  await bot.handleUpdate(update(id,'/start'));
+  await bot.handleUpdate(update(id,'/new'));
   assert.notEqual(s.roleToken,oldToken);assert.equal(s.creatorRole,null);
   await bot.handleUpdate(callback(id,`role:${oldToken}:sender`));
   assert.equal(s.creatorRole,null);assert.equal(shipchat.otpSent.length,0);
@@ -1003,4 +1003,46 @@ test('an OTP success without a matching authenticated creator cannot create an o
 
 test('pickup wording identifies the sender even when the creator is the recipient',()=>{
   assert.match(carrierListText([{name:'Fixture',priceSar:20,service:{method:'pickup'}}]),/استلام من عنوان المرسل/);
+});
+
+test('home preserves current work, new shipment clears transient state but keeps independent orders',async t=>{
+ const {bot,telegram}=makeBot();t.after(()=>bot.stop());const s=recipientSession(bot,1100);s.fields.recipientName='سارة';s.workspace={nonce:'old'};s.undo=[{}];s.preferred={partnerId:'1'};
+ await bot.handleUpdate(update(1100,'/start'));assert.equal(s.fields.recipientName,'سارة');assert.ok(telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat().some(x=>x.callback_data==='home:orders'));
+ await bot.handleUpdate(callback(1100,'home:new'));assert.equal(s.creatorRole,null);assert.equal(s.workspace,null);assert.equal(s.undo.length,0);assert.equal(s.preferred,null);
+});
+test('questions preserve the requested field and back restores the preceding snapshot',async t=>{
+ const {bot,telegram}=makeBot();t.after(()=>bot.stop());const s=recipientSession(bot,1101);
+ await bot.handleUpdate(update(1101,'هل المندوب يستلم من بيتي؟'));assert.equal(s.fields.recipientName,'');assert.match(telegram.sent.at(-2).text,/التسليم تختلف/);assert.match(telegram.sent.at(-1).text,/اسم المستلم/);
+ await bot.handleUpdate(update(1101,'سارة'));assert.equal(s.fields.recipientName,'سارة');await bot.handleUpdate(callback(1101,'flow:back'));assert.equal(s.fields.recipientName,'');assert.equal(s.creatorRole,'recipient');
+});
+test('draft storage is opt in, expires in two hours and never carries auth cookies or OTP',async t=>{
+ const {bot}=makeBot();t.after(()=>bot.stop());const s=recipientSession(bot,1102);s.fields.recipientName='سارة';s.challengeId='private-otp';s.otpPhone='0551111111';
+ assert.equal(fs.existsSync(bot.experience.draftPath),false);assert.equal(bot.experience.saveDraft(1102),true);const records=loadPendingPayments(bot.experience.draftPath);assert.equal(records[0].fields.recipientName,'سارة');assert.doesNotMatch(JSON.stringify(records),/challengeId|private-otp|cookies|otpPhone/);
+ s.resetForNewOrder();await bot.experience.callback(1102,s,'draft',['restore']);assert.equal(s.fields.recipientName,'سارة');assert.equal(s.challengeId,null);records[0].expiresAt=Date.now()-1;savePendingPayments(bot.experience.draftPath,records);assert.equal(loadPendingPayments(bot.experience.draftPath).length,0);
+});
+test('workspace choices are nonce, step, role and catalog bound, and consumed once',async t=>{
+ const {bot,telegram}=makeBot();t.after(()=>bot.stop());const s=recipientSession(bot,1103);Object.assign(s.fields,{recipientName:'سارة',recipientPhone:'0551111111'});
+ s.workspace={nonce:'a'.repeat(24),mode:'location',field:'city',role:'recipient',orderId:null,expiresAt:Date.now()+10000};
+ const data={nonce:s.workspace.nonce,action:'location',id:2108,name:'FAKE-NAME'};
+ await bot.experience.webData(1103,s,JSON.stringify({...data,nonce:'wrong'}));assert.equal(s.fields.cityId,null);
+ await bot.experience.webData(1103,s,JSON.stringify({...data,id:999999}));assert.equal(s.fields.cityId,null);
+ await bot.experience.webData(1103,s,JSON.stringify(data));assert.equal(s.fields.cityId,2108);assert.notEqual(s.fields.city,'FAKE-NAME');assert.equal(s.workspace,null);
+ await bot.experience.webData(1103,s,JSON.stringify(data));assert.match(telegram.sent.at(-1).text,/قديم/);assert.equal(s.fields.districtId,null);
+});
+test('review Mini App validates district membership atomically and ignores submitted payment fields',async t=>{
+ const {bot}=makeBot();t.after(()=>bot.stop());seedDetails(bot,1104);const s=bot.sessionFor(1104);s.stage='review';
+ s.workspace={nonce:'a'.repeat(24),mode:'review',role:'recipient',orderId:null,expiresAt:Date.now()+10000};const original=s.fields.senderName;
+ await bot.experience.webData(1104,s,JSON.stringify({nonce:s.workspace.nonce,action:'review',fields:{senderName:'اسم جديد',senderCityId:3,senderDistrictId:201}}));assert.equal(s.fields.senderName,original);
+ await bot.experience.webData(1104,s,JSON.stringify({nonce:s.workspace.nonce,action:'review',fields:{senderName:'اسم جديد',senderPhone:'bad'}}));assert.equal(s.fields.senderName,original);
+ await bot.experience.webData(1104,s,JSON.stringify({nonce:s.workspace.nonce,action:'review',fields:{senderName:'اسم جديد',paid:true,priceSar:1}}));assert.equal(s.fields.senderName,'اسم جديد');assert.equal(s.fields.paid,undefined);assert.equal(s.orderId,null);
+});
+test('calculator selection re-reads server price and persists only a preference for final confirmation',async t=>{
+ const {bot,shipchat}=makeBot();t.after(()=>bot.stop());const s=bot.sessionFor(1105);shipchat.quote=async()=>({carriers:[{partnerId:'1',priceSar:19.99}]});
+ s.workspace={nonce:'a'.repeat(24),mode:'calculator',role:null,orderId:null,expiresAt:Date.now()+10000};await bot.experience.webData(1105,s,JSON.stringify({nonce:s.workspace.nonce,action:'calculator',from:3,to:2108,weight:20,partnerId:'1',priceSar:1}));
+ assert.equal(s.preferred.priceSar,19.99);assert.equal(s.fields.weightKg,20);assert.equal(s.fields.senderCityId,3);assert.equal(s.fields.cityId,2108);assert.equal(s.stage,'choosing_role');assert.equal(s.orderId,null);assert.equal(shipchat.lastOrderBody,undefined);
+});
+test('support responses are delivered once, resume from disk, and stay bound to their ticket',async t=>{
+ const {bot,shipchat,telegram}=makeBot();t.after(()=>bot.stop());shipchat.support=async()=>({id:'SC-fixture'});shipchat.supportReplies=async()=>({requests:[{id:'SC-other',response:'foreign'},{id:'SC-fixture',status:'open',response:'تمت مراجعة طلبك'}]});
+ await bot.experience.support(1106,null,shipchat);await bot.experience.pollSupport();assert.equal(telegram.sent.filter(m=>m.text.includes('تمت مراجعة')).length,1);assert.equal(telegram.sent.some(m=>m.text.includes('foreign')),false);
+ bot.experience.supportJobs=loadPendingPayments(bot.experience.supportPath);bot.experience.supportJobs[0].polledAt=0;await bot.experience.pollSupport();assert.equal(telegram.sent.filter(m=>m.text.includes('تمت مراجعة')).length,1);
 });

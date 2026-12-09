@@ -126,6 +126,15 @@ class ShipChatClient {
     });
   }
 
+  async workspace(body){return this.request('/api/telegram/workspaces',{method:'POST',body});}
+  async quote(from,to,weight){return this.requestWithRetry('/api/quote?'+new URLSearchParams({from,to,weight}));}
+  async reportDelivery(orderId,body){return this.request(`/api/orders/${encodeURIComponent(orderId)}/telegram-delivery`,{method:'POST',body});}
+  async deliveryControl(orderId){return this.requestWithRetry(`/api/telegram/delivery/${encodeURIComponent(orderId)}`);}
+  async journey(body){return this.request('/api/telegram/journey',{method:'POST',body});}
+  async getOrders(page=1){return this.requestWithRetry('/api/orders?page='+page);}
+  async support(orderId,stage='checkout'){return this.request('/api/chat/support',{method:'POST',body:{requestId:newRequestId(),category:orderId?'shipment':'other',stage,...(orderId?{orderId}:{})}});}
+  async supportReply(id){return this.requestWithRetry('/api/chat/support/'+encodeURIComponent(id));}
+  async supportReplies(){return this.requestWithRetry('/api/chat/support');}
   async getCities() {
     return this.requestWithRetry('/api/cities');
   }
@@ -202,7 +211,7 @@ class ShipChatClient {
       throw new ShipChatError(message, res.status);
     }
     const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length) throw new ShipChatError('البوليصة فارغة؛ حاول لاحقًا.', 502);
+    if (res.status!==200||buf.length>20*1024*1024||buf.subarray(0,5).toString()!=='%PDF-') throw new ShipChatError('ملف البوليصة لم يجهز بصيغة PDF؛ سنعيد المحاولة.', 502);
     return buf;
   }
 }

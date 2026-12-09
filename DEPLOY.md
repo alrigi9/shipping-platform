@@ -1,9 +1,8 @@
 # Deploying the ShipChat Telegram bot
 
-The bot is a new, additive service in this repository
-(`telegram-bot/`). It does not change the website, the admin panel, or
-any existing server file. It talks to the running ShipChat server over
-HTTP on localhost and to Telegram / Gemini over the internet.
+The bot is a separate systemd service. This release also adds Mini App pages,
+owner-scoped APIs and admin monitoring; deploy the matching web revision first.
+See [the professional channel runbook](telegram-bot/PROFESSIONAL-CHANNEL.md).
 
 ## What it needs on the VPS
 
@@ -23,28 +22,23 @@ HTTP on localhost and to Telegram / Gemini over the internet.
   `PAYMENT_POLL_MAX_ATTEMPTS` (default 40 = ~30 min),
   `CATALOG_TTL_MS` (default 6h).
 
-## Run it (pm2, alongside the existing server)
+## Production service
 
-```sh
-cd /path/to/shipping-platform
-npm install   # no new dependencies: the bot uses only Node built-ins
-pm2 start telegram-bot/bot.js --name shipchat-telegram-bot \
-  --env TELEGRAM_BOT_TOKEN=<token> \
-  --env GEMINI_API_KEY=<key>
-pm2 save
-```
+Use the existing `shipchat-telegram-bot.service`, not a second PM2 listener.
+It runs a pinned release under `/opt/shipchat-telegram/releases/<commit>` with an
+exclusive flock. `/opt/shipchat-telegram/launch.py` injects the systemd encrypted
+credential into memory. Do not put keys on command lines, in Git or PM2 dumps.
 
-Or with plain environment variables:
+After checked main deploys, verify the exact `/api/health` revision. Install the
+same bot revision in a new release directory (directories 0755, source 0644),
+update `WorkingDirectory`, reload systemd and restart the one existing service.
+Preserve the encrypted writable state. Verify active/enabled status, one listener,
+stable `NRestarts`, and the service logs. Do not poll getUpdates separately.
 
-```sh
-TELEGRAM_BOT_TOKEN=<token> GEMINI_API_KEY=<key> \
-  SHIPCHAT_BASE_URL=http://127.0.0.1:3000 \
-  node telegram-bot/bot.js
-```
-
-The bot polls Telegram (`getUpdates`, long polling). No public URL,
-webhook, or domain is needed for it to work. A webhook can replace
-polling later; polling is the tested path.
+Current server configuration:
+- `SHIPCHAT_BASE_URL=http://127.0.0.1:18089`
+- `SHIPCHAT_PENDING_PAYMENTS_PATH=/var/lib/shipchat-telegram/pending-payments.json`
+- `StateDirectory=shipchat-telegram`, directory mode 0700; encrypted files 0600.
 
 ## How it runs with the server
 
@@ -70,12 +64,12 @@ polling later; polling is the tested path.
 3. Watch the first real orders: the bot only delivers a waybill the
    server reports as issued (`result.trackingId`).
 
-## Known limits (v1)
+## Operational limits
 
 - Sessions live in memory: a bot restart drops in-flight
   conversations (no order is created until the review step, so only
-  typed fields are lost). Persisting sessions to the server DB is a
-  follow-up, not required for launch.
+  typed fields are lost). Customers can explicitly save an encrypted two-hour draft. Confirmed
+  orders and payment/label work persist independently of these drafts.
 - SMS OTP is per-VPS-IP rate-limited by the server (12 sends/hour
   from the bot's IP, shared across bot customers). Verified sessions
   last 90 days, so returning customers do not re-verify.

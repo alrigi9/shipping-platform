@@ -102,3 +102,8 @@ test('downloadLabel returns PDF bytes and throws a readable error otherwise', as
   assert.ok(Buffer.isBuffer(out));
   assert.equal(out.toString(), '%PDF-1.4 fake');
 });
+test('label download accepts PDF bytes only, not a successful HTML or pending JSON response',async()=>{
+ for(const [status,body,valid]of [[200,'%PDF-1.7\nfixture',true],[200,'<html>not a label</html>',false],[202,'{"pending":true}',false]]){
+  const client=new ShipChatClient('http://127.0.0.1:3000',async()=>new Response(body,{status}));if(valid)assert.match((await client.downloadLabel('fixture')).toString(),/^%PDF-/);else await assert.rejects(()=>client.downloadLabel('fixture'),/PDF/);
+ }
+});
