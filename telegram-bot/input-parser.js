@@ -47,7 +47,10 @@ function extractContact(text, current, group, {cities=[],districts=[]} = {}) {
     if (safeName) fields[side.name]=before;
     fields[side.phone]=phoneValue(match[0]);
     let tail=compact(raw.slice(match.index+match[0].length)).replace(/^(?:و?عنواني|و?عنوانه|و?عنوانها|العنوان|عنوان المرسل|عنوان المستلم)\s*[:：]?\s*/, '');
-    const city=prefixMatch(tail,cities,true);
+    // In a selected city, a matching local district takes precedence over
+    // an identically named town elsewhere in the national catalog.
+    const districtInCurrentCity=prefixMatch(tail,districts);
+    const city=districtInCurrentCity ? null : prefixMatch(tail,cities,true);
     if (city) {fields[side.city]=city.name;tail=city.rest;}
     const district=prefixMatch(tail,districts);
     if (district) {fields[side.district]=district.name;tail=district.rest;}
@@ -81,13 +84,17 @@ async function parseContact(text, session, catalog, groupOverride) {
   let cities=[],districts=[];
   // Cache reads only; a catalog outage must not discard a clear name/phone.
   try { cities=await catalog.loadCities(); } catch {}
-  const initial=extractContact(text,session.fields,group,{cities});
   let cityId=session.fields[`${side.city}Id`];
+  if (cityId) {try {districts=await catalog.loadDistricts(cityId);} catch {}}
+  const initial=extractContact(text,session.fields,group,{cities,districts});
   if (initial.fields[side.city]) {
     const candidates=cities.filter(c=>[c.name,c.name_en].some(name=>name && cityName(name)===cityName(initial.fields[side.city])));
     cityId=candidates.length===1 ? candidates[0].id : null;
   }
-  if (cityId) {try {districts=await catalog.loadDistricts(cityId);} catch {}}
+  if (initial.fields[side.city]) {
+    districts=[];
+    if (cityId) {try {districts=await catalog.loadDistricts(cityId);} catch {}}
+  }
   return extractContact(text,session.fields,group,{cities,districts});
 }
 

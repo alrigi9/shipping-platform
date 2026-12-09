@@ -41,3 +41,11 @@ test('shipment information in a contact row is not swallowed as a street address
   assert.equal(result.fields.recipientPhone,'0551111111');
   assert.equal(extractContact('5 كيلو',{...current,recipientName:'سالم',recipientPhone:'0551111111',district:'الملقا'},'recipient',catalog).fields.address,undefined);
 });
+test('the selected city district wins over an identically named town',()=>{
+  const result=extractContact('سالم 0551111111 الملقا الملك خالد',current,'recipient',{
+    ...catalog,cities:[...catalog.cities,{id:99,name:'الملقا'}],
+  });
+  assert.equal(result.fields.city,undefined);
+  assert.equal(result.fields.district,'الملقا');
+  assert.equal(result.fields.address,'الملك خالد');
+});
