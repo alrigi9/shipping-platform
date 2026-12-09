@@ -31,6 +31,12 @@ sends none, so server-to-server calls pass). POSTs send
 
 ## Catalog
 
+- `GET /api/account/addresses` — authenticated account only; `{ok, addresses}`
+  with `id`, `version`, `label`, `name`, `phone`, `cityId`, `districtId`,
+  `city`, `district`, `address`, `isDefault`. Used read-only, fetched again
+  before selection. Sender selections retain ID/version for backend validation.
+  The bot never lists addresses based on an unverified typed phone number.
+
 - `GET /api/cities` — `{ok, data: [{id, cities_id, name, name_en}]}`.
   Saudi-only, deduplicated, priority-sorted. May answer 202
   `{loading: true}` on a cold cache; retry.

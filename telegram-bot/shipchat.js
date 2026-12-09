@@ -130,6 +130,10 @@ class ShipChatClient {
     return this.requestWithRetry('/api/cities');
   }
 
+  async getAddresses() {
+    return this.requestWithRetry('/api/account/addresses');
+  }
+
   async getDistricts(cityId) {
     return this.requestWithRetry(`/api/districts?city_id=${encodeURIComponent(cityId)}`);
   }

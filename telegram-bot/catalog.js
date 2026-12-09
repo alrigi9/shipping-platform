@@ -7,6 +7,7 @@
 
 function normalizeName(value) {
   return String(value || '')
+    .replace(/^\s*(?:حي|مدينة)\s+/, '')
     .normalize('NFKD')
     .toLowerCase()
     .replace(/[\s\-]/g, '')
@@ -61,7 +62,7 @@ class Catalog {
   // alone; otherwise close matches are offered as buttons.
   findMatches(items, query, limit = 8) {
     const want = normalizeName(query);
-    if (!want) return [];
+    if (!want) return (items || []).slice(0, limit);
     const scored = [];
     for (const item of items || []) {
       const names = [item.name, item.name_en].filter(Boolean);
@@ -71,13 +72,22 @@ class Catalog {
     }
     scored.sort((a, b) => b.score - a.score || String(a.item.name).localeCompare(String(b.item.name), 'ar'));
     const exact = scored.filter((s) => s.score === 100);
-    if (exact.length) return exact.slice(0, 1).map((s) => s.item);
+    if (exact.length) return exact.slice(0, limit).map((s) => s.item);
     return scored.slice(0, limit).map((s) => s.item);
   }
 
   async resolveCity(name) {
     const cities = await this.loadCities();
     return this.findMatches(cities, name, 8);
+  }
+
+  async searchCities(query) {
+    const aliases = { jiddah: 'jeddah', mecca: 'makkah', medina: 'madinah' };
+    return this.findMatches(await this.loadCities(), aliases[normalizeName(query)] || query, Infinity);
+  }
+
+  async searchDistricts(cityId, query) {
+    return this.findMatches(await this.loadDistricts(cityId), query, Infinity);
   }
 
   async resolveDistrict(cityId, name) {

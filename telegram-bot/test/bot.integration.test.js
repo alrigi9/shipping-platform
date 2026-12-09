@@ -116,7 +116,7 @@ class StubShipChat {
   async ensureSession() { return { ok: true }; }
 
   async customerSession() {
-    return { ok: true, enabled: this.otpEnabled, authenticated: false, phone: null };
+    return { ok: true, enabled: this.otpEnabled, authenticated: !!this.authenticated, phone: null };
   }
 
   async sendOtp(phone) {
@@ -127,8 +127,11 @@ class StubShipChat {
   async verifyOtp(challengeId, otp) {
     this.otpVerified.push({ challengeId, otp });
     if (otp !== '123456') throw new Error('رمز التحقق غير صحيح أو انتهت صلاحيته.');
+    this.authenticated = true;
     return { ok: true, verified: true };
   }
+
+  async getAddresses() { this.addressReads=(this.addressReads || 0)+1; return {ok:true,addresses:this.savedAddresses || []}; }
 
   async getCities() { return { ok: true, data: CITIES }; }
 
@@ -274,6 +277,7 @@ test('a corrected district gets its catalog ID refreshed and the next actual mis
   bot.sessionFor(46).fields.weightKg = null;
   bot.agent.respond = async () => ({ fields: { district: 'الحمراء' }, reply: 'الطلب جاهز', wantsCancel: false });
   await bot.handleUpdate(update(46, 'حي المستلم الحمراء'));
+  await choosePending(bot,46);
   assert.equal(bot.sessionFor(46).fields.districtId, 202);
   assert.match(telegram.sent.at(-1).text, /باقي تفاصيل الشحنة: الوزن/);
   assert.equal(bot.sessionFor(46).history.at(-1).text, telegram.sent.at(-1).text);
@@ -289,6 +293,155 @@ test('carrier list includes the backend handoff method and notices before paymen
   assert.match(text, /تعليمات المزود/);
 });
 
+async function choosePending(bot, chatId) {
+  for (let attempt=0; attempt<8 && bot.sessionFor(chatId).pendingChoice; attempt++) {
+    const choice=bot.sessionFor(chatId).pendingChoice;
+    assert.ok(choice.options.length, 'matching backend location exists');
+    await bot.handleUpdate(callback(chatId, `pick:${choice.token}:item:0`));
+  }
+  assert.equal(bot.sessionFor(chatId).pendingChoice, null);
+}
+
+test('city search uses API choices for Arabic variants and English aliases, including a single match', async (t) => {
+  const {bot,telegram}=makeBot(); t.after(()=>bot.stop());
+  bot.agent.respond=async()=>{throw new Error('search must not use the model');};
+  await bot.handleUpdate(update(61,'/start'));
+  assert.ok(telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='loc:senderCity'));
+  for (const name of ['جده','جدة','Jeddah','jeddah','Jiddah']) {
+    await bot.handleUpdate(callback(61,'loc:senderCity'));
+    await bot.handleUpdate(update(61,name));
+    const p=bot.sessionFor(61).pendingChoice;
+    assert.equal(p.options.length,1);
+    assert.equal(p.options[0].id,2108);
+    assert.equal(bot.sessionFor(61).fields.senderCityId,null,'no hidden automatic choice');
+    assert.match(telegram.sent.at(-1).text,/مدينة المرسل/);
+  }
+  await bot.handleUpdate(callback(61,`pick:${bot.sessionFor(61).pendingChoice.token}:item:0`));
+  assert.equal(bot.sessionFor(61).fields.senderCityId,2108);
+  assert.equal(bot.sessionFor(61).pendingChoice.field,'senderDistrict');
+  await bot.handleUpdate(update(61,'حي الروضة'));
+  const p=bot.sessionFor(61).pendingChoice;
+  assert.equal(p.options.length,1);
+  await bot.handleUpdate(callback(61,`pick:${p.token}:item:0`));
+  assert.equal(bot.sessionFor(61).fields.senderDistrictId,201);
+});
+
+test('API pages have at most eight results, preserve fields on back and reject stale buttons', async (t) => {
+  const {bot,telegram,shipchat}=makeBot(); t.after(()=>bot.stop());
+  shipchat.getCities=async()=>({data:Array.from({length:19},(_,i)=>({id:i+1,name:`مدينة تجريبية ${i+1}`}))});
+  bot.sessionFor(62).fields.senderName='محمد';
+  await bot.handleUpdate(callback(62,'loc:city'));
+  const first=bot.sessionFor(62).pendingChoice.token;
+  const controls=telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat();
+  assert.equal(controls.filter(b=>b.callback_data.includes(':item:')).length,8);
+  assert.ok(controls.every(b=>Buffer.byteLength(b.callback_data)<=64));
+  await bot.handleUpdate(callback(62,`pick:${first}:page:1`));
+  const second=bot.sessionFor(62).pendingChoice.token;
+  assert.notEqual(first,second);
+  assert.match(telegram.sent.at(-1).text,/صفحة 2 من 3/);
+  await bot.handleUpdate(callback(62,`pick:${first}:item:0`));
+  assert.equal(bot.sessionFor(62).fields.cityId,null);
+  assert.match(telegram.answers.at(-1).text,/انتهت صلاحية/);
+  await bot.handleUpdate(callback(62,`pick:${second}:back`));
+  assert.equal(bot.sessionFor(62).fields.senderName,'محمد');
+  assert.equal(bot.sessionFor(62).pendingChoice,null);
+});
+
+test('changing a selected city clears its district, keeps other shipment fields and fetches the new districts', async (t) => {
+  const {bot}=makeBot(); t.after(()=>bot.stop()); seedDetails(bot,63);
+  Object.assign(bot.sessionFor(63).fields,{senderAddressId:'saved-old',senderAddressVersion:1});
+  await bot.handleUpdate(callback(63,'loc:senderCity'));
+  const p=bot.sessionFor(63).pendingChoice;
+  const i=p.options.findIndex(c=>c.id===2108);
+  await bot.handleUpdate(callback(63,`pick:${p.token}:item:${i}`));
+  const s=bot.sessionFor(63);
+  assert.equal(s.fields.senderCityId,2108);
+  assert.equal(s.fields.senderDistrictId,null);
+  assert.equal(s.fields.senderDistrict,'');
+  assert.equal(s.fields.senderName,'محمد');
+  assert.equal(s.fields.weightKg,5);
+  assert.equal(s.fields.districtId,201);
+  assert.equal(s.fields.senderAddressId,undefined);
+  assert.equal(s.pendingChoice.cityId,2108);
+  assert.ok(s.pendingChoice.options.every(d=>[201,202].includes(d.id)));
+});
+
+test('empty searches and a cold catalog offer recovery without passing search text to Gemini', async (t) => {
+  const {bot,telegram,shipchat}=makeBot(); t.after(()=>bot.stop());
+  let ready=false;
+  shipchat.getCities=async()=>ready ? {data:CITIES} : {loading:true};
+  bot.agent.respond=async()=>{throw new Error('must not reach model');};
+  await bot.handleUpdate(callback(64,'loc:city'));
+  assert.match(telegram.sent.at(-1).text,/تعذر تحميل/);
+  ready=true;
+  await bot.handleUpdate(update(64,'اسم غير موجود'));
+  assert.match(telegram.sent.at(-1).text,/ما لقيت نتائج/);
+  const p=bot.sessionFor(64).pendingChoice;
+  await bot.handleUpdate(callback(64,`pick:${p.token}:all`));
+  assert.equal(bot.sessionFor(64).pendingChoice.options.length,2);
+  assert.equal(bot.sessionFor(64).fields.recipientName,'');
+});
+
+const SAVED_ADDRESS={id:'addr-1',version:1,label:'المستودع',name:'محمد',phone:'0550000000',city:'الرياض',cityId:3,district:'النرجس',districtId:101,address:'شارع الملك فهد',isDefault:true};
+test('saved addresses require explicit sign-in; verifying the phone only shows addresses, never creates an order', async (t) => {
+  const {bot,telegram,shipchat}=makeBot({otpEnabled:true}); t.after(()=>bot.stop());
+  shipchat.savedAddresses=[{...SAVED_ADDRESS}];
+  await bot.handleUpdate(callback(65,'saved:s'));
+  assert.match(telegram.sent.at(-1).text,/تحقق من جوالك/);
+  assert.equal(shipchat.addressReads,undefined);
+  assert.equal(shipchat.otpSent.length,0);
+  await bot.handleUpdate(callback(65,'login-address:s'));
+  await bot.handleUpdate(update(65,'٠٥٥٠٠٠٠٠٠٠'));
+  assert.deepEqual(shipchat.otpSent,['0550000000']);
+  await bot.handleUpdate(update(65,'١٢٣٤٥٦'));
+  assert.equal(shipchat.lastOrderBody,undefined);
+  assert.equal(bot.sessionFor(65).pendingChoice.saved,true);
+  const p=bot.sessionFor(65).pendingChoice;
+  await bot.handleUpdate(callback(65,`pick:${p.token}:item:0`));
+  assert.equal(bot.sessionFor(65).fields.senderCityId,3);
+  assert.equal(bot.sessionFor(65).fields.senderAddressId,'addr-1');
+  assert.equal(bot.sessionFor(65).orderBody().senderAddressVersion,1);
+  assert.equal(shipchat.savedAddresses[0].version,1,'address is read-only');
+});
+
+test('a changed saved address is refreshed before use and recipient selection leaves sender intact', async (t) => {
+  const {bot,telegram,shipchat}=makeBot(); t.after(()=>bot.stop());
+  seedDetails(bot,66); shipchat.authenticated=true; shipchat.savedAddresses=[{...SAVED_ADDRESS}];
+  await bot.handleUpdate(callback(66,'saved:r'));
+  const token=bot.sessionFor(66).pendingChoice.token;
+  shipchat.savedAddresses=[{...SAVED_ADDRESS,version:2,name:'مستلم محفوظ'}];
+  await bot.handleUpdate(callback(66,`pick:${token}:item:0`));
+  assert.ok(telegram.sent.some(m=>/تغير العنوان/.test(m.text)));
+  assert.equal(bot.sessionFor(66).fields.recipientName,'سارة');
+  const refreshed=bot.sessionFor(66).pendingChoice;
+  await bot.handleUpdate(callback(66,`pick:${refreshed.token}:item:0`));
+  assert.equal(bot.sessionFor(66).fields.recipientName,'مستلم محفوظ');
+  assert.equal(bot.sessionFor(66).fields.senderName,'محمد');
+  assert.equal(bot.sessionFor(66).stage,'review');
+});
+
+test('address buttons cannot edit an issued order or reveal account data in a group', async (t) => {
+  const {bot,shipchat}=makeBot(); t.after(()=>bot.stop());
+  seedDetails(bot,67); bot.sessionFor(67).orderId='existing-order'; bot.sessionFor(67).stage='awaiting_payment';
+  await bot.handleUpdate(callback(67,'loc:senderCity'));
+  assert.equal(bot.sessionFor(67).stage,'awaiting_payment');
+  assert.equal(bot.sessionFor(67).pendingChoice,null);
+  const group=callback(68,'saved:s'); group.callback_query.message.chat.type='group';
+  await bot.handleUpdate(group);
+  assert.equal(bot.sessions.has(68),false);
+  assert.equal(shipchat.addressReads,undefined);
+});
+
+test('sharing a phone while a picker is open preserves the picker and other collected data', async(t)=>{
+  const {bot}=makeBot();t.after(()=>bot.stop());
+  bot.agent.respond=async()=>{throw new Error('contact does not need Gemini');};
+  await bot.handleUpdate(callback(69,'loc:senderCity'));
+  await bot.handleUpdate({message:{chat:{id:69,type:'private'},contact:{phone_number:'+966550000000'}}});
+  assert.equal(bot.sessionFor(69).fields.senderPhone,'0550000000');
+  assert.equal(bot.sessionFor(69).pendingChoice.field,'senderCity');
+  assert.equal(bot.sessionFor(69).stage,'needs_city');
+});
+
 // ---------- the full order ----------
 
 test('full order: collect -> review -> carriers -> payment link -> waybill', async (t) => {
@@ -302,6 +455,7 @@ test('full order: collect -> review -> carriers -> payment link -> waybill', asy
   // No price is mentioned anywhere before the backend returns one.
   const noPriceYet = () => telegram.sent.every((m) => !/16\.99|13\.99/.test(m.text));
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
+  await choosePending(bot,chatId);
   assert.ok(noPriceYet(), 'no price before the carrier list');
   assert.match(telegram.sent.at(-1).text, /باقي/);
 
@@ -358,6 +512,7 @@ test('OTP gate: confirm asks for the SMS code, then the order proceeds', async (
 
   await bot.handleUpdate(update(chatId, '/start'));
   await bot.handleUpdate(update(chatId, 'أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال', 2));
+  await choosePending(bot,chatId);
   await bot.handleUpdate(update(chatId, 'اسمي محمد جوالي 0550000000 وعنواني شارع الملك فهد 10', 3));
   await bot.handleUpdate(update(chatId, 'المستلم سارة جوالها 0551111111 وعنوانها شارع التحلية 5', 4));
   await bot.handleUpdate(callback(chatId, 'confirm'));
