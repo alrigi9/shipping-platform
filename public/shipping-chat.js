@@ -212,7 +212,10 @@ function chatSaveDraft(){if(!chatOwner||!chatStarted)return;const answers=chatSa
 }
 function chatReadDraft(){try{const d=JSON.parse(sessionStorage.getItem(CHAT_DRAFT_KEY)||'null');if(d?.version!==2||d.owner!==chatOwner||!Number.isFinite(d.savedAt)||Date.now()-d.savedAt>7200000||d.savedAt>Date.now()+60000){sessionStorage.removeItem(CHAT_DRAFT_KEY);return null;}return d;}catch{return null;}}
 async function chatLoadConfig(){const version=++chatConfigVersion;try{await sessionReady;const r=await api('/api/chat/config');if(version!==chatConfigVersion)return;
- if(chatOwner&&chatOwner!==r.draftOwner&&!chatSubmitting){sessionStorage.removeItem(CHAT_DRAFT_KEY);chatClear(false);resetFlow();for(const node of [...chatBox.children]){if(node.id==='chatSummaryCard')hide(node);else node.remove();}chatGreeting();}
+ // OTP can change the draft owner while the form is submitting. Retire only
+ // private chat state here; shared checkout and its carrier choice belong to
+ // the active form flow. Explicit new-shipment actions still reset that flow.
+ if(chatOwner&&chatOwner!==r.draftOwner&&!chatSubmitting){sessionStorage.removeItem(CHAT_DRAFT_KEY);chatClear(false,true);for(const node of [...chatBox.children]){if(node.id==='chatSummaryCard')hide(node);else node.remove();}chatGreeting();}
  chatOwner=r.draftOwner;
  if(!chatStarted){chatDraftOffer=chatReadDraft();chatGreeting();}else chatSaveDraft();
  }catch{/* Local conversation remains usable when draft identity is unavailable. */}}
@@ -220,7 +223,7 @@ function chatCoerce(key,value){let v=String(value).trim();if(chatLanguage.sensit
 function chatHas(key){const step=BASE_CHAT_STEPS.find(s=>s.key===key),v=chatAnswers[key];if(v==null||!step)return false;const field=CHAT_LOCATION_FIELDS[key];if(field&&!chatAnswers[field.id])return false;return step.validate(String(/Phone$/.test(key)?String(v).slice(-9):v))===true;}
 function chatInputState(placeholder='اكتب رسالتك أو قل «مساعدة»',disabled=false){const input=document.getElementById('chatInput');input.disabled=disabled;input.placeholder=placeholder;input.inputMode='text';input.maxLength=500;input.dir='auto';input.value='';document.getElementById('chatPhonePrefix').classList.add('hidden');}
 function chatRetireActions(){disableStaleChatButtons();clearCardPayment();}
-function chatClear(removeDraft=true){chatRetireActions();clearChatLocation();for(const k of Object.keys(chatAnswers))delete chatAnswers[k];for(const k of Object.keys(chatPending))delete chatPending[k];chatStarted=false;chatStep=0;chatPhase='idle';chatLastOrder=null;chatStageSeen='';chatDraftOffer=null;chatInputState();if(removeDraft)sessionStorage.removeItem(CHAT_DRAFT_KEY);chatProgress();}
+function chatClear(removeDraft=true,preserveCheckout=false){if(preserveCheckout)disableStaleChatButtons();else chatRetireActions();clearChatLocation();for(const k of Object.keys(chatAnswers))delete chatAnswers[k];for(const k of Object.keys(chatPending))delete chatPending[k];chatStarted=false;chatStep=0;chatPhase='idle';chatLastOrder=null;chatStageSeen='';chatDraftOffer=null;chatInputState();if(removeDraft)sessionStorage.removeItem(CHAT_DRAFT_KEY);chatProgress();}
 function chatGreeting(){if(chatStarted)return;chatBox.querySelectorAll('[data-chat-welcome]').forEach(n=>n.remove());const note=chatMsg('أهلًا بك في شيب شات. اكتب تفاصيل شحنتك برسالة واحدة، أو نجهّزها خطوة بخطوة. تقدر تقول «ارجع» أو «عدّل الوزن» في أي وقت قبل إنشاء الطلب.','bot');note.dataset.chatWelcome='true';
  renderChips([...(chatDraftOffer?[{label:'استكمال المسودة',primary:true,onClick:chatRestoreDraft},{label:'حذف المسودة',onClick:()=>{chatDraftOffer=null;sessionStorage.removeItem(CHAT_DRAFT_KEY);chatGreeting();}}]:[]),{label:'شحنة جديدة',primary:!chatDraftOffer,onClick:()=>startChatFlow()},{label:'متابعة شحناتي',onClick:()=>showView('shipments')}]);chatProgress();}
 function startChatFlow(initial=''){if(chatStarted)return;chatRetireActions();resetFlow();chatStarted=true;chatPhase='collect';chatStartedAt=Date.now();chatAnswers.noOfBox=1;chatMetric('started');chatApplyCompound(initial);chatAdvance();}
