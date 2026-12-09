@@ -159,6 +159,7 @@ class Experience {
  }
  async pollSupport(){
   this.bot.accounts.prune();
+  this.bot.sharedPhone.prune();
   const {ShipChatClient}=require('./shipchat');
   savePendingPayments(this.draftPath,loadPendingPayments(this.draftPath));
   this.supportJobs=this.supportJobs.filter(j=>!j.closed||Date.now()-j.updatedAt<90*86400000);

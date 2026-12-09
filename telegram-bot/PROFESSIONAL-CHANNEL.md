@@ -158,3 +158,21 @@ from the server session and shown in admin details. Actual sender and recipient
 contacts still go to the shipping provider. Existing payment tracking delivers
 the label to the ordering chat/account. Role metadata does not change checkout
 idempotency or grant access to another customer's orders.
+
+### Reusing a shared phone
+
+A private user's own Telegram contact (matching chat ID, sender ID and contact
+user ID) is retained as an encrypted suggestion in the `.contacts` companion
+file for up to 90 days. Other people's contacts are never remembered as the
+customer's identity. A new shipment offers the verified account phone, or the
+previously shared phone, after the customer confirms their name. Explicit
+confirmation fills only the customer's selected sender/recipient role; broker
+shipping contacts remain independent. “رقم آخر” dismisses the suggestion and
+removes the stored shared contact. Sharing/reusing a phone never authenticates
+the account or skips the existing SMS verification gate.
+
+The suggestion survives `/new` and service restarts. Old buttons are bound to
+the prior shipment and cannot overwrite current data. Include `.contacts` in
+encrypted state backups and credential rotation; it contains no OTP or session
+cookies. Previously shared but unverified numbers were not retained before
+this change, so those users must share once again after upgrading.

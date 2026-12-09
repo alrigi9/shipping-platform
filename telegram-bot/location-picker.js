@@ -26,10 +26,14 @@ class LocationPicker {
     const role=session.creatorRole,side=role==='recipient'?'r':'s';
     const name=sanitizeFields({senderName:[user.first_name,user.last_name].filter(v=>typeof v==='string').join(' ')}).senderName;
     session.nameSuggestion=role!=='broker'&&name?{name,role,token:randomBytes(6).toString('hex')}:null;
+    const shared=this.bot.sharedPhone.get(chatId);
+    session.phoneSuggestion=role!=='broker'&&shared?{phone:shared,role,token:randomBytes(6).toString('hex')}:null;
     try{
       const client=this.bot.clientFor(chatId),auth=await client.customerSession();
       if(auth.authenticated){
         this.bot.accounts.remember(chatId,client,auth);
+        const phone=sanitizeFields({senderPhone:auth.phone}).senderPhone;
+        if(role!=='broker'&&phone)session.phoneSuggestion={phone,role,token:randomBytes(6).toString('hex')};
         const result=await client.getAddresses(),preferred=(result.addresses||[]).find(a=>a.isDefault);
         if(preferred){session.pendingChoice={saved:true,suggested:true,side,options:[preferred],page:0};session.stage=STAGES.NEEDS_CITY;return this.render(chatId,session);}
       }
@@ -48,6 +52,21 @@ class LocationPicker {
     if(action==='use')session.fields[key]=p.name;
     await this.bot.send(chatId,action==='use'?`تم اختيار الاسم: ${p.name}.`:'اكتب الاسم الذي تريده على الشحنة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
     if(action==='use')return this.resume(chatId,session);
+  }
+
+  async offerPhone(chatId,session){
+    const p=session.phoneSuggestion,role=session.creatorRole;
+    if(!p||p.role!==role||role==='broker'||session.nextStep()?.key!==role+'Contact'||!session.fields[role==='sender'?'senderName':'recipientName']||session.fields[role==='sender'?'senderPhone':'recipientPhone'])return false;
+    await this.bot.send(chatId,`نستخدم جوالك المنتهي بـ ${p.phone.slice(-4)}؟`,{reply_markup:{inline_keyboard:[[{text:'استخدم رقمي',callback_data:`phone:${p.token}:use`},{text:'رقم آخر',callback_data:`phone:${p.token}:edit`}],...this.savedButton(session)]}});
+    return true;
+  }
+  async confirmPhone(chatId,session,token,action){
+    const p=session.phoneSuggestion,role=session.creatorRole,key=role==='sender'?'senderPhone':'recipientPhone';
+    if(!editable(session)||session.pendingChoice||!p||p.token!==token||p.role!==role||role==='broker'||session.nextStep()?.key!==role+'Contact'||session.fields[key]||!['use','edit'].includes(action))return this.bot.send(chatId,'استخدم الخيارات في الخطوة الحالية.');
+    session.phoneSuggestion=null;
+    if(action==='use')return this.bot.handleContact(chatId,session,p.phone);
+    this.bot.sharedPhone.forget(chatId);
+    return this.bot.send(chatId,'اكتب رقم الجوال الذي تريده لهذه الشحنة، أو شارك جوالك.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
   }
 
   async open(chatId, session, field, query = '') {
