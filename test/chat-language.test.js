@@ -18,3 +18,5 @@ test('shipping questions remain questions rather than names or compound shipment
  assert.equal(l.question('متى أقدر أختار الشركة؟'),'steps');assert.equal(l.question('ليش تطلبون رمز التحقق؟'),'verification');assert.equal(l.question('وش قيمة المحتويات؟'),'value');assert.equal(l.question('كيف حالك؟'),'general');
  for(const text of ['محمد عبدالله','Ahmed Alrigi','حي السلام','شارع الأمير محمد 25','كتاب','1 كيلو','عدل الوزن إلى كيلوين','أبغى أشحن كتاب من جدة إلى الرياض'])assert.equal(l.question(text),null,text);
 });
+
+test('contents value wording is understood for entry and correction',()=>{assert.equal(Number(l.extract('قيمة المحتويات: ٥٠').orderTotal),50);assert.deepEqual(l.command('عدل قيمة المحتويات إلى ٧٥'),{type:'edit',key:'orderTotal',value:'75'});});
