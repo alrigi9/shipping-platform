@@ -213,7 +213,7 @@ class Bot {
       if (message.contact && message.contact.phone_number) {
         if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,message.contact.phone_number);
         if (!editable(session)) return this.send(chatId,'أكمل الخطوة الحالية أولًا؛ تغيير البيانات متاح قبل إنشاء الطلب.');
-        await this.handleContact(chatId, session, message.contact.phone_number);
+        await this.handleContact(chatId, session, message.contact.phone_number, message.contact);
         return;
       }
       const text = (message.text || '').trim();
@@ -236,6 +236,7 @@ class Bot {
         return this.promptMissing(chatId,session);
       }
 
+      if(text==='مستودعاتي وعناويني'&&editable(session)){const group=session.nextStep()?.group;if(['sender','recipient'].includes(group))return this.locations.saved(chatId,session,group==='sender'?'s':'r');return this.promptMissing(chatId,session);}
       if(editable(session)){const answer=this.experience.faq(text,session);if(answer){await this.send(chatId,answer);return this.promptMissing(chatId,session);}this.experience.snapshot(session);}
       if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,text);
       if (session.stage === STAGES.VERIFYING) return this.handleOtpCode(chatId, session, text);
@@ -318,7 +319,7 @@ class Bot {
     await this.send(chatId, 'تم إغلاق المسودة. متابعة الطلبات السابقة مستمرة. أرسل /start للبدء.');
   }
 
-  async handleContact(chatId, session, phoneNumber) {
+  async handleContact(chatId, session, phoneNumber, contact = {}) {
     const normalized = normalizeDigits(phoneNumber).replace(/[\s-]/g, '');
     const local = normalized.startsWith('+966') ? '0' + normalized.slice(4) : normalized.startsWith('966') ? '0' + normalized.slice(3) : normalized;
     if (!/^05\d{8}$/.test(local)) {
@@ -332,6 +333,9 @@ class Bot {
     }
     const field = step.group === 'recipient' ? 'recipientPhone' : 'senderPhone';
     session.fields[field] = local;
+    const nameField=step.group==='recipient'?'recipientName':'senderName';
+    const contactName=[contact.first_name,contact.last_name].filter(v=>typeof v==='string').join(' ').trim();
+    if(!session.fields[nameField]){const clean=sanitizeFields({[nameField]:contactName});if(clean[nameField])session.fields[nameField]=clean[nameField];}
     if (field === 'senderPhone') {
       delete session.fields.senderAddressId;
       delete session.fields.senderAddressVersion;
@@ -407,7 +411,7 @@ class Bot {
     if (['city','district','senderCity','senderDistrict'].includes(step.key)) {
       const label = {city:'مدينة المستلم',district:'حي المستلم',senderCity:'مدينة المرسل',senderDistrict:'حي المرسل'}[step.key];
       await this.experience.event(chatId,'address');
-      const options=menu(step.key);options.reply_markup.inline_keyboard.push([{text:'بحث بواجهة كاملة',callback_data:'workspace:location'}],...nav().reply_markup.inline_keyboard);
+      const options=menu(step.key);options.reply_markup.inline_keyboard.push([{text:'بحث بواجهة كاملة',callback_data:'workspace:location'}],...this.locations.savedButton(session),...nav().reply_markup.inline_keyboard);
       return this.send(chatId,`${this.experience.progress(session)}\nاختر ${label}:`,options);
     }
     const labels = step.fields.filter(field=>missing.includes(field)).map(field=>FIELD_LABELS[field]);
@@ -420,7 +424,7 @@ class Bot {
     };
     await this.experience.event(chatId,step.group==='shipment'?'details':'contact');
     const text=prompts[step.key] || `أرسل ${labels.join(' و')}.`;
-    await this.send(chatId,`${this.experience.progress(session)}\n${text}`,nav());
+    await this.send(chatId,`${this.experience.progress(session)}\n${text}`,{reply_markup:{inline_keyboard:[...this.locations.savedButton(session),...nav().reply_markup.inline_keyboard]}});
   }
 
   // Resolves city/district names to catalog IDs and short codes to full
@@ -735,7 +739,7 @@ class Bot {
         }
         await this.telegram.answerCallbackQuery(query.id);
         await this.experience.event(chatId,'role');
-        return this.send(chatId,`نبدأ ببياناتك بصفتك ${role==='sender' ? 'المرسل' : 'المستلم'}. أرسل اسمك وجوالك.\nرمز التحقق بيصلك أنت قبل إنشاء الطلب.`,{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+        return this.send(chatId,`نبدأ ببياناتك بصفتك ${role==='sender' ? 'المرسل' : 'المستلم'}. اختر من مستودعاتك وعناوينك المحفوظة، أو أرسل اسمك وجوالك.\nإذا احتجنا تحققًا، سيصلك الرمز أنت.`,{reply_markup:{keyboard:[[{text:'مستودعاتي وعناويني'}],[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
       }
       if (!session.creatorRole && !session.orderId) {
         await this.telegram.answerCallbackQuery(query.id);
@@ -750,6 +754,12 @@ class Bot {
         const details=[courier.service?.description,...(courier.service?.notices || []),courier.service?.warning].filter(Boolean);
         await this.send(chatId,`شروط ${courier.name}:\n\n${[...new Set(details)].join('\n\n') || 'لم يرد تنبيه إضافي من الشركة.'}`);
         return;
+      }
+      if(kind==='address'){
+        await this.telegram.answerCallbackQuery(query.id);
+        const [token,side,action]=rest,group=session.nextStep()?.group;
+        if(token!==session.roleToken||!editable(session)||!['s','r'].includes(side)||group!==(side==='s'?'sender':'recipient'))return this.send(chatId,'استخدم زر العناوين في الخطوة الحالية.');
+        return action==='login'?this.locations.login(chatId,session,side):this.locations.saved(chatId,session,side);
       }
       if (kind === 'pick') return this.locations.handle(chatId,session,query,rest);
       if (['loc','saved','login-address','locations'].includes(kind)) {
