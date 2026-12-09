@@ -11,12 +11,16 @@ const FIELDS = {
   district: {label:'حي المستلم', city:false, side:'r', id:'districtId', parent:'cityId'},
 };
 const editable = session => !session.orderId && [STAGES.COLLECTING, STAGES.REVIEW, STAGES.NEEDS_CITY, STAGES.NEEDS_DISTRICT].includes(session.stage);
-function menu() {
-  return {reply_markup:{inline_keyboard:[
+function menu(group) {
+  const rows=[
     [{text:'📍 مدينة المرسل',callback_data:'loc:senderCity'},{text:'حي المرسل',callback_data:'loc:senderDistrict'}],
     [{text:'📍 مدينة المستلم',callback_data:'loc:city'},{text:'حي المستلم',callback_data:'loc:district'}],
     [{text:'عنوان مرسل محفوظ',callback_data:'saved:s'},{text:'عنوان مستلم محفوظ',callback_data:'saved:r'}],
-  ]}};
+  ];
+  if (group==='sender') return {reply_markup:{inline_keyboard:[rows[0],[rows[2][0]]]}};
+  if (group==='recipient') return {reply_markup:{inline_keyboard:[rows[1],[rows[2][1]]]}};
+  if (group==='shipment') return {reply_markup:{inline_keyboard:[[{text:'تعديل العناوين',callback_data:'locations'}]]}};
+  return {reply_markup:{inline_keyboard:rows}};
 }
 
 class LocationPicker {
