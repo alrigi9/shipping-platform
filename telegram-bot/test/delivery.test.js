@@ -46,3 +46,6 @@ test('late verified payment reopens a closed unpaid watch but never bypasses a b
  const f=fixture(t),j=f.track('order-late');j.closed=true;f.client.deliveryControl=async()=>({paymentState:'paid',labelReady:true});await f.bot.delivery.tick();assert.ok(j.deliveryMessageId);
  const k=f.track('order-blocked');k.blocked=true;k.closed=false;f.bot.delivery.controlAt=0;await f.bot.delivery.tick();assert.equal(k.blocked,true);assert.equal(k.deliveryMessageId,undefined);
 });
+test('graceful shutdown waits for active delivery work before completing',async t=>{
+ const f=fixture(t);f.bot.delivery.busy.add('in-flight');let completed=false;const draining=f.bot.drain(1000).then(result=>{completed=true;return result;});await new Promise(r=>setTimeout(r,10));assert.equal(completed,false);f.bot.delivery.busy.clear();assert.equal(await draining,true);assert.equal(f.bot.running,false);
+});

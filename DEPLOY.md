@@ -38,6 +38,7 @@ stable `NRestarts`, and the service logs. Do not poll getUpdates separately.
 Current server configuration:
 - `SHIPCHAT_BASE_URL=http://127.0.0.1:18089`
 - `SHIPCHAT_PENDING_PAYMENTS_PATH=/var/lib/shipchat-telegram/pending-payments.json`
+- `TimeoutStopSec=130` allows in-flight file delivery to drain during restart.
 - `StateDirectory=shipchat-telegram`, directory mode 0700; encrypted files 0600.
 
 ## How it runs with the server

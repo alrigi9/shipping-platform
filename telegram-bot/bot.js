@@ -96,6 +96,7 @@ class Bot {
     this.catalogs = new Map(); // chatId -> Catalog
     this.offset = 0;
     this.running = false;
+    this.activeUpdates = 0;
     this.locations = new LocationPicker(this);
     this.delivery = new DeliveryQueue(this);
     this.experience = new Experience(this);
@@ -141,11 +142,12 @@ class Bot {
     while (this.running) {
       try {
         const updates = await this.telegram.getUpdates(this.offset, 30);
+        if(!this.running)break;
         // Preserve order within a conversation, while slow catalogs do not block all chats.
         const groups=new Map();
         for(const update of updates||[]){const id=update.message?.chat?.id||update.callback_query?.message?.chat?.id||0;if(!groups.has(id))groups.set(id,[]);groups.get(id).push(update);}
         const work=[...groups.values()];
-        for(let i=0;i<work.length;i+=4)await Promise.all(work.slice(i,i+4).map(async batch=>{for(const update of batch)await this.handleUpdate(update);}));
+        for(let i=0;i<work.length;i+=4)await Promise.all(work.slice(i,i+4).map(async batch=>{this.activeUpdates++;try{for(const update of batch)await this.handleUpdate(update);}finally{this.activeUpdates--;}}));
         for(const update of updates||[])this.offset=Math.max(this.offset,update.update_id+1);
       } catch (e) {
         // 409 = another getUpdates consumer is running (e.g. a test
@@ -161,6 +163,12 @@ class Bot {
     this.running = false;
     this.delivery.stop();
     for (const session of this.sessions.values()) session.stopPaymentWatch();
+  }
+
+  async drain(timeoutMs=125000){
+    this.stop();const deadline=Date.now()+timeoutMs;
+    while(this.delivery.busy.size||this.delivery.maintenanceBusy||this.activeUpdates){if(Date.now()>=deadline)return false;await sleep(50);}
+    return true;
   }
 
   // ---------- pending-payment persistence ----------
@@ -898,10 +906,11 @@ async function main() {
     paymentPollIntervalMs: config.paymentPollIntervalMs,
     paymentPollMaxAttempts: config.paymentPollMaxAttempts,
   });
-  const shutdown = () => {
-    // eslint-disable-next-line no-console
-    console.log('[bot] Shutting down.');
-    bot.stop();
+  let stopping=false;
+  const shutdown = async () => {
+    if(stopping)return;stopping=true;
+    console.log('[bot] Shutting down; finishing active work.');
+    if(!await bot.drain())console.error('[bot] Stop deadline reached; persisted jobs will resume.');
     process.exit(0);
   };
   process.on('SIGINT', shutdown);

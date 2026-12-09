@@ -123,3 +123,18 @@ sends none, so server-to-server calls pass). POSTs send
 - `GET /telegram-checkout/:id` — no-store Mini App shell. 3DS returns to this
   route; the per-checkout token is restored from sessionStorage. Closing the
   Mini App returns to the bot; its normal watcher handles fulfillment.
+
+## Professional channel additions
+
+- `POST /api/telegram/workspaces`: purpose-scoped location/review/company/calculator window; owner check for company quotes.
+- `GET /api/telegram/workspaces/:id`: short-lived bearer capability; encrypted payload, no account authorization.
+- `POST /api/telegram/journey`: owned journey milestones; accepts no field values or transcript.
+- `POST /api/orders/:id/telegram-delivery`: owner-scoped operational report; cannot change payment/shipping state.
+- `GET /api/telegram/delivery/:id`: owner-scoped status/retry control, separate from checkout request quota.
+- `GET /api/orders?page=…`: account/guest order history.
+- `GET /api/chat/support/:id`: owner-scoped ticket response, including older tickets.
+- `GET /api/admin/telegram-overview` and `POST /api/admin/telegram-delivery/:id/retry`: existing admin authentication required.
+
+The website's existing quote, catalogs, invoice, checkout, sync and label APIs
+remain authoritative. Telegram `sendData` responses are validated against current
+conversation nonce/role/step/order and current catalog/quote data.

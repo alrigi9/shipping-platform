@@ -40,6 +40,9 @@ cannot be guaranteed if Telegram accepted a file but the HTTP acknowledgement wa
 lost before it reached the server; that ambiguous failure may produce a repeat
 on retry. Receipt-confirmed uploads are not repeated automatically.
 
+Graceful shutdown stops new polling and waits up to 125 seconds for active
+updates/delivery to finish; configure systemd `TimeoutStopSec=130`.
+
 The order card is edited in place when possible. My orders survives a conversation
 reset; existing server orders can be reopened. Unpaid created orders can return
 to carrier selection, and eligible expired invoices can be renewed explicitly.
