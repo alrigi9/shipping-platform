@@ -22,6 +22,34 @@ class LocationPicker {
   savedButton(session){const group=session.nextStep()?.group;if(!['sender','recipient'].includes(group))return [];return [[{text:group==='sender'?'مستودعاتي وعناويني — للمرسل':'عناويني المحفوظة — للمستلم',callback_data:`address:${session.roleToken}:${group==='sender'?'s':'r'}`}]];}
 
 
+  async start(chatId,session,user={}){
+    const role=session.creatorRole,side=role==='sender'?'s':'r';
+    const name=sanitizeFields({senderName:[user.first_name,user.last_name].filter(v=>typeof v==='string').join(' ')}).senderName;
+    session.nameSuggestion=name?{name,role,token:randomBytes(6).toString('hex')}:null;
+    try{
+      const client=this.bot.clientFor(chatId),auth=await client.customerSession();
+      if(auth.authenticated){
+        this.bot.accounts.remember(chatId,client,auth);
+        const result=await client.getAddresses(),preferred=(result.addresses||[]).find(a=>a.isDefault);
+        if(preferred){session.pendingChoice={saved:true,suggested:true,side,options:[preferred],page:0};session.stage=STAGES.NEEDS_CITY;return this.render(chatId,session);}
+      }
+    }catch{await this.bot.send(chatId,'تعذر تحميل عناوينك الآن. يمكنك إعادة المحاولة من زر مستودعاتي وعناويني أو إدخال بياناتك.');}
+    return this.manualStart(chatId,session);
+  }
+  async manualStart(chatId,session){
+    const p=session.nameSuggestion,role=session.creatorRole;
+    if(p&&p.role===role&&!session.fields[role==='sender'?'senderName':'recipientName'])return this.bot.send(chatId,`اسمك في تيلجرام: ${p.name}\nنستخدمه في الشحنة؟`,{reply_markup:{inline_keyboard:[[{text:'استخدم هذا الاسم',callback_data:`name:${p.token}:use`},{text:'تعديل الاسم',callback_data:`name:${p.token}:edit`}],...this.savedButton(session)]}});
+    return this.bot.send(chatId,`نبدأ ببياناتك بصفتك ${role==='sender'?'المرسل':'المستلم'}. اختر من مستودعاتك وعناوينك المحفوظة، أو أرسل اسمك وجوالك.\nإذا احتجنا تحققًا، سيصلك الرمز أنت.`,{reply_markup:{keyboard:[[{text:'مستودعاتي وعناويني'}],[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+  }
+  async confirmName(chatId,session,token,action){
+    const p=session.nameSuggestion,role=session.creatorRole,key=role==='sender'?'senderName':'recipientName';
+    if(!editable(session)||session.pendingChoice||!p||p.token!==token||p.role!==role||session.nextStep()?.key!==role+'Contact'||session.fields[key]||!['use','edit'].includes(action))return this.bot.send(chatId,'استخدم الخيارات في الخطوة الحالية.');
+    session.nameSuggestion=null;session.pendingChoice=null;
+    if(action==='use')session.fields[key]=p.name;
+    await this.bot.send(chatId,action==='use'?`تم اختيار الاسم: ${p.name}.`:'اكتب الاسم الذي تريده على الشحنة.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
+    if(action==='use')return this.resume(chatId,session);
+  }
+
   async open(chatId, session, field, query = '') {
     const spec = FIELDS[field];
     if (!spec || !editable(session)) return this.bot.send(chatId, 'تعديل العنوان متاح قبل إنشاء الطلب. لطلب جديد أرسل /start.');
@@ -57,6 +85,7 @@ class LocationPicker {
     p.page = Math.max(0,Math.min(p.page,totalPages-1));
     const start = p.page*PAGE_SIZE;
     const prefix = `pick:${p.token}`;
+    if(p.suggested){const a=p.options[0];return this.bot.send(chatId,`تستخدم عنوانك المحفوظ «${a.label}»؟\n${a.city} — ${a.district}\nسيُستخدم عنوانًا ${p.side==='s'?'للمرسل':'للمستلم'}.`,{reply_markup:{inline_keyboard:[[{text:'استخدم العنوان',callback_data:`${prefix}:item:0`}],[{text:'اختر عنوانًا آخر',callback_data:`${prefix}:other`},{text:'عنوان جديد',callback_data:`${prefix}:back`}]]}});}
     const buttons = p.options.slice(start,start+PAGE_SIZE).map((item,index)=>[{
       text: String(p.saved ? `${item.isDefault ? '⭐ ' : ''}${item.label} — ${item.city}` : item.name).slice(0,60),
       callback_data:`${prefix}:item:${start+index}`,
@@ -82,9 +111,11 @@ class LocationPicker {
     if (action === 'back') {
       session.pendingChoice = null;
       session.stage = STAGES.COLLECTING;
+      if(p.suggested)return this.manualStart(chatId,session);
       if (session.isComplete()) return this.bot.showReview(chatId,session);
       return this.bot.promptMissing(chatId,session);
     }
+    if(p.suggested&&action==='other')return this.saved(chatId,session,p.side);
     if (action === 'page') {
       const page = Number(value);
       if (Number.isInteger(page) && page>=0 && page*PAGE_SIZE<p.options.length) p.page=page;

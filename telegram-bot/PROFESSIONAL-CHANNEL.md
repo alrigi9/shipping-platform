@@ -133,3 +133,11 @@ unauthenticated users verify before seeing the list. Selecting re-reads ownershi
 and version, fills only the requested party, and never updates the saved address.
 Retired global buttons remain inert. Telegram contact first/last names fill only
 a missing name in the current contact step; existing names are preserved.
+
+Verified returning customers are now offered their account's default address
+immediately after role selection: use it, choose another, or enter a new address.
+No fields are applied until confirmation; the existing ownership/version reread
+still runs when selected. Unauthenticated sessions never fetch private addresses.
+If manual entry is needed, the current Telegram user's first/last name is offered
+as an editable suggestion, never treated as a verified legal name or phone.
+Suggestions remain in conversation memory and are cleared with a new shipment.

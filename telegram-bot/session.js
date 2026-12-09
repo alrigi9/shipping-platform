@@ -114,6 +114,7 @@ class Session {
     this.preferred = null;
     this.journeyId = null;
     this.historyLogin = null;
+    this.nameSuggestion = null;
   }
 
   touch() {
