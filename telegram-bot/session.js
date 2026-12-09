@@ -64,6 +64,7 @@ class Session {
     this.chatId = chatId;
     this.stage = STAGES.CHOOSING_ROLE;
     this.creatorRole = null;
+    this.brokerPhone = null;
     this.roleToken = randomBytes(6).toString('hex');
     this.fields = {
       senderName: '',
@@ -122,18 +123,18 @@ class Session {
   }
 
   chooseRole(role) {
-    if (this.stage !== STAGES.CHOOSING_ROLE || !['sender','recipient'].includes(role) || this.orderId) return false;
+    if (this.stage !== STAGES.CHOOSING_ROLE || !['sender','recipient','broker'].includes(role) || this.orderId) return false;
     this.creatorRole = role;
     this.stage = STAGES.COLLECTING;
     return true;
   }
 
   creatorPhone() {
-    return this.creatorRole === 'sender' ? this.fields.senderPhone : this.creatorRole === 'recipient' ? this.fields.recipientPhone : null;
+    return this.creatorRole === 'broker' ? this.brokerPhone : this.creatorRole === 'sender' ? this.fields.senderPhone : this.creatorRole === 'recipient' ? this.fields.recipientPhone : null;
   }
 
   orderedGroups() {
-    return this.creatorRole === 'sender' ? [FIELD_GROUPS[1],FIELD_GROUPS[0],FIELD_GROUPS[2]] : FIELD_GROUPS;
+    return ['sender','broker'].includes(this.creatorRole) ? [FIELD_GROUPS[1],FIELD_GROUPS[0],FIELD_GROUPS[2]] : FIELD_GROUPS;
   }
 
   // Fields the bot still needs (labels, in collection order).
@@ -166,7 +167,7 @@ class Session {
   }
 
   isComplete() {
-    return !!this.creatorRole && this.missingFields().length === 0;
+    return !!this.creatorRole && (this.creatorRole!=='broker'||!!this.brokerPhone) && this.missingFields().length === 0;
   }
 
   // True when nothing has happened in this conversation yet: fresh
@@ -185,7 +186,7 @@ class Session {
     const f = this.fields;
     const lines = [
       '📦 تأكيد بيانات الشحنة:',
-      `أنت ${this.creatorRole === 'sender' ? 'المرسل' : 'المستلم'} — جوال صاحب الطلب: ${this.creatorPhone() || ''}`,
+      `أنت ${this.creatorRole === 'broker' ? 'وسيط شحن' : this.creatorRole === 'sender' ? 'المرسل' : 'المستلم'} — جوال صاحب الطلب: ${this.creatorPhone() || ''}`,
       '',
       `المرسل: ${f.senderName} — ${f.senderPhone}`,
       `من: ${f.senderCity}، حي ${f.senderDistrict}`,
@@ -208,6 +209,7 @@ class Session {
   orderBody() {
     const f = this.fields;
     return {
+      creatorRole: this.creatorRole,
       senderName: f.senderName,
       senderPhone: f.senderPhone,
       senderCityId: f.senderCityId,

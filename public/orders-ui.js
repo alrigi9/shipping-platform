@@ -126,6 +126,7 @@ function orderCard(order,isAdmin=false){
   if(info.cancelRequested){const note=document.createElement('p');note.className='hint';note.textContent='طلب إلغاء / استرداد مسجل. استرداد المال وإلغاء الشحنة لدى الناقل عمليتان منفصلتان.';card.appendChild(note);}
   if(isAdmin){
   const shipment=orderSection(card,'المرسل والمستلم وتفاصيل الشحنة');const addresses=document.createElement('div');addresses.className='order-data';shipment.append(addresses);
+  if(d.creator){dataItem(addresses,'منشئ الطلب',`${({broker:'وسيط شحن',sender:'مرسل',recipient:'مستلم'})[d.creator.role]||'صاحب الحساب'} — ${d.creator.phone||''}`);dataItem(addresses,'حساب منشئ الطلب',d.creator.accountId||'');}
   dataItem(addresses,'المرسل',d.sender?`${d.sender.name} — ${d.sender.phone}`:'');dataItem(addresses,'عنوان الاستلام',d.sender?`${d.sender.city}، ${d.sender.district}، ${d.sender.address}`:'');
   dataItem(addresses,'المستلم',`${d.recipientName||''} — ${d.recipientPhone||''}`);dataItem(addresses,'عنوان التوصيل',`${d.city||''}، ${d.district||''}، ${d.address||''}`);
   dataItem(addresses,'المحتويات',`${d.itemDescription||''} — ${d.weightKg||''} كغ — ${d.noOfBox||1} صندوق`);dataItem(addresses,'قيمة المحتويات (ريال)',money(d.orderTotal));

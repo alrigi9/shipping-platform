@@ -280,7 +280,7 @@ test('old confirmation buttons cannot bypass missing fields or restart payment',
   await bot.handleUpdate(callback(44, 'confirm'));
   assert.equal(shipchat.lastOrderBody, undefined);
   assert.equal(shipchat.otpSent.length, 0);
-  assert.match(telegram.sent.at(-1).text, /المرسل أو المستلم/);
+  assert.match(telegram.sent.at(-1).text, /أنت في هذه الشحنة/);
   recipientSession(bot, 44).stage = 'review';
   await bot.handleUpdate(callback(44, 'confirm'));
   assert.match(telegram.sent.at(-1).text, /أرسل اسم المستلم/);
@@ -919,7 +919,7 @@ for (const role of ['sender','recipient']) {
     bot.agent.respond=async()=>{throw new Error('guided input must not require a model');};
     await bot.handleUpdate(update(id,'/new'));
     const buttons=telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat();
-    assert.deepEqual(buttons.map(b=>b.text),['📦 أنا المرسل','📬 أنا المستلم']);
+    assert.deepEqual(buttons.map(b=>b.text),['📦 أنا المرسل','📬 أنا المستلم','👤 أنا وسيط شحن']);
     assert.equal(s.nextStep(),null);
     assert.equal(shipchat.otpSent.length,0);
     await chooseRole(bot,id,role);
@@ -1146,4 +1146,19 @@ test('Telegram profile names are suggestions only and editable without changing 
 test('expired sessions do not reveal a saved default; failed address reads retain manual entry',async t=>{
  const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1603,s=bot.sessionFor(id);shipchat.savedAddresses=[{id:'private',isDefault:true,label:'private-label'}];await chooseRole(bot,id,'sender');assert.equal(shipchat.addressReads,undefined);assert.equal(s.pendingChoice,null);assert.ok(telegram.sent.every(m=>!m.text.includes('private-label')));
  await bot.handleUpdate(update(id,'/new'));shipchat.authenticated=true;shipchat.getAddresses=async()=>{throw new Error('fixture failure');};await chooseRole(bot,id,'sender');assert.equal(s.pendingChoice,null);assert.ok(telegram.sent.at(-1).extra.reply_markup.keyboard);assert.ok(telegram.sent.some(m=>m.text.includes('تعذر تحميل عناوينك')));
+});
+
+test('broker verifies their own phone before collecting independent sender and recipient details',async t=>{
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1700,s=bot.sessionFor(id);
+ await chooseRole(bot,id,'broker');assert.equal(s.stage,'account_phone');assert.equal(s.fields.senderPhone,'');assert.equal(s.fields.recipientPhone,'');
+ await bot.handleUpdate({message:{chat:{id,type:'private'},contact:{phone_number:'0552222222',first_name:'Broker'}}});assert.deepEqual(shipchat.otpSent,['0552222222']);assert.equal(s.fields.senderName,'');
+ await bot.handleUpdate(update(id,'000000'));assert.equal(s.stage,'verifying');assert.equal(shipchat.lastOrderBody,undefined);
+ await bot.handleUpdate(update(id,'123456'));assert.equal(s.nextStep().group,'sender');assert.equal(s.creatorPhone(),'0552222222');
+ seedDetails(bot,id);s.stage='review';await bot.handleUpdate(callback(id,'confirm'));assert.equal(s.stage,'choosing_carrier');assert.deepEqual(shipchat.otpSent,['0552222222']);
+ assert.equal(shipchat.lastOrderBody.creatorRole,'broker');assert.equal(shipchat.lastOrderBody.senderPhone,'0550000000');assert.equal(shipchat.lastOrderBody.recipientPhone,'0551111111');assert.equal(shipchat.lastOrderBody.brokerPhone,undefined);
+ await bot.handleUpdate(update(id,'/new'));await chooseRole(bot,id,'broker');assert.equal(s.nextStep().group,'sender');assert.deepEqual(shipchat.otpSent,['0552222222']);
+});
+test('expired broker authentication rechecks the broker phone, never either shipping contact',async t=>{
+ const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1701,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0552222222';await chooseRole(bot,id,'broker');seedDetails(bot,id);s.stage='review';shipchat.authenticated=false;
+ await bot.handleUpdate(callback(id,'confirm'));assert.deepEqual(shipchat.otpSent,['0552222222']);assert.equal(shipchat.lastOrderBody,undefined);await bot.handleUpdate(update(id,'123456'));assert.equal(s.stage,'choosing_carrier');assert.equal(s.fields.senderPhone,'0550000000');assert.equal(s.fields.recipientPhone,'0551111111');
 });

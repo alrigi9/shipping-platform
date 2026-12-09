@@ -141,3 +141,20 @@ still runs when selected. Unauthenticated sessions never fetch private addresses
 If manual entry is needed, the current Telegram user's first/last name is offered
 as an editable suggestion, never treated as a verified legal name or phone.
 Suggestions remain in conversation memory and are cleared with a new shipment.
+
+### Shipping broker role
+
+The “أنا وسيط شحن” role verifies the broker's own account before collecting
+the actual sender and recipient. Its phone is independent of shipment fields;
+shared contacts, saved addresses and model extraction cannot replace it. A
+valid remembered account skips a new OTP, while expired/revoked sessions must
+verify again. The broker's Telegram profile name is not suggested as the sender.
+
+The website offers the same role and an editable broker-phone verification
+dialog. The API requires an authenticated account for broker orders even when
+optional customer verification is disabled. Order ownership remains tied to
+the authenticated account; creator role, account ID and phone are recorded
+from the server session and shown in admin details. Actual sender and recipient
+contacts still go to the shipping provider. Existing payment tracking delivers
+the label to the ordering chat/account. Role metadata does not change checkout
+idempotency or grant access to another customer's orders.

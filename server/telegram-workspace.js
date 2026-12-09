@@ -16,7 +16,7 @@ function publicRoutes(app){
   }
   if(b.mode==='review'){
    payload.fields={};for(const key of fields){const v=b.fields?.[key];if(typeof v==='string'&&v.length<=500||typeof v==='number'&&Number.isFinite(v)||v===null)payload.fields[key]=v;}
-   payload.creatorRole=b.creatorRole==='sender'?'sender':'recipient';
+   payload.creatorRole=['sender','recipient','broker'].includes(b.creatorRole)?b.creatorRole:'recipient';
   }
   if(b.mode==='companies'){
    const row=db.prepare('SELECT * FROM customer_orders WHERE id=?').get(String(b.orderId||''));

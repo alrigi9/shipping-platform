@@ -19,7 +19,7 @@ class Experience {
   if(s.creatorRole&&!s.orderId)buttons.push([{text:'حفظ المسودة ساعتين',callback_data:'draft:save'}]);
   return this.bot.send(chatId,'هلا فيك في شيب شات 👋\nأنشئ شحنتك، قارن الشركات، وتابع بوليصتك من هنا.',{reply_markup:{inline_keyboard:buttons}});
  }
- progress(s){const step=s.nextStep();if(!step)return 'مراجعة الشحنة · 4 من 4';if(step.group==='shipment')return 'تفاصيل الطرد · 3 من 4';return step.group===s.creatorRole?'بياناتك · 1 من 4':'بيانات الطرف الآخر · 2 من 4';}
+ progress(s){const step=s.nextStep();if(!step)return 'مراجعة الشحنة · 4 من 4';if(step.group==='shipment')return 'تفاصيل الطرد · 3 من 4';if(s.creatorRole==='broker')return step.group==='sender'?'بيانات المرسل · 1 من 4':'بيانات المستلم · 2 من 4';return step.group===s.creatorRole?'بياناتك · 1 من 4':'بيانات الطرف الآخر · 2 من 4';}
  async help(chatId){return this.bot.send(chatId,'أقدر أساعدك في إنشاء شحنة أو متابعة طلب.\nالسعر وطريقة تسليم الطرد تظهر قبل الدفع، وتصل البوليصة هنا بعد تأكيده.',{reply_markup:{inline_keyboard:[[{text:'طلب مساعدة من الإدارة',callback_data:'support:new'},{text:'ردود الإدارة',callback_data:'support:replies'}],[{text:'الرئيسية',callback_data:'home'}]]}});}
  faq(text,s){if(!/[؟?]|^(هل|كيف|وين|وش|ليش|متى)/.test(text))return null;
   if(/مندوب|البيت|بيتي|الفرع|فرع|خزان/.test(text))return s.selectedCourier?.service?.label||'طريقة التسليم تختلف حسب الشركة. ستظهر قبل الدفع: استلام من عنوان المرسل أو تسليم للفرع أو الخزانة.';
