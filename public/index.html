@@ -453,11 +453,11 @@
       <div id="quoteResults" class="quote-results hidden" aria-live="polite"></div>
     </section>
     <div class="card">
-      <div class="workspace-heading"><div><h2>إنشاء شحنة</h2><p>جهّز بياناتك، قارن الشركات، واستلم البوليصة.</p></div><div class="entry-modes"><button id="startWithChat" type="button" class="secondary">ابدأ بالمحادثة</button><button id="startWithForm" type="button" class="primary" aria-pressed="true">عبّئ النموذج</button></div></div><ol id="shipmentSteps" class="shipment-steps" aria-label="مراحل الشحنة"><li aria-current="step">العناوين</li><li>الشحنة</li><li>الشركة</li><li>الدفع</li></ol><div id="wizardMessage" role="status" class="hint"></div>
-      <div id="draftNotice" class="settings-box hidden"><p>لديك بيانات شحنة لم تكملها على هذا الجهاز.</p><button id="restoreDraft" class="secondary" type="button">استكمال البيانات</button><button id="discardDraft" class="secondary" type="button">حذف المسودة</button></div><form id="webForm">
+      <div class="workspace-heading"><div><h2>إنشاء شحنة</h2><p>اختر شركة من الحاسبة، أكمل البيانات، ثم أكد السعر وادفع.</p></div><div class="entry-modes"><button id="startWithChat" type="button" class="secondary">مساعدة بالشات</button><button id="startWithForm" type="button" class="primary" aria-pressed="true">عبّئ النموذج</button></div></div><ol id="shipmentSteps" class="shipment-steps" aria-label="مراحل الشحنة"><li aria-current="step">العناوين</li><li>الشحنة</li><li>الشركة</li><li>الدفع</li></ol><div id="wizardMessage" role="status" class="hint"></div>
+      <div id="draftNotice" class="settings-box hidden"><p>لديك بيانات شحنة لم تكملها على هذا الجهاز.</p><button id="restoreDraft" class="secondary" type="button">استكمال البيانات</button><button id="discardDraft" class="secondary" type="button">حذف المسودة</button></div><p class="checkout-roadmap" data-verification-notice>يمكنك مقارنة الشركات واختيار شركة مبدئيًا دون تحقق. قد يُطلب تأكيد الجوال بعد مراجعة البيانات وقبل تأكيد الشركة والدفع.</p><div id="calculatorChoiceNotice" class="settings-box hidden" role="status"></div><form id="webForm">
         <fieldset class="shipment-section sender-section">
         <legend>بيانات المرسل</legend>
-        <p class="section-purpose">مكان استلام الشحنة — من أين تُرسل؟</p>
+        <p class="section-purpose">عنوان المرسل — من أين تُرسل؟</p>
         <div id="savedSenderBox" class="hidden"><label for="savedSender">عناوين الاستلام في حسابك</label><select id="savedSender"><option value="">عنوان جديد</option></select><p class="hint">تظهر هنا عناوين حسابك فقط.</p></div>
         <label for="senderName">اسم المرسل</label><input id="senderName" name="senderName" required minlength="2" autocomplete="name">
         <label for="senderPhone">جوال المرسل</label><div class="phone-field"><span class="phone-prefix" aria-label="مفتاح السعودية">+966</span><input id="senderPhone" name="senderPhone" type="tel" required inputmode="numeric" pattern="5[0-9]{8}" minlength="9" maxlength="9" placeholder="5xxxxxxxx" autocomplete="tel-national" aria-describedby="senderPhoneHint"></div><div class="hint" id="senderPhoneHint">9 أرقام تبدأ بـ5، بدون الصفر أو مفتاح الدولة.</div>
@@ -469,7 +469,7 @@
         <label for="senderDistrictSearch">حي المرسل</label><div class="city-search"><input id="senderDistrictSearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="senderDistrictResults" autocomplete="off" placeholder="اختر المدينة أولًا" required disabled><div id="senderDistrictResults" class="city-results hidden" role="listbox" aria-label="نتائج الأحياء"></div></div><select id="senderDistrictSelect" name="senderDistrictId" hidden aria-hidden="true" tabindex="-1"><option value="">اختر المدينة أولًا</option></select>
         <p class="hint" data-district-status="senderDistrictSelect" role="status"></p><button type="button" class="secondary hidden" data-district-retry="senderDistrictSelect">إعادة تحميل الأحياء</button>
         <label for="senderAddress">عنوان استلام الشحنة</label><input id="senderAddress" name="senderAddress" required minlength="5" placeholder="الشارع ورقم المبنى والتفاصيل اللازمة للاستلام">
-        <p class="hint">تُستلم الشحنة من العنوان المكتوب هنا.</p></div><div id="saveSenderBox" class="hidden"><label for="savedSenderLabel">اسم لحفظ العنوان</label><input id="savedSenderLabel" placeholder="مثال: المستودع الرئيسي" maxlength="60"><label class="otp-check"><input id="savedSenderDefault" type="checkbox"> اجعله عنواني الافتراضي</label><button id="saveSender" class="secondary" type="button">حفظ عنوان جديد</button><p id="saveSenderMessage" role="status"></p></div>
+        <p class="hint">الاستلام من هذا العنوان أو التسليم للفرع يعتمد على طريقة التسليم الموضحة في عرض الشركة.</p></div><div id="saveSenderBox" class="hidden"><label for="savedSenderLabel">اسم لحفظ العنوان</label><input id="savedSenderLabel" placeholder="مثال: المستودع الرئيسي" maxlength="60"><label class="otp-check"><input id="savedSenderDefault" type="checkbox"> اجعله عنواني الافتراضي</label><button id="saveSender" class="secondary" type="button">حفظ عنوان جديد</button><p id="saveSenderMessage" role="status"></p></div>
         </fieldset>
         <fieldset class="shipment-section recipient-section">
         <legend>بيانات المستلم</legend>
@@ -498,8 +498,8 @@
         <input name="itemDescription" required minlength="3" value="شحنة" placeholder="مثال: ملابس">
         <div class="row parcel-numbers">
           <div>
-            <label for="orderTotal">قيمة الطلب</label>
-            <input id="orderTotal" name="orderTotal" inputmode="decimal" lang="en" dir="ltr" type="number" min="1" step="0.01" value="100" required placeholder="قيمة المحتويات">
+            <label for="orderTotal">قيمة المحتويات (ريال)</label>
+            <input id="orderTotal" name="orderTotal" inputmode="decimal" lang="en" dir="ltr" type="number" min="1" step="0.01" required placeholder="اكتب قيمة ما بداخل الطرد" aria-describedby="contentsValueHint"><p id="contentsValueHint" class="hint">قيمة الأغراض داخل الطرد، وليست رسوم الشحن أو مبلغًا يُحصّل من المستلم.</p>
           </div>
           <div>
             <label for="weightKg">الوزن (كغ)</label>
@@ -769,7 +769,7 @@
 <script src="/orders-ui.js"></script>
 <script src="/authentica-ui.js"></script>
 <script src="/customer-auth.js"></script>
-<dialog id="shipmentReview"><h2>راجع بيانات الشحنة</h2><div id="shipmentReviewDetails"></div><p class="hint">لن يتم خصم أي مبلغ الآن. ستختار الشركة وتراجع السعر قبل الدفع.</p><div class="action-row"><button id="confirmShipmentReview" class="primary">تأكيد وعرض شركات الشحن</button><button id="editShipmentReview" class="secondary">تعديل البيانات</button></div></dialog>
+<dialog id="shipmentReview"><h2>راجع بيانات الشحنة</h2><div id="shipmentReviewDetails"></div><p class="hint" data-verification-notice>بعد المراجعة قد يُطلب تأكيد جوالك، ثم تؤكد الشركة والسعر النهائي قبل الدفع. لن يُخصم مبلغ الآن.</p><div class="action-row"><button id="confirmShipmentReview" class="primary">تأكيد وعرض شركات الشحن</button><button id="editShipmentReview" class="secondary">تعديل البيانات</button></div></dialog>
 <script src="/account-ui.js"></script>
 <script src="/operations-ui.js"></script>
 <script src="/chat-admin.js"></script>

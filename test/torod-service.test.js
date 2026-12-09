@@ -53,3 +53,10 @@ test('overlapping order pages are deduplicated; workers share reads but manual r
  await assert.rejects(torod.findOrder('absent'),/الصفحة نفسها/);assert.equal(calls,2,'repeated pages must not consume all 100 requests');
  requests.clearOrderPages();let attempts=0;await assert.rejects(requests.orderPage('retry',async()=>{attempts++;throw new Error('down');}));await requests.orderPage('retry',async()=>{attempts++;return [];});assert.equal(attempts,2);
 });
+
+test('explicit locker and service-point handoff are distinct from branch or recipient delivery',()=>{
+ assert.equal(serviceDetails({pickupStatus:'Yes',warning:'Please drop-off this parcel at a locker'}).method,'locker');
+ assert.equal(serviceDetails({pickupStatus:'No',warning:'يلزم تسليم الطرد في نقطة تسليم'}).method,'point');
+ assert.equal(serviceDetails({pickupStatus:'Yes',warning:'Recipient delivery to a locker is available'}).method,'pickup');
+ assert.equal(serviceDetails({name:'RedBox',warning:''}).method,'unknown');
+});

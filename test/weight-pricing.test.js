@@ -28,8 +28,8 @@ test('weight tariffs validate precision and preserve configured fees when only t
 });
 test('public calculator uses the submitted weight with the same total and base weight disclosure',async()=>{
  torod.warehouseForCity=async()=>({warehouse:'fixture',city:{id:3,name:'الرياض'}});torod.getCities=async()=>[{id:4,name:'جدة'}];
- torod.quoteWithoutOrder=async input=>{assert.equal(input.weight,20);return [carrier(20.7)];};
- const r=await req('/api/quote?from=3&to=4&weight=20');assert.equal(r.status,200);const q=(await r.json()).carriers[0];assert.equal(q.priceSar,22.74);assert.equal(q.weightPricing.includedKg,15);assert.equal(q.weightPricing.extraKg,5);assert.equal(q.regularPriceSar,26.75);
+ torod.quoteWithoutOrder=async input=>{assert.equal(input.weight,20);return [{...carrier(20.7),warning:'You have to drop-off this parcel at the nearest SMSA retail outlet'}];};
+ const r=await req('/api/quote?from=3&to=4&weight=20');assert.equal(r.status,200);const q=(await r.json()).carriers[0];assert.equal(q.priceSar,22.74);assert.equal(q.weightPricing.includedKg,15);assert.equal(q.weightPricing.extraKg,5);assert.equal(q.regularPriceSar,26.75);assert.equal(q.service.method,'branch');assert.match(q.service.description,/فرع/);
 });
 test('order, payment intent and resume use trusted stored weight; repricing does not alter a pending payment',async()=>{
  const cookie=(await req('/api/session')).headers.get('set-cookie').split(';')[0],owner=crypto.createHash('sha256').update(cookie.split('=')[1]).digest('hex'),id='sh0000000001';
