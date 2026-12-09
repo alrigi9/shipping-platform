@@ -16,13 +16,14 @@ const { ShipChatClient, ShipChatError } = require('./shipchat');
 const { Catalog } = require('./catalog');
 const { Session, STAGES, FIELD_LABELS, SHIPMENT_TYPE_LABELS } = require('./session');
 const { GeminiAgent, sanitizeFields, normalizeDigits } = require('./agent');
+const { LocationPicker, menu, editable } = require('./location-picker');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const WELCOME =
   'هلا فيك في شيب شات! 👋\n\n' +
   'أنا هنا أساعدك تطلب بوليصة شحن بالمحادثة: تكتب لي تفاصيل الشحنة، أعرض لك شركات الشحن المتاحة وأسعارها، تدفع أونلاين من رابط الدفع، وتوصلك البوليصة هنا في تيلجرام.\n\n' +
-  'نشحن مع سمسا وأرامكس وجي آند تي وريدبوكس، والدفع مسبق فقط.\n\n' +
+  'نعرض شركات الشحن المتاحة لمسارك من النظام، والدفع مسبق فقط.\n\n' +
   'عشان نبدأ، اكتب لي تفاصيل الشحنة — مثال:\n' +
   '«أبغى أشحن ملابس من الرياض حي النرجس لجدة حي الروضة، الوزن 2 كيلو، وقيمتها 200 ريال»\n\n' +
   'أو اكتب من وين الشحنة ورايحة لوين وأنا أسألك عن الباقي 🙂';
@@ -31,6 +32,7 @@ const HELP_TEXT =
   'أوامر البوت:\n' +
   '/start — بدء طلب جديد\n' +
   '/cancel — إلغاء الطلب الحالي\n' +
+  '/locations — اختيار المدن والأحياء والعناوين المحفوظة\n' +
   '/help — هذه المساعدة\n\n' +
   'اكتب تفاصيل شحنتك بأي صيغة، وأنا أجمع البيانات وأعرض لك الشركات والأسعار.';
 
@@ -75,6 +77,7 @@ class Bot {
     this.catalogs = new Map(); // chatId -> Catalog
     this.offset = 0;
     this.running = false;
+    this.locations = new LocationPicker(this);
   }
 
   sessionFor(chatId) {
@@ -139,10 +142,16 @@ class Bot {
       const message = update.message;
       if (!message) return;
       const chatId = message.chat.id;
+      if (message.chat.type && message.chat.type !== 'private') {
+        await this.send(chatId,'لخصوصية بياناتك، افتح المحادثة الخاصة مع البوت وأرسل /start.');
+        return;
+      }
       const session = this.sessionFor(chatId);
       session.touch();
 
       if (message.contact && message.contact.phone_number) {
+        if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,message.contact.phone_number);
+        if (!editable(session)) return this.send(chatId,'أكمل الخطوة الحالية أولًا؛ تغيير البيانات متاح قبل إنشاء الطلب.');
         await this.handleContact(chatId, session, message.contact.phone_number);
         return;
       }
@@ -154,8 +163,18 @@ class Bot {
       if (text === '/start') return this.handleStart(chatId, session);
       if (text === '/cancel') return this.handleCancel(chatId, session);
       if (text === '/help') return this.send(chatId, HELP_TEXT);
+      if (text === '/locations' && editable(session)) {
+        session.pendingChoice=null;
+        session.stage=STAGES.COLLECTING;
+        return this.send(chatId,'اختر المدينة أو الحي أو عنوانًا محفوظًا من حسابك:',menu());
+      }
 
+      if (session.stage === STAGES.ACCOUNT_PHONE) return this.locations.phone(chatId,session,text);
       if (session.stage === STAGES.VERIFYING) return this.handleOtpCode(chatId, session, text);
+      if (session.pendingChoice) {
+        if (session.pendingChoice.saved) return this.locations.render(chatId,session);
+        return this.locations.open(chatId,session,session.pendingChoice.field,text);
+      }
       if (session.stage === STAGES.REVIEW) return this.handleReviewText(chatId, session, text);
       if (session.stage === STAGES.CHOOSING_CARRIER) {
         await this.send(chatId, carrierListText(session.couriers), carrierButtons(session.couriers));
@@ -198,7 +217,7 @@ class Bot {
     }
     // Warm the city catalog in the background so name lookups are instant.
     this.catalogFor(chatId).loadCities().catch(() => {});
-    await this.send(chatId, WELCOME);
+    await this.send(chatId, WELCOME, menu());
   }
 
   async handleCancel(chatId, session) {
@@ -215,8 +234,11 @@ class Bot {
       return;
     }
     session.fields.senderPhone = local;
+    delete session.fields.senderAddressId;
+    delete session.fields.senderAddressVersion;
     await this.send(chatId, 'تمام، حفظت رقمك 👍', { reply_markup: { remove_keyboard: true } });
-    await this.handleCollecting(chatId, session, `رقم جوالي ${local}`);
+    if (session.pendingChoice) return this.locations.render(chatId,session);
+    return this.locations.resume(chatId,session);
   }
 
   // ---------- collecting ----------
@@ -235,6 +257,10 @@ class Bot {
     }
 
     const validated = sanitizeFields(fields);
+    if (Object.keys(validated).some(key=>key.startsWith('sender'))) {
+      delete session.fields.senderAddressId;
+      delete session.fields.senderAddressVersion;
+    }
     // A corrected place name must be resolved again, never kept with an old ID.
     for (const side of [
       ['senderCity', 'senderCityId', 'senderDistrict', 'senderDistrictId'],
@@ -264,20 +290,11 @@ class Bot {
     // Model text is never an authority for completion or backend actions.
     // Ask from the actual stored fields and record the message the user saw.
     session.stage = STAGES.COLLECTING;
-    let extra = {};
+    const extra = menu();
     const missing = session.missingFields();
     const group = session.nextMissingGroup();
     const labels = (group?.fields || []).filter(field => missing.includes(field)).map(field => FIELD_LABELS[field]);
     const reply = `باقي ${group?.label || 'بيانات الشحنة'}: ${labels.join('، ')}.\nأرسلها هنا، وبعد اكتمال البيانات أعرض لك ملخص التأكيد، ثم شركات الشحن وأسعارها وأزرار الدفع داخل هذه المحادثة. قد يُطلب تحقق الجوال قبل إنشاء الطلب.`;
-    if (missing.includes('senderPhone') && session.fields.senderPhone === '') {
-      extra = {
-        reply_markup: {
-          keyboard: [[{ text: '📱 مشاركة رقم جوالي', request_contact: true }]],
-          one_time_keyboard: true,
-          resize_keyboard: true,
-        },
-      };
-    }
     await this.send(chatId, reply, extra);
   }
 
@@ -286,7 +303,6 @@ class Bot {
   // shown or an error message sent); true when resolution is done.
   async resolveGeography(chatId, session) {
     const f = session.fields;
-    const catalog = this.catalogFor(chatId);
     const client = this.clientFor(chatId);
 
     // National Address short codes first: they fill city + district +
@@ -311,63 +327,12 @@ class Bot {
       }
     }
 
-    // City names -> IDs (sender first, then recipient).
-    for (const side of [{ nameField: 'senderCity', idField: 'senderCityId', kind: 'senderCity' }, { nameField: 'city', idField: 'cityId', kind: 'city' }]) {
-      if (f[side.nameField] && !f[side.idField]) {
-        let matches;
-        try {
-          matches = await catalog.resolveCity(f[side.nameField]);
-        } catch (e) {
-          await this.send(chatId, 'تعذر جلب قائمة المدن الآن. حاول بعد لحظات.');
-          return false;
-        }
-        if (!matches.length) {
-          await this.send(chatId, `ما لقيت مدينة باسم «${f[side.nameField]}» داخل السعودية. تأكد من الاسم وأعد كتابته لو سمحت.`);
-          f[side.nameField] = '';
-          return false;
-        }
-        if (matches.length > 1) {
-          session.pendingChoice = { kind: side.kind, options: matches };
-          session.stage = STAGES.NEEDS_CITY;
-          await this.send(chatId, `أي مدينة تقصد بـ«${f[side.nameField]}»؟`, {
-            reply_markup: {
-              inline_keyboard: matches.map((c) => [{ text: c.name, callback_data: `city:${side.kind === 'senderCity' ? 's' : 'r'}:${c.id}` }]),
-            },
-          });
-          return false;
-        }
-        f[side.nameField] = matches[0].name;
-        f[side.idField] = Number(matches[0].id);
-      }
-    }
-
-    // District names -> IDs (needs the city ID first).
-    for (const side of [{ nameField: 'senderDistrict', idField: 'senderDistrictId', cityIdField: 'senderCityId', kind: 'senderDistrict' }, { nameField: 'district', idField: 'districtId', cityIdField: 'cityId', kind: 'district' }]) {
-      if (f[side.nameField] && !f[side.idField] && f[side.cityIdField]) {
-        let matches;
-        try {
-          matches = await catalog.resolveDistrict(f[side.cityIdField], f[side.nameField]);
-        } catch (e) {
-          await this.send(chatId, 'تعذر جلب قائمة الأحياء الآن. حاول بعد لحظات.');
-          return false;
-        }
-        if (!matches.length) {
-          await this.send(chatId, `ما لقيت حي باسم «${f[side.nameField]}» في ${side.kind === 'senderDistrict' ? f.senderCity : f.city}. تأكد من الاسم وأعد كتابته لو سمحت.`);
-          f[side.nameField] = '';
-          return false;
-        }
-        if (matches.length > 1) {
-          session.pendingChoice = { kind: side.kind, options: matches };
-          session.stage = STAGES.NEEDS_DISTRICT;
-          await this.send(chatId, `أي حي تقصد بـ«${f[side.nameField]}»؟`, {
-            reply_markup: {
-              inline_keyboard: matches.slice(0, 8).map((d) => [{ text: d.name, callback_data: `dist:${side.kind === 'senderDistrict' ? 's' : 'r'}:${d.id}` }]),
-            },
-          });
-          return false;
-        }
-        f[side.nameField] = matches[0].name;
-        f[side.idField] = Number(matches[0].id);
+    // Every manually supplied location is confirmed through a backend
+    // catalog button, including an exact single match.
+    for (const field of ['senderCity','city','senderDistrict','district']) {
+      if (f[field] && !f[`${field}Id`]) {
+        await this.locations.open(chatId,session,field,f[field]);
+        return false;
       }
     }
     return true;
@@ -413,6 +378,7 @@ class Bot {
       return;
     }
     if (auth.enabled && !auth.authenticated) {
+      session.verificationPurpose = 'order';
       session.stage = STAGES.VERIFYING;
       session.otpPhone = session.fields.senderPhone;
       try {
@@ -443,6 +409,11 @@ class Bot {
     }
     await this.send(chatId, 'تم تأكيد جوالك ✅');
     session.stage = STAGES.COLLECTING;
+    if (session.verificationPurpose.startsWith('saved:')) {
+      const side=session.verificationPurpose.split(':')[1];
+      session.verificationPurpose='order';
+      return this.locations.saved(chatId,session,side);
+    }
     await this.createOrderAndShowCouriers(chatId, session);
   }
 
@@ -619,12 +590,27 @@ class Bot {
 
   async handleCallback(query) {
     const chatId = query.message.chat.id;
+    if (query.message.chat.type && query.message.chat.type !== 'private') {
+      await this.telegram.answerCallbackQuery(query.id,'استخدم المحادثة الخاصة مع البوت.');
+      return;
+    }
     const session = this.sessionFor(chatId);
     session.touch();
     const data = query.data || '';
     const [kind, ...rest] = data.split(':');
 
     try {
+      if (kind === 'pick') return this.locations.handle(chatId,session,query,rest);
+      if (['loc','saved','login-address','locations'].includes(kind)) {
+        await this.telegram.answerCallbackQuery(query.id);
+        if (!editable(session)) return this.send(chatId,'تعديل العناوين متاح قبل إنشاء الطلب. لطلب جديد أرسل /start.');
+        if (kind==='loc') return this.locations.open(chatId,session,rest[0]);
+        if (kind==='saved') return this.locations.saved(chatId,session,rest[0]);
+        if (kind==='login-address') return this.locations.login(chatId,session,rest[0]);
+        session.pendingChoice=null;
+        session.stage=STAGES.COLLECTING;
+        return this.send(chatId,'اختر ما تريد إدخاله أو تعديله، أو أرسل البيانات كتابةً:',menu());
+      }
       if (kind === 'confirm') {
         await this.telegram.answerCallbackQuery(query.id);
         await this.handleConfirm(chatId, session);
@@ -632,12 +618,14 @@ class Bot {
       }
       if (kind === 'edit') {
         await this.telegram.answerCallbackQuery(query.id);
+        if (!editable(session)) return this.send(chatId,'هذا الزر يخص خطوة سابقة. لطلب جديد أرسل /start.');
+        session.pendingChoice=null;
         session.stage = STAGES.COLLECTING;
-        await this.send(chatId, 'تمام، وش تبي تعدل؟ اكتب التعديل وأنا أحدّث البيانات.');
+        await this.send(chatId, 'اختر المدينة أو الحي لتعديله، أو اكتب تعديل الاسم والجوال وتفاصيل الشحنة:',menu());
         return;
       }
       if (kind === 'city' || kind === 'dist') {
-        await this.handleGeoChoice(chatId, session, query, kind, rest);
+        await this.telegram.answerCallbackQuery(query.id,'هذه أزرار نسخة سابقة. أرسل /locations لاختيار الموقع من القائمة الجديدة.');
         return;
       }
       if (kind === 'carrier') {
@@ -660,33 +648,6 @@ class Bot {
       console.error('[bot] callback error:', e.message);
       await this.telegram.answerCallbackQuery(query.id, 'صار خلل، حاول مرة ثانية.').catch(() => {});
     }
-  }
-
-  async handleGeoChoice(chatId, session, query, kind, rest) {
-    const [side, id] = rest;
-    const choice = session.pendingChoice;
-    if (!choice || (kind === 'city' && choice.kind !== (side === 's' ? 'senderCity' : 'city')) || (kind === 'dist' && choice.kind !== (side === 's' ? 'senderDistrict' : 'district'))) {
-      await this.telegram.answerCallbackQuery(query.id, 'انتهت صلاحية هذا الاختيار.');
-      return;
-    }
-    const picked = choice.options.find((o) => String(o.id) === String(id));
-    if (!picked) {
-      await this.telegram.answerCallbackQuery(query.id, 'الاختيار غير متاح.');
-      return;
-    }
-    const f = session.fields;
-    if (kind === 'city' && side === 's') { f.senderCity = picked.name; f.senderCityId = Number(picked.id); }
-    if (kind === 'city' && side === 'r') { f.city = picked.name; f.cityId = Number(picked.id); }
-    if (kind === 'dist' && side === 's') { f.senderDistrict = picked.name; f.senderDistrictId = Number(picked.id); }
-    if (kind === 'dist' && side === 'r') { f.district = picked.name; f.districtId = Number(picked.id); }
-    session.pendingChoice = null;
-    session.stage = STAGES.COLLECTING;
-    await this.telegram.answerCallbackQuery(query.id, `اخترت ${picked.name}`);
-    await this.telegram.editMessageText(chatId, query.message.message_id, `✅ ${picked.name}`).catch(() => {});
-    const progressed = await this.resolveGeography(chatId, session);
-    if (!progressed) return;
-    if (session.isComplete()) await this.showReview(chatId, session);
-    else await this.promptMissing(chatId, session);
   }
 
   async renewInvoice(chatId, session) {

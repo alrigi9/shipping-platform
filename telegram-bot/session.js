@@ -48,6 +48,7 @@ const STAGES = {
   NEEDS_DISTRICT: 'needs_district', // a district name needs disambiguation
   REVIEW: 'review', // summary shown, waiting for confirm
   VERIFYING: 'verifying', // SMS OTP in progress
+  ACCOUNT_PHONE: 'account_phone', // phone for saved-address sign-in
   CHOOSING_CARRIER: 'choosing_carrier', // carrier buttons shown
   AWAITING_PAYMENT: 'awaiting_payment', // payment link sent, watching
   DONE: 'done', // waybill delivered
@@ -94,6 +95,7 @@ class Session {
     this.paymentUrl = null;
     this.challengeId = null;
     this.otpPhone = null;
+    this.verificationPurpose = 'order';
     this.paymentPolls = 0;
     this.paymentWatchTimer = null;
     this.updatedAt = Date.now();
@@ -110,7 +112,8 @@ class Session {
     for (const group of FIELD_GROUPS) {
       for (const field of group.fields) {
         const value = this.fields[field];
-        if (value === '' || value === null || value === undefined) missing.push(field);
+        const idField = {senderCity:'senderCityId', senderDistrict:'senderDistrictId', city:'cityId', district:'districtId'}[field];
+        if (value === '' || value === null || value === undefined || (idField && !this.fields[idField])) missing.push(field);
       }
     }
     return missing;
@@ -118,11 +121,9 @@ class Session {
 
   // Next group that still has missing fields, or null when complete.
   nextMissingGroup() {
+    const missing = this.missingFields();
     for (const group of FIELD_GROUPS) {
-      if (group.fields.some((f) => {
-        const v = this.fields[f];
-        return v === '' || v === null || v === undefined;
-      })) return group;
+      if (group.fields.some(f => missing.includes(f))) return group;
     }
     return null;
   }
@@ -178,6 +179,7 @@ class Session {
       weightKg: f.weightKg,
       noOfBox: f.noOfBox,
       shipmentType: f.shipmentType,
+      ...(f.senderAddressId ? {senderAddressId: f.senderAddressId, senderAddressVersion: f.senderAddressVersion} : {}),
     };
   }
 
