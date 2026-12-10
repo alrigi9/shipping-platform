@@ -82,3 +82,41 @@ test('checkout HTML is framed only by Telegram and disables caching without chan
   assert.match(r.headers.get('cache-control'),/no-store/);
   assert.equal((await req('/')).headers.get('x-frame-options'),'DENY');
 });
+
+test('provider return proof recovers only a verified receipt after browser storage is lost',async()=>{
+  const f=fixture(),link=await mint(f);
+  const data=await(await req('/api/telegram-checkout/'+link.id,undefined,link.headers)).json();
+  const callback=new URL(data.callbackUrl),proof=callback.searchParams.get('receipt');
+  assert.match(proof,/^[a-f0-9]{64}$/);assert.notEqual(proof,link.token);assert.equal(callback.href.includes(link.token),false);
+  const headers={Authorization:'Bearer '+proof},route='/api/telegram-checkout/'+link.id+'/receipt';
+  assert.equal((await req(route)).status,401);
+  assert.equal((await req(route,undefined,link.headers)).status,401);
+  assert.equal((await req('/api/telegram-checkout/'+link.id,undefined,headers)).status,401,'receipt cannot open payment');
+  assert.equal((await req('/api/telegram-checkout/'+link.id+'/check',{},headers)).status,401);
+  assert.equal((await req('/api/orders/'+f.id,undefined,headers)).status,404,'receipt cannot access account');
+  const pending=await(await req(route+'/check',{status:'paid',id:'forged'},headers)).json();
+  assert.equal(pending.paid,false);assert.equal(pending.canPay,false);assert.equal(pending.receiptOnly,true);
+  assert.deepEqual(Object.keys(pending).sort(),['ok','receiptOnly','orderNumber','status','paid','shipped','canPay'].sort());
+  const raw=invoices.get(f.invoiceId);raw.status='paid';raw.payments=[{id:'receipt-payment',invoice_id:f.invoiceId,status:'paid',amount:1699,currency:'SAR'}];
+  db.prepare('UPDATE telegram_checkouts SET last_checked=0 WHERE id=?').run(link.id);
+  const paid=await(await req(route+'/check',{},headers)).json();assert.equal(paid.paid,true);assert.equal(paid.shipped,false);
+  assert.equal(paid.canPay,false);assert.doesNotMatch(JSON.stringify(paid),/PRIVATE_|publishableKey|invoiceId|callbackUrl|fallbackUrl/);
+  assert.equal(db.prepare('SELECT count(*) n FROM shipments WHERE order_id=?').get(f.id).n,0,'receipt verification does not issue labels');
+  const other=await mint(fixture());
+  assert.equal((await req('/api/telegram-checkout/'+other.id+'/receipt',undefined,headers)).status,401,'proof bound to checkout');
+});
+
+test('receipt proof has a bounded return grace period and is invalidated by invoice replacement',async()=>{
+  const f=fixture(),link=await mint(f),row=db.prepare('SELECT * FROM telegram_checkouts WHERE id=?').get(link.id);
+  const makeProof=expiry=>crypto.createHmac('sha256',Buffer.from(row.token_hash,'hex')).update('shipchat-receipt-v1:'+row.id+':'+row.invoice_id+':'+expiry).digest('hex');
+  const route='/api/telegram-checkout/'+link.id+'/receipt';
+  const expiry=Date.now()-1000;db.prepare('UPDATE telegram_checkouts SET expires_at=? WHERE id=?').run(expiry,link.id);
+  const headers={Authorization:'Bearer '+makeProof(expiry)};
+  assert.equal((await req('/api/telegram-checkout/'+link.id,undefined,link.headers)).status,410);
+  assert.equal((await req(route,undefined,headers)).status,200,'expired payment access can only read receipt');
+  db.prepare('UPDATE customer_orders SET payment_id=? WHERE id=?').run('replacement',f.id);
+  assert.equal((await req(route,undefined,headers)).status,409);
+  db.prepare('UPDATE customer_orders SET payment_id=? WHERE id=?').run(f.invoiceId,f.id);
+  const old=Date.now()-25*3600e3;db.prepare('UPDATE telegram_checkouts SET expires_at=? WHERE id=?').run(old,link.id);
+  assert.equal((await req(route,undefined,{Authorization:'Bearer '+makeProof(old)})).status,410);
+});

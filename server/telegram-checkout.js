@@ -8,6 +8,11 @@ const life = require('./lifecycle');
 const gw = require('./gateways');
 const limit = require('./limits');
 const TTL = 30 * 60_000;
+const RETURN_TTL = 24 * 60 * 60_000;
+// This proof permits only a minimal receipt. It cannot reopen payment or access
+// an account, and survives a provider return in a new browser storage context.
+const receiptProof = link => crypto.createHmac('sha256', Buffer.from(link.token_hash, 'hex'))
+  .update('shipchat-receipt-v1:' + link.id + ':' + link.invoice_id + ':' + link.expires_at).digest('hex');
 const fail = (message,status=400) => {throw Object.assign(new Error(message),{status});};
 const hash = token => crypto.createHash('sha256').update(token).digest('hex');
 db.exec(`CREATE TABLE IF NOT EXISTS telegram_checkouts (
@@ -35,7 +40,7 @@ function mint(row,invoiceId) {
   if (!Number.isFinite(expiresAt) || expiresAt<=Date.now() || !['initiated','failed'].includes(attempt.status)) fail('الفاتورة غير متاحة؛ تابع حالة الطلب من البوت.',409);
   const id=crypto.randomBytes(16).toString('hex'), token=crypto.randomBytes(32).toString('hex');
   const base=origin();
-  db.prepare('DELETE FROM telegram_checkouts WHERE expires_at<=?').run(Date.now());
+  db.prepare('DELETE FROM telegram_checkouts WHERE expires_at<=?').run(Date.now()-RETURN_TTL);
   db.prepare('INSERT INTO telegram_checkouts(id,token_hash,order_id,invoice_id,expires_at) VALUES(?,?,?,?,?)').run(id,hash(token),row.id,invoiceId,expiresAt);
   return {url:`${base}/telegram-checkout/${id}#checkout=${token}`,expiresAt};
 }
@@ -49,6 +54,29 @@ function access(req) {
   if (row.payment_id!==link.invoice_id) fail('تغيرت فاتورة الطلب. افتح أحدث زر دفع من البوت.',409);
   return {link,row};
 }
+function receiptAccess(req) {
+  const id=String(req.params.id || ''), proof=String(req.get('Authorization') || '').match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  if (!/^[a-f0-9]{32}$/.test(id) || !proof) fail('افتح متابعة الطلب من البوت.',401);
+  const link=db.prepare('SELECT * FROM telegram_checkouts WHERE id=?').get(id);
+  if (!link || !crypto.timingSafeEqual(Buffer.from(proof,'hex'),Buffer.from(receiptProof(link),'hex'))) fail('افتح متابعة الطلب من البوت.',401);
+  if (link.expires_at+RETURN_TTL<=Date.now()) fail('انتهت صلاحية متابعة الدفع هنا. تابع طلبك من البوت.',410);
+  const row=life.rowFor(link.order_id);
+  if (!row || row.payment_id!==link.invoice_id) fail('تغيرت فاتورة الطلب. تابع طلبك من البوت.',409);
+  return {link,row};
+}
+function receiptView(row) {
+  const meta=life.meta(row);
+  return {ok:true,receiptOnly:true,orderNumber:life.number(row),status:meta.payment_state,paid:meta.payment_state==='paid',shipped:!!row.result,canPay:false};
+}
+async function refresh(link,row,authorize) {
+  await life.locked(row.id,async()=>{
+    const current=authorize();
+    if (Date.now()-current.link.last_checked>=5000) {
+      await life.refreshPayments(current.row,'telegram-checkout');
+      db.prepare('UPDATE telegram_checkouts SET last_checked=? WHERE id=?').run(Date.now(),link.id);
+    }
+  });
+}
 function view(link,row) {
   const {attempt,quote}=invoice(row), meta=life.meta(row);
   const pending=db.prepare("SELECT 1 FROM payment_transactions WHERE order_id=? AND status NOT IN ('failed','declined','expired','canceled','cancelled','voided','abandoned','timedout') LIMIT 1").get(row.id);
@@ -61,7 +89,7 @@ function view(link,row) {
   let fallbackUrl=null;
   try {const u=new URL(attempt.url);if(u.protocol==='https:' && u.hostname==='checkout.moyasar.com' && u.pathname.startsWith('/invoices/')) {u.searchParams.set('lang','ar');fallbackUrl=u.href;}} catch {}
   return {ok:true,orderNumber:life.number(row),invoiceId:link.invoice_id,amount:attempt.amount,currency:'SAR',carrier:String(quote.name || 'شركة الشحن'),delivery:service.label || '',notices:service.notices || [],expiresAt:link.expires_at,status:meta.payment_state,paid,shipped:!!row.result,canPay,
-    ...(canPay ? {publishableKey:key,fallbackUrl,callbackUrl:`${origin()}/telegram-checkout/${link.id}?return=1`} : {})};
+    ...(canPay ? {publishableKey:key,fallbackUrl,callbackUrl:`${origin()}/telegram-checkout/${link.id}?receipt=${receiptProof(link)}`} : {})};
 }
 function mount(app,asyncH,{owned,ownerHashes}) {
   app.post('/api/orders/:id/telegram-checkout',limit(20,60_000,200),(req,res)=>{
@@ -73,17 +101,18 @@ function mount(app,asyncH,{owned,ownerHashes}) {
   app.get('/api/telegram-checkout/:id',(req,res)=>{const {link,row}=access(req);res.json(view(link,row));});
   app.post('/api/telegram-checkout/:id/check',asyncH(async(req,res)=>{
     const {link,row}=access(req);
-    await life.locked(row.id,async()=>{
-      const current=access(req);
-      // Suppress duplicate in-flight checks across tabs; no user-supplied
-      // payment status or amount is consumed. The gateway is authoritative.
-      if (Date.now()-current.link.last_checked>=5000) {
-        await life.refreshPayments(current.row,'telegram-checkout');
-        db.prepare('UPDATE telegram_checkouts SET last_checked=? WHERE id=?').run(Date.now(),link.id);
-      }
-    });
+    // Neither browser success parameters nor payment IDs authorize payment.
+    await refresh(link,row,()=>access(req));
     const current=access(req);
     res.json(view(current.link,current.row));
+  }));
+  app.get('/api/telegram-checkout/:id/receipt',(req,res)=>{
+    const {row}=receiptAccess(req);res.json(receiptView(row));
+  });
+  app.post('/api/telegram-checkout/:id/receipt/check',asyncH(async(req,res)=>{
+    const {link,row}=receiptAccess(req);
+    await refresh(link,row,()=>receiptAccess(req));
+    res.json(receiptView(receiptAccess(req).row));
   }));
   app.get('/telegram-checkout/:id',(req,res)=>{
     if (!/^[a-f0-9]{32}$/.test(req.params.id)) return res.status(404).send('Not found');

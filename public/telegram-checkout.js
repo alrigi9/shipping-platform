@@ -2,25 +2,42 @@
 (async function () {
   const $=id=>document.getElementById(id), tg=window.Telegram?.WebApp;
   const id=location.pathname.split('/').pop(), storageKey='shipchat-checkout:'+id;
-  let token, data, mounted=false, submitting=false, checking=false, stopped=false, timer;
+  let token, receipt, data, mounted=false, submitting=false, checking=false, stopped=false, timer, waitingForResult=false;
   const setStatus=(text,type='')=>{$('status').textContent=text;$('status').className=type;};
   function hidePayment() { $('payment').hidden=true;$('external').hidden=true;$('fallback-note').hidden=true;$('moyasar-form').replaceChildren();mounted=false; }
   function fatal(message) {stopped=true;clearInterval(timer);hidePayment();$('check').hidden=true;setStatus(message,'error');}
-  function back() {if(tg?.initData)tg.close();else location.href='https://t.me/Shipchat1bot';}
+  function inTelegram() {return !!(tg?.initData || (tg?.platform && tg.platform!=='unknown'));}
+  function back() {if(inTelegram() && tg?.close)tg.close();else location.href='https://t.me/Shipchat1bot';}
+  function paid(result) {
+    if(stopped)return;
+    stopped=true;submitting=false;clearInterval(timer);hidePayment();$('check').hidden=true;
+    $('heading').textContent='تم الدفع بنجاح';
+    setStatus(result.shipped?'تم الدفع وإصدار البوليصة. ستجدها في محادثة البوت.':'تم تأكيد الدفع. نتابع إصدار البوليصة وإرسالها في المحادثة.','success');
+    $('back').textContent='العودة إلى المحادثة';
+    // close() is a UI action only. The server's verified result is required;
+    // the browser URL and SDK payment response never authorize success.
+    setTimeout(()=>{try{tg?.disableClosingConfirmation?.();tg?.close?.();}catch{/* Success and the return button remain visible. */}},1000);
+  }
   $('back').addEventListener('click',back);
   try {tg?.ready();tg?.expand();} catch { /* Plain browser also works. */ }
   try {
     const supplied=new URLSearchParams(location.hash.slice(1)).get('checkout');
-    if (supplied && /^[a-f0-9]{64}$/.test(supplied)) sessionStorage.setItem(storageKey,supplied);
-    token=sessionStorage.getItem(storageKey);
-    // Keep the capability out of navigation, referrers and payment callbacks.
-    history.replaceState(null,'',location.pathname+location.search);
+    const returned=new URLSearchParams(location.search).get('receipt');
+    const valid=value=>/^[a-f0-9]{64}$/.test(value || '');
+    // Storage is best-effort: a valid incoming link must also work when it is blocked.
+    if(valid(supplied)){token=supplied;try{sessionStorage.setItem(storageKey,token);}catch{}}
+    else {try{token=sessionStorage.getItem(storageKey);}catch{}}
+    if(valid(returned)){receipt=returned;try{sessionStorage.setItem(storageKey+':receipt',receipt);}catch{}}
+    else if(!valid(supplied)){try{receipt=sessionStorage.getItem(storageKey+':receipt');}catch{}}
+    // The return proof can only read this invoice's receipt; payment capability
+    // stays out of the callback. Clear all provider parameters before continuing.
+    history.replaceState(null,'',location.pathname);
   } catch {fatal('تعذر تهيئة نافذة الدفع. افتح زر الدفع مجددًا من البوت.');return;}
-  if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{64}$/.test(token || '')) {fatal('افتح صفحة الدفع من أحدث زر في محادثة البوت.');return;}
+  if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{64}$/.test(receipt || token || '')) {fatal('تعذر استعادة نافذة الدفع. ارجع إلى البوت وتابع حالة طلبك قبل إعادة الدفع.');return;}
   async function request(check=false) {
-    const response=await fetch('/api/telegram-checkout/'+id+(check?'/check':''),{
+    const response=await fetch('/api/telegram-checkout/'+id+(receipt?'/receipt':'')+(check?'/check':''),{
       method:check?'POST':'GET',credentials:'omit',cache:'no-store',
-      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      headers:{Authorization:'Bearer '+(receipt || token),'Content-Type':'application/json'},
       ...(check?{body:'{}'}:{}),signal:AbortSignal.timeout(20_000),
     });
     const result=await response.json();
@@ -37,14 +54,21 @@
   }
   $('external').addEventListener('click',external);
   function render(result) {
-    data=result;$('summary').hidden=false;
+    data=result;
+    if(result.receiptOnly){
+      hidePayment();$('summary').hidden=true;$('check').hidden=false;
+      if(result.paid){paid(result);return;}
+      setStatus(['failed','expired','canceled','voided'].includes(result.status)?'لم يتأكد نجاح الدفع. ارجع إلى البوت لمتابعة طلبك.':'جاري التحقق من نتيجة الدفع. لا تدفع مرة أخرى.');return;
+    }
+    $('summary').hidden=false;
     $('amount').textContent=(result.amount/100).toFixed(2);
     $('carrier').textContent=result.carrier;$('order').textContent=result.orderNumber;
     $('delivery').textContent=result.delivery;$('delivery').hidden=!result.delivery;
     $('notice').textContent=result.notices.join(' ');$('notice').hidden=!result.notices.length;
     $('check').hidden=false;
-    if(result.paid){hidePayment();setStatus(result.shipped?'تم الدفع وإصدار البوليصة. ارجع للمحادثة لاستلامها.':'تم تأكيد الدفع. نتابع إصدار البوليصة؛ لا تدفع مرة أخرى.','success');return;}
+    if(result.paid){paid(result);return;}
     if(!result.canPay){hidePayment();setStatus(['expired','canceled','voided'].includes(result.status)?'الفاتورة غير متاحة للدفع. ارجع للبوت لتحديث الطلب.':'الدفع قيد المعالجة أو المراجعة. حدّث الحالة قبل أي محاولة أخرى.');return;}
+    if(waitingForResult){hidePayment();setStatus(result.status==='failed'?'لم ينجح الدفع. ارجع إلى البوت لمتابعة الطلب.':'جاري التحقق من نتيجة الدفع. لا تدفع مرة أخرى.');return;}
     $('external').hidden=!result.fallbackUrl;$('fallback-note').hidden=!result.fallbackUrl;
     if(submitting)return;
     setStatus('اختر طريقة الدفع لإكمال شحنتك.');
@@ -71,6 +95,12 @@
           } catch(e){submitting=false;if(!stopped)setStatus(e.message,'error');return false;}
           finally{if(!submitting)$('external').disabled=false;}
         },
+        on_redirect:async()=>{
+          // Keep Apple Pay's return in the same Mini App, preserving its bridge.
+          // 3-D Secure may still navigate externally and returns via the receipt proof.
+          submitting=false;waitingForResult=true;hidePayment();
+          setStatus('جاري تأكيد الدفع…');await check(true);
+        },
         on_failure:async()=>{submitting=false;$('external').disabled=false;setStatus('لم تكتمل المحاولة. تحقق من بيانات البطاقة أو حدّث حالة الدفع.','error');},
       });
     } catch {hidePayment();$('external').hidden=!result.fallbackUrl;setStatus('تعذر عرض نموذج الدفع. افتح الدفع في المتصفح.','error');}
@@ -83,6 +113,6 @@
   }
   $('check').addEventListener('click',()=>check(true));
   await check(true);
-  if(!stopped)timer=setInterval(()=>{if(!document.hidden)check(false);},5000);
+  if(!stopped)timer=setInterval(()=>{if(!document.hidden)check(!!receipt || waitingForResult);},5000);
   window.addEventListener('pageshow',event=>{if(event.persisted){submitting=false;check(true);}});
 })();
