@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#06382A">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="شيب شات">
+<title>شيب شات — بوليصات شحن بالمحادثة</title>
+<link rel="manifest" href="/app/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/app/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/app/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+<div id="appRoot">
+
+  <main id="views">
+
+    <!-- ===== HOME ===== -->
+    <section class="view" data-view="home">
+      <div class="appbar">
+        <div class="brand">
+          <div class="logo">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" stroke="#f5bc63" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.2 10.2 12 8.4l3.8 1.8v3.6L12 15.6l-3.8-1.8z" fill="#e9a13b"/><path d="M8.2 10.2 12 12l3.8-1.8M12 12v3.6" stroke="#0b3d2c" stroke-width="1.3"/></svg>
+          </div>
+          <div>
+            <div class="bname">شيب شات</div>
+            <div class="bsub">بوليصات شحن بالمحادثة</div>
+          </div>
+        </div>
+        <button class="iconbtn" id="homeAccountBtn" aria-label="حسابي">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+        </button>
+      </div>
+
+      <div class="install-banner hidden" id="installBanner">
+        <button class="ib-x" id="ibClose" aria-label="إغلاق">✕</button>
+        <div class="ib-ic">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="#f5bc63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+        </div>
+        <div class="ib-text">
+          <h3>ثبّت التطبيق على شاشتك</h3>
+          <p>يفتح كتطبيق كامل — بدون متجر وبدون تحميل</p>
+        </div>
+        <button class="ib-btn" id="ibInstall">تثبيت</button>
+      </div>
+
+      <h2 class="hello" id="helloTitle">هلا فيك</h2>
+      <p class="hello-sub">وش ودّك تشحن اليوم؟</p>
+
+      <div class="pending-card hidden" id="pendingCard">
+        <h3>عندك طلب غير مكتمل</h3>
+        <p id="pendingText"></p>
+        <button class="btn goldb" id="pendingResume">كمّل طلبك</button>
+      </div>
+
+      <div class="price-card hidden" id="priceCard">
+        <div class="pc-head"><h3 id="offerTitle">أسعار الشحن الحالية</h3><button class="pc-terms" id="offerTermsBtn" type="button">شروط العرض</button></div>
+        <div id="offerRows"></div>
+        <p class="pc-terms-text hidden" id="offerTerms"></p>
+      </div>
+
+      <button class="cta-new" id="ctaNew">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        شحنة جديدة
+      </button>
+
+      <div class="quick">
+        <button id="quickCalc">
+          <span class="qic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#0b3d2c" stroke-width="2" stroke-linecap="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h.01M12 19h.01M16 19h.01"/></svg></span>
+          حاسبة الأسعار
+        </button>
+        <button id="quickOrders">
+          <span class="qic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#0b3d2c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span>
+          تتبع شحنة
+        </button>
+        <a class="quick-link" href="https://t.me/Shipchat1bot" target="_blank" rel="noopener">
+          <span class="qic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#0b3d2c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg></span>
+          بوت التيليجرام
+        </a>
+      </div>
+
+      <div class="sec-title"><h3>آخر شحنة</h3><button class="linklike" id="homeAllOrders" type="button">كل شحناتي</button></div>
+      <div id="homeRecent"><p class="hint">جاري التحميل…</p></div>
+    </section>
+
+    <!-- ===== FLOW ===== -->
+    <section class="view" data-view="flow">
+      <div class="flow-head">
+        <button class="backbtn" id="flowBack" aria-label="رجوع">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+        <h2>شحنة جديدة</h2>
+        <span class="fstep" id="flowStepLabel">الخطوة 1 من 5</span>
+      </div>
+      <div class="progress"><i id="flowProg"></i></div>
+
+      <!-- step 1: sender -->
+      <div class="fstep-pane" data-pane="1">
+        <h3>بيانات المرسل</h3>
+        <p class="hint">اختر دورك أول — الوسيط يقدر يغيّر المرسل كل شحنة بدون رمز تحقق للمرسل.</p>
+        <div class="seg" id="roleSeg">
+          <button type="button" data-role="sender" class="on">أنا المرسل</button>
+          <button type="button" data-role="recipient">أنا المستلم</button>
+          <button type="button" data-role="broker">وسيط</button>
+        </div>
+        <p class="hint" id="roleHint">الطلب يتبع حسابك المتحقق. بيانات المرسل والمستلم مخصصة لاستلام الطرد وتوصيله.</p>
+        <div id="savedSenderBox" class="hidden">
+          <div class="field"><label for="savedSenderSelect">عنوان استلام محفوظ</label>
+            <select id="savedSenderSelect"></select>
+          </div>
+        </div>
+        <div class="field"><label for="senderName">اسم المرسل</label><input id="senderName" type="text" autocomplete="name" placeholder="الاسم الثلاثي"></div>
+        <div class="field"><label for="senderPhone">جوال المرسل</label>
+          <div class="phone-wrap"><span class="phone-prefix" dir="ltr">+966</span><input id="senderPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="5xxxxxxxx" dir="ltr"></div>
+        </div>
+        <div class="field"><label for="senderCitySearch">مدينة المرسل</label>
+          <div class="search-select">
+            <input id="senderCitySearch" type="text" placeholder="جاري تحميل المدن…" autocomplete="off" role="combobox" aria-expanded="false" disabled>
+            <div class="search-results hidden" id="senderCityResults" role="listbox"></div>
+          </div>
+        </div>
+        <div class="field"><label for="senderDistrictSearch">حي المرسل</label>
+          <div class="search-select">
+            <input id="senderDistrictSearch" type="text" placeholder="اختر المدينة أولًا" autocomplete="off" role="combobox" aria-expanded="false" disabled>
+            <div class="search-results hidden" id="senderDistrictResults" role="listbox"></div>
+          </div>
+        </div>
+        <div class="field"><label for="senderShort">العنوان الوطني المختصر (اختياري)</label>
+          <div class="inline-field"><input id="senderShort" type="text" placeholder="مثال: MKGA2655" dir="ltr"><button type="button" class="btn" id="senderShortBtn">جلب العنوان</button></div>
+          <p class="hint" id="senderShortStatus"></p>
+        </div>
+        <div class="field"><label for="senderAddress">العنوان التفصيلي</label><input id="senderAddress" type="text" placeholder="الشارع، رقم المبنى، علامة مميزة"></div>
+        <p class="error hidden" id="step1Error" role="alert"></p>
+        <div class="flow-nav"><button class="btn goldb grow" id="toStep2" type="button">التالي: المستلم</button></div>
+      </div>
+
+      <!-- step 2: recipient -->
+      <div class="fstep-pane" data-pane="2">
+        <h3>بيانات المستلم</h3>
+        <p class="hint">بيانات اللي بيستلم الشحنة — الاسم والجوال والمدينة والحي والعنوان.</p>
+        <div class="field"><label for="recipientName">اسم المستلم</label><input id="recipientName" type="text" autocomplete="name" placeholder="الاسم الثلاثي"></div>
+        <div class="field"><label for="recipientPhone">جوال المستلم</label>
+          <div class="phone-wrap"><span class="phone-prefix" dir="ltr">+966</span><input id="recipientPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="5xxxxxxxx" dir="ltr"></div>
+        </div>
+        <div class="field"><label for="recipientCitySearch">مدينة المستلم</label>
+          <div class="search-select">
+            <input id="recipientCitySearch" type="text" placeholder="جاري تحميل المدن…" autocomplete="off" role="combobox" aria-expanded="false" disabled>
+            <div class="search-results hidden" id="recipientCityResults" role="listbox"></div>
+          </div>
+        </div>
+        <div class="field"><label for="recipientDistrictSearch">حي المستلم</label>
+          <div class="search-select">
+            <input id="recipientDistrictSearch" type="text" placeholder="اختر المدينة أولًا" autocomplete="off" role="combobox" aria-expanded="false" disabled>
+            <div class="search-results hidden" id="recipientDistrictResults" role="listbox"></div>
+          </div>
+        </div>
+        <div class="field"><label for="recipientShort">العنوان الوطني المختصر (اختياري)</label>
+          <div class="inline-field"><input id="recipientShort" type="text" placeholder="مثال: RRDH1234" dir="ltr"><button type="button" class="btn" id="recipientShortBtn">جلب العنوان</button></div>
+          <p class="hint" id="recipientShortStatus"></p>
+        </div>
+        <div class="field"><label for="recipientAddress">العنوان التفصيلي</label><input id="recipientAddress" type="text" placeholder="الشارع، رقم المبنى، علامة مميزة"></div>
+        <p class="error hidden" id="step2Error" role="alert"></p>
+        <div class="flow-nav">
+          <button class="btn" data-prev type="button">رجوع</button>
+          <button class="btn goldb grow" id="toStep3" type="button">التالي: الشحنة</button>
+        </div>
+      </div>
+
+      <!-- step 3: shipment -->
+      <div class="fstep-pane" data-pane="3">
+        <h3>بيانات الشحنة</h3>
+        <p class="hint">الوزن والوصف والقيمة — السعر النهائي يظهر لك عند اختيار الشركة قبل الدفع.</p>
+        <div class="field"><label>نوع الشحنة</label>
+          <div class="seg" id="typeSeg">
+            <button type="button" data-type="normal" class="on">عادية</button>
+            <button type="button" data-type="cold">مبردة</button>
+            <button type="button" data-type="quick">سريعة</button>
+          </div>
+        </div>
+        <div class="field"><label for="itemDesc">وصف المحتوى</label><input id="itemDesc" type="text" placeholder="مثال: ملابس، عطور، كتب…"></div>
+        <div class="field"><label for="weightInput">الوزن (كغ)</label>
+          <div class="stepper">
+            <button type="button" id="wMinus" aria-label="إنقاص الوزن">−</button>
+            <input id="weightInput" class="sval-input" type="text" inputmode="decimal" value="1">
+            <button type="button" id="wPlus" aria-label="زيادة الوزن">+</button>
+          </div>
+        </div>
+        <div class="field"><label>عدد الصناديق</label>
+          <div class="stepper">
+            <button type="button" id="bMinus" aria-label="إنقاص الصناديق">−</button>
+            <div class="sval"><span id="boxVal">1</span> <small>صندوق</small></div>
+            <button type="button" id="bPlus" aria-label="زيادة الصناديق">+</button>
+          </div>
+        </div>
+        <div class="field"><label for="orderTotal">قيمة المحتويات (ريال)</label><input id="orderTotal" type="text" inputmode="decimal" placeholder="مثال: 200"></div>
+        <div class="otp-note" id="verifyNotice3"></div>
+        <p class="error hidden" id="step3Error" role="alert"></p>
+        <div class="flow-nav">
+          <button class="btn" data-prev type="button">رجوع</button>
+          <button class="btn goldb grow" id="toStep4" type="button">التالي: اختيار الشركة</button>
+        </div>
+      </div>
+
+      <!-- step 4: carriers -->
+      <div class="fstep-pane" data-pane="4">
+        <h3>اختر شركة الشحن</h3>
+        <p class="hint" id="carrierRouteHint">مرتبة من الأرخص للأغلى — اختر بنفسك، والدفع قبل إصدار البوليصة.</p>
+        <div id="carrierList"></div>
+        <p class="error hidden" id="step4Error" role="alert"></p>
+        <button class="btn hidden" id="refreshCarriers" type="button">تحديث الأسعار</button>
+        <div class="flow-nav">
+          <button class="btn" data-prev type="button">رجوع</button>
+          <button class="btn goldb grow" id="toStep5" type="button" disabled>التالي: المراجعة والدفع</button>
+        </div>
+      </div>
+
+      <!-- step 5: review + pay -->
+      <div class="fstep-pane" data-pane="5">
+        <h3>مراجعة الطلب والدفع</h3>
+        <p class="hint">راجع البيانات — البوليصة تصدر لك مباشرة بعد الدفع، بدون انتظار.</p>
+        <div class="review" id="reviewBox"></div>
+        <div id="serviceDetails"></div>
+        <div class="otp-note" id="verifyNotice5"></div>
+        <p class="error hidden" id="payError" role="alert"></p>
+        <p class="ok hidden" id="payOk" role="status"></p>
+        <button class="pay-apple" id="apayBtn" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="#fff"><path d="M17.05 12.54c-.03-2.89 2.36-4.27 2.47-4.34-1.35-1.97-3.44-2.24-4.18-2.27-1.78-.18-3.47 1.05-4.37 1.05-.9 0-2.29-1.02-3.77-1-1.94.03-3.72 1.13-4.72 2.86-2.01 3.49-.51 8.66 1.45 11.5.96 1.39 2.1 2.94 3.6 2.88 1.45-.06 2-.93 3.74-.93s2.24.93 3.77.9c1.56-.02 2.55-1.41 3.5-2.8 1.1-1.61 1.56-3.17 1.58-3.25-.03-.01-3.04-1.17-3.07-4.66zM14.16 4.06c.8-.97 1.34-2.31 1.19-3.65-1.15.05-2.55.77-3.38 1.73-.74.86-1.39 2.23-1.22 3.55 1.29.1 2.6-.65 3.41-1.63z"/></svg>
+          ادفع عبر Apple Pay
+        </button>
+        <p class="hint hidden" id="apayNote">Apple Pay غير متوفر على هذا الجهاز أو المتصفح — استخدم البطاقة.</p>
+        <button class="pay-card" id="cardBtn" type="button">ادفع بالبطاقة — مدى / فيزا / ماستركارد</button>
+        <div id="cardFormBox"></div>
+        <button class="btn grow wide hidden" id="verifyShipBtn" type="button">تحقق من الدفع والشحن</button>
+        <div class="flow-nav">
+          <button class="btn grow" data-prev type="button">رجوع وتعديل</button>
+        </div>
+      </div>
+
+      <!-- step 6: success -->
+      <div class="fstep-pane" data-pane="6">
+        <div class="success">
+          <div class="okring">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#177245" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          </div>
+          <h3>تم إصدار البوليصة</h3>
+          <p>وصلتك البوليصة مباشرة بعد الدفع — حمّلها أو شاركها، وتلقاها محفوظة في «شحناتي».</p>
+          <div class="wb-num"><small>رقم التتبع — <span id="wbCarrier"></span></small><b id="wbTracking" dir="ltr"></b></div>
+          <div class="wb-num"><small>رقم الطلب</small><b id="wbOrderNumber" dir="ltr"></b></div>
+          <div class="ship-actions col">
+            <a class="btn primary grow hidden" id="wbPdf" href="#" target="_blank" rel="noopener">تحميل البوليصة PDF</a>
+            <button class="btn grow" id="wbOrders" type="button">متابعة الشحنة في شحناتي</button>
+            <button class="btn grow" id="wbAgain" type="button">شحنة جديدة أخرى</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== CALC ===== -->
+    <section class="view" data-view="calc">
+      <div class="flow-head"><h2>حاسبة الأسعار</h2></div>
+      <p class="hint">اعرف سعر شحنتك قبل ما تطلب — بدون ما تنشئ طلب.</p>
+      <div class="field"><label for="calcFromSearch">من مدينة</label>
+        <div class="search-select">
+          <input id="calcFromSearch" type="text" placeholder="جاري تحميل المدن…" autocomplete="off" role="combobox" aria-expanded="false" disabled>
+          <div class="search-results hidden" id="calcFromResults" role="listbox"></div>
+        </div>
+      </div>
+      <div class="field"><label for="calcToSearch">إلى مدينة</label>
+        <div class="search-select">
+          <input id="calcToSearch" type="text" placeholder="جاري تحميل المدن…" autocomplete="off" role="combobox" aria-expanded="false" disabled>
+          <div class="search-results hidden" id="calcToResults" role="listbox"></div>
+        </div>
+      </div>
+      <div class="field"><label for="calcWeightInput">الوزن (كغ)</label>
+        <div class="stepper">
+          <button type="button" id="calcWMinus" aria-label="إنقاص الوزن">−</button>
+          <input id="calcWeightInput" class="sval-input" type="text" inputmode="decimal" value="1">
+          <button type="button" id="calcWPlus" aria-label="زيادة الوزن">+</button>
+        </div>
+      </div>
+      <p class="error hidden" id="calcError" role="alert"></p>
+      <button class="btn goldb grow wide" id="calcBtn" type="button">احسب السعر</button>
+      <div id="calcResults" class="hidden">
+        <div class="sec-title"><h3>الأسعار المتاحة</h3><span class="hint" id="calcRoute"></span></div>
+        <div id="calcList"></div>
+        <p class="hint" id="calcNote"></p>
+        <button class="btn primary grow wide" id="calcOrder" type="button">اطلب بهذا المسار</button>
+      </div>
+    </section>
+
+    <!-- ===== ORDERS ===== -->
+    <section class="view" data-view="orders">
+      <div class="flow-head"><h2>شحناتي</h2></div>
+      <div class="return-card hidden" id="returnCard">
+        <h3 id="returnTitle">جاري تأكيد الدفع</h3>
+        <p id="returnMsg"></p>
+        <div class="ship-actions">
+          <button class="btn primary hidden" id="returnCheck" type="button">تحديث حالة الدفع</button>
+          <button class="btn goldb hidden" id="returnPay" type="button">العودة للدفع</button>
+          <button class="btn" id="returnDismiss" type="button">إغلاق</button>
+        </div>
+      </div>
+      <form class="searchrow" id="orderSearchForm">
+        <div class="sbox">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#5d7268" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="orderSearch" type="text" placeholder="رقم الطلب أو التتبع أو اسم المستلم">
+        </div>
+        <button class="btn" type="submit">بحث</button>
+      </form>
+      <div class="filters" id="orderFilters">
+        <button type="button" data-status="" class="on">الكل</button>
+        <button type="button" data-status="payment">بانتظار الدفع</button>
+        <button type="button" data-status="issued">صدرت</button>
+        <button type="button" data-status="delivered">تم التسليم</button>
+        <button type="button" data-status="review">يحتاج متابعة</button>
+      </div>
+      <div id="ordersList"><p class="hint">جاري التحميل…</p></div>
+      <div class="pagination hidden" id="ordersPager">
+        <button class="btn" id="ordersPrev" type="button">السابق</button>
+        <span id="ordersPageInfo"></span>
+        <button class="btn" id="ordersNext" type="button">التالي</button>
+      </div>
+    </section>
+
+    <!-- ===== ACCOUNT ===== -->
+    <section class="view" data-view="account">
+      <div class="flow-head"><h2>حسابي</h2></div>
+      <div id="accountGuest">
+        <div class="profile">
+          <div class="avatar">؟</div>
+          <div class="profile-text">
+            <h3>أنت زائر</h3>
+            <p>سجّل دخولك بجوالك لمتابعة شحناتك من أي جهاز، وحفظ عناوينك، والشحن كوسيط.</p>
+          </div>
+        </div>
+        <button class="btn primary grow wide" id="loginBtn" type="button">تسجيل الدخول برقم الجوال</button>
+        <p class="hint">التحقق بالجوال مطلوب قبل إنشاء شحنتك؛ الرمز يوصلك برسالة SMS ولن يُخصم أي مبلغ عند التحقق.</p>
+      </div>
+      <div id="accountUser" class="hidden">
+        <div class="profile">
+          <div class="avatar" id="accAvatar">ح</div>
+          <div class="profile-text">
+            <h3 id="accName">حسابك</h3>
+            <p id="accPhone" dir="ltr"></p>
+          </div>
+          <span class="chip green">جوال موثّق</span>
+        </div>
+        <div class="broker-card">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#b97e14" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+          <div>
+            <h4>وضع الوسيط</h4>
+            <p>جوالك موثّق مرة واحدة — اختر «وسيط» عند إنشاء الشحنة وغيّر المرسل والمستلم بحرية في كل شحنة، بدون رمز تحقق للمرسل. البوليصة تظهر في حسابك أنت.</p>
+          </div>
+        </div>
+        <div class="sec-title"><h3>العناوين المحفوظة</h3></div>
+        <div id="addressList"><p class="hint">جاري التحميل…</p></div>
+        <div class="menu">
+          <a class="menu-link" href="https://t.me/Shipchat1bot" target="_blank" rel="noopener"><span class="mic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg></span>بوت التيليجرام — اطلب بالمحادثة<span class="chev">‹</span></a>
+          <button type="button" id="logoutBtn" class="danger"><span class="mic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></span>تسجيل الخروج من هذا الجهاز</button>
+          <button type="button" id="logoutAllBtn" class="danger"><span class="mic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></span>تسجيل الخروج من كل الأجهزة</button>
+        </div>
+      </div>
+      <p class="version">شيب شات — بوليصات شحن بالمحادثة · تطبيق الويب</p>
+    </section>
+  </main>
+
+  <!-- ===== TAB BAR ===== -->
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="home" class="on" type="button"><span class="tic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg></span>الرئيسية</button>
+    <button data-tab="calc" type="button"><span class="tic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01"/></svg></span>الحاسبة</button>
+    <button data-tab="flow" class="mid" type="button"><span class="tic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span>شحنة جديدة</button>
+    <button data-tab="orders" type="button"><span class="tic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg></span>شحناتي</button>
+    <button data-tab="account" type="button"><span class="tic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg></span>حسابي</button>
+  </nav>
+
+  <!-- ===== OTP SHEET ===== -->
+  <div class="sheet-wrap" id="otpSheet" role="dialog" aria-modal="true" aria-labelledby="otpTitle">
+    <div class="sheet">
+      <h3 id="otpTitle">تأكيد رقم الجوال</h3>
+      <p class="ssub" id="otpMsg">أدخل جوالك وبيوصلك رمز تحقق برسالة SMS.</p>
+      <div class="field"><label for="otpPhone">رقم الجوال</label>
+        <div class="phone-wrap"><span class="phone-prefix" dir="ltr">+966</span><input id="otpPhone" type="tel" inputmode="numeric" placeholder="5xxxxxxxx" dir="ltr"></div>
+      </div>
+      <button class="btn primary wide" id="otpSend" type="button">إرسال رمز التحقق</button>
+      <div id="otpCodeBox" class="hidden">
+        <div class="field"><label for="otpCode">رمز التحقق</label><input id="otpCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="الرمز من الرسالة النصية" dir="ltr"></div>
+        <button class="btn goldb wide" id="otpVerify" type="button">تأكيد الرمز</button>
+      </div>
+      <p class="error hidden" id="otpError" role="alert"></p>
+      <button class="close-sheet secondary" id="otpCancel" type="button">إلغاء</button>
+    </div>
+  </div>
+
+  <!-- ===== INSTALL SHEET ===== -->
+  <div class="sheet-wrap" id="installSheet" role="dialog" aria-modal="true" aria-labelledby="installTitle">
+    <div class="sheet">
+      <h3 id="installTitle">تثبيت شيب شات على الشاشة الرئيسية</h3>
+      <p class="ssub">مرة واحدة بس — وبعدها يفتح كتطبيق من أيقونته</p>
+      <div class="os-tabs">
+        <button type="button" data-os="ios" class="on">آيفون (سفاري)</button>
+        <button type="button" data-os="android">أندرويد (كروم)</button>
+      </div>
+      <div class="isteps on" data-os-steps="ios">
+        <div class="istep"><span class="n">1</span><p>اضغط زر <b>المشاركة</b> تحت في متصفح سفاري (المربع اللي فيه سهم لفوق).</p></div>
+        <div class="istep"><span class="n">2</span><p>من القائمة اختر <b>«إضافة إلى الشاشة الرئيسية»</b>.</p></div>
+        <div class="istep"><span class="n">3</span><p>اضغط <b>«إضافة»</b> — وبتلقى أيقونة شيب شات على شاشتك، تفتح بملء الشاشة بدون متصفح.</p></div>
+      </div>
+      <div class="isteps" data-os-steps="android">
+        <div class="istep"><span class="n">1</span><p>اضغط زر <b>«تثبيت»</b> في الشريط أعلى الصفحة الرئيسية — أو من قائمة النقاط الثلاث اختر <b>«تثبيت التطبيق»</b>.</p></div>
+        <div class="istep"><span class="n">2</span><p>أكّد بـ <b>«تثبيت»</b> من النافذة اللي تطلع.</p></div>
+        <div class="istep"><span class="n">3</span><p>الأيقونة تنضاف لشاشتك وتطبيقاتك وتفتح كتطبيق كامل.</p></div>
+      </div>
+      <button class="close-sheet" id="installClose" type="button">تمام، فهمت</button>
+    </div>
+  </div>
+
+</div>
+<script src="/apple-pay.js"></script>
+<script src="/app/app.js"></script>
+</body>
+</html>
