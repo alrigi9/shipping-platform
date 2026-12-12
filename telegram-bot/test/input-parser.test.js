@@ -13,6 +13,14 @@ test('single-line and multiline contact rows produce identical recipient fields'
     assert.equal(result.complete,true);
   }
 });
+test('a bare 9-digit mobile in a contact row is normalized to the 05 form',()=>{
+  const result=extractContact('سالم 551111111 الملقا الملك خالد',current,'recipient',catalog);
+  assert.equal(result.fields.recipientPhone,'0551111111');
+  assert.equal(result.complete,true);
+  const lone=extractContact('551111111',current,'recipient',catalog);
+  assert.deepEqual(lone.fields,{recipientPhone:'0551111111'});
+  assert.equal(lone.complete,true);
+});
 test('multiword names, districts and streets stay intact and are scoped to the sender',()=>{
   const result=extractContact('أحمد محمد +966551111111 الرياض حي الملك فهد شارع الملك عبدالعزيز',{ },'sender',catalog);
   assert.deepEqual(result.fields,{senderName:'أحمد محمد',senderPhone:'0551111111',senderCity:'الرياض',senderDistrict:'حي الملك فهد',senderAddress:'شارع الملك عبدالعزيز'});

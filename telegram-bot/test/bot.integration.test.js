@@ -387,12 +387,15 @@ test('guided order asks contact, city, district and address for recipient then s
   await bot.handleUpdate(callback(id,'loc:city'));
   assert.equal(s.pendingChoice,null,'old recipient button cannot switch the current side');
   await bot.handleUpdate(update(id,'الرياض'));
-  await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
-  assert.equal(s.pendingChoice.field,'senderDistrict');
+  // Picker-skip rule: a typed city/district that exactly matches one
+  // catalog entry is accepted directly — no confirmation picker.
+  assert.equal(s.pendingChoice,null);
+  assert.equal(s.fields.senderCityId,3);
   await bot.handleUpdate(update(id,'النرجس'));
-  await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
-  assert.match(last().text,/اكتب عنوان المرسل/);
-  await bot.handleUpdate(update(id,'شارع الملك فهد مبنى 10'));
+  assert.equal(s.pendingChoice,null);
+  assert.equal(s.fields.senderDistrictId,101);
+  // Owner rule (2026-12-12): the sender's district is his address
+  // (branch drop-off) — no sender street-address prompt follows.
   assert.equal(last().text.split('\n').at(-1),'وش محتويات الشحنة؟');
   await bot.handleUpdate(update(id,'كتب'));
   assert.equal(last().text.split('\n').at(-1),'كم وزن الشحنة بالكيلو؟');
@@ -419,7 +422,12 @@ test('cities supplied before contact details stay pending and cannot jump ahead 
   assert.equal(telegram.sent.at(-1).text.split('\n').at(-1),'أرسل اسم المستلم وجوال المستلم.');
   assert.ok(telegram.sent.at(-1).extra.reply_markup);
   await bot.handleUpdate(update(91,'سارة 0551111111'));
-  assert.equal(recipientSession(bot, 91).pendingChoice.field,'city');
+  // Picker-skip rule: the city/district supplied earlier came from the
+  // customer's own text and match exactly, so once the contact step
+  // unblocks them they are accepted directly — still no picker.
+  assert.equal(recipientSession(bot, 91).pendingChoice,null);
+  assert.equal(recipientSession(bot, 91).fields.cityId,2108);
+  assert.equal(recipientSession(bot, 91).fields.districtId,201);
   assert.equal(shipchat.lastOrderBody,undefined);
 });
 
@@ -433,7 +441,10 @@ test('combined contact rows work without Gemini and preserve the other participa
     const f=recipientSession(bot, chatId).fields;
     assert.equal(f.recipientName,'سالم');assert.equal(f.recipientPhone,'0551111111');
     assert.equal(f.address,'شارع التحلية');assert.equal(f.senderName,'محمد');
-    assert.equal(recipientSession(bot, chatId).pendingChoice.field,'district');
+    // Picker-skip rule: the row's district exactly matches one catalog
+    // district of the city, so it is accepted directly — no picker.
+    assert.equal(f.districtId,201);
+    assert.equal(recipientSession(bot, chatId).pendingChoice,null);
     await choosePending(bot,chatId);
     assert.equal(telegram.sent.at(-1).text.split('\n').at(-1),'كم وزن الشحنة بالكيلو؟');
     assert.ok(telegram.sent.at(-1).text.length<100);
@@ -931,10 +942,19 @@ for (const role of ['sender','recipient']) {
       assert.equal(s.nextStep().key,city);
       assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data,'loc:'+city);
       await bot.handleUpdate(update(id,side==='sender'?'الرياض':'جدة'));
-      await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
+      // Picker-skip rule: the typed city exactly matches one catalog
+      // entry, so it is accepted directly — no confirmation picker.
+      // The district was never typed, so its picker still opens from
+      // the menu button, as the guided flow requires.
+      assert.equal(s.pendingChoice,null);
+      assert.equal(s.fields[city+'Id'],side==='sender'?3:2108);
+      assert.equal(s.nextStep().key,side==='sender'?'senderDistrict':'district');
+      await bot.handleUpdate(callback(id,'loc:'+(side==='sender'?'senderDistrict':'district')));
       assert.equal(s.pendingChoice.field,side==='sender'?'senderDistrict':'district');
       await bot.handleUpdate(callback(id,`pick:${s.pendingChoice.token}:item:0`));
-      await bot.handleUpdate(update(id,side==='sender'?'شارع الملك فهد مبنى 10':'شارع التحلية مبنى 5'));
+      // The recipient still gives a street address; the sender does not
+      // (owner rule 2026-12-12: his district is his address).
+      if (side==='recipient') await bot.handleUpdate(update(id,'شارع التحلية مبنى 5'));
     }
     for(const text of ['كتب','٢','١٠٠']) await bot.handleUpdate(update(id,text));
     assert.equal(s.stage,'review');
@@ -950,7 +970,7 @@ for (const role of ['sender','recipient']) {
     assert.equal(s.stage,'choosing_carrier');
     assert.equal(shipchat.lastOrderBody.senderPhone,'0550000000');
     assert.equal(shipchat.lastOrderBody.senderCityId,3);
-    assert.equal(shipchat.lastOrderBody.senderAddress,'شارع الملك فهد مبنى 10');
+    assert.equal(shipchat.lastOrderBody.senderAddress,'النرجس','sender district name is sent as the sender address (branch drop-off)');
     assert.equal(shipchat.lastOrderBody.recipientPhone,'0551111111');
     assert.equal(shipchat.lastOrderBody.cityId,2108);
     assert.equal(shipchat.lastOrderBody.address,'شارع التحلية مبنى 5');

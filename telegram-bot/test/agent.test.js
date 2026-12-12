@@ -72,6 +72,21 @@ test('sanitizeFields drops invalid values instead of storing them', () => {
   assert.deepEqual(out, {});
 });
 
+test('sanitizeFields normalizes a bare 9-digit mobile (5xxxxxxxx) to the 05 form', () => {
+  // The shape store order exports use: no leading 0, no country code.
+  const out = sanitizeFields({ senderPhone: '560767250', recipientPhone: '533541381' });
+  assert.equal(out.senderPhone, '0560767250');
+  assert.equal(out.recipientPhone, '0533541381');
+  // The forms that already worked behave exactly as before.
+  assert.equal(sanitizeFields({ senderPhone: '0560767250' }).senderPhone, '0560767250');
+  assert.equal(sanitizeFields({ senderPhone: '966560767250' }).senderPhone, '0560767250');
+  assert.equal(sanitizeFields({ senderPhone: '+966560767250' }).senderPhone, '0560767250');
+  // Junk is still dropped: wrong start digit, wrong lengths, non-mobile.
+  for (const junk of ['460767250', '123456789', '56076725', '5607672500', '966123456789', '05000000000']) {
+    assert.equal(sanitizeFields({ senderPhone: junk }).senderPhone, undefined, junk);
+  }
+});
+
 test('sanitizeFields accepts a valid National Address short code', () => {
   const out = sanitizeFields({ shortCode: 'rrrd2929' });
   assert.equal(out.shortCode, 'RRRD2929');
