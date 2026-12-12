@@ -145,6 +145,11 @@ class Session {
     const missing = [];
     for (const group of this.orderedGroups()) {
       for (const field of group.fields) {
+        // Branch drop-off (owner rule, 2026-12-12): the sender hands the
+        // shipment to the carrier branch himself, so his district alone
+        // is his address — a detailed sender street address is required
+        // only when no district is known yet.
+        if (field === 'senderAddress' && this.fields.senderDistrict) continue;
         const value = this.fields[field];
         const idField = {senderCity:'senderCityId', senderDistrict:'senderDistrictId', city:'cityId', district:'districtId'}[field];
         if (value === '' || value === null || value === undefined || (idField && !this.fields[idField])) missing.push(field);
@@ -193,7 +198,7 @@ class Session {
       '',
       `المرسل: ${f.senderName} — ${f.senderPhone}`,
       `من: ${f.senderCity}، حي ${f.senderDistrict}`,
-      `عنوان الاستلام: ${f.senderAddress}`,
+      `عنوان الاستلام: ${f.senderAddress || f.senderDistrict}`,
       '',
       `المستلم: ${f.recipientName} — ${f.recipientPhone}`,
       `إلى: ${f.city}، حي ${f.district}`,
@@ -219,7 +224,9 @@ class Session {
       senderDistrictId: f.senderDistrictId,
       senderCity: f.senderCity,
       senderDistrict: f.senderDistrict,
-      senderAddress: f.senderAddress,
+      // No detailed sender address given: the district name is the
+      // sender address (branch drop-off — see missingFields).
+      senderAddress: f.senderAddress || f.senderDistrict,
       recipientName: f.recipientName,
       recipientPhone: f.recipientPhone,
       cityId: f.cityId,
