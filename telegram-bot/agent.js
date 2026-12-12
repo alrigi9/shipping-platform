@@ -56,6 +56,7 @@ const FALLBACK_SYSTEM_PROMPT = `أنت مساعد شيب شات (ShipChat) في 
 7. ردك دائمًا بصيغة JSON فقط، بدون أي نص خارج JSON.
 8. اجمع البيانات بالترتيب: اسم المستلم وجواله، ثم مدينته، ثم حيه، ثم عنوانه؛ بعدها المرسل بنفس الترتيب، ثم تفاصيل الشحنة. البرنامج يسأل عن خطوة واحدة ويعرض أزرارها. لا تفترض أن الاسم غير الموصوف يخص المرسل؛ اتبع المجموعة المطلوبة الآن.
 9. افهم البيانات المجمعة سواء كانت في سطر واحد أو أسطر متعددة. عند طلب بيانات المستلم، «سالم 0551111111 الملقا شارع الملك خالد» تعني recipientName=سالم وrecipientPhone=0551111111 وdistrict=الملقا وaddress=شارع الملك خالد، ولا تعدّل بيانات المرسل. لا تضع أرقام مزود الشحن في أي حقل.
+10. عنوان المرسل التفصيلي (senderAddress) اختياري وليس إلزاميًا: المرسل يسلّم شحنته بنفسه لفرع شركة الشحن، فإذا عُرفت مدينة المرسل وحيّه لا تطلب شارعه أو مبناه أبدًا. وإذا كتب العميل للمستلم اسم حي غير موجود بقائمة المدينة، استخرجه مثل ما كتبه ولا تطلب حيًّا آخر — النظام يكمّل تلقائيًا بالعنوان المكتوب كاملًا.
 
 صيغة الرد (JSON فقط):
 {"fields": {"senderName": "...", "weightKg": 2}, "reply": "نص ردك القصير باللهجة السعودية", "wantsCancel": false}
@@ -106,7 +107,9 @@ function sanitizeFields(raw) {
   const str = (v, max = 200) => (typeof v === 'string' && v.trim().length > 0 && v.trim().length <= max ? v.trim() : undefined);
   const phone = (v) => {
     const p = normalizeDigits(v).replace(/[\s-]/g, '');
-    const normalized = p.startsWith('+966') ? '0' + p.slice(4) : p.startsWith('966') ? '0' + p.slice(3) : p;
+    // A bare 9-digit mobile (5xxxxxxxx, no leading 0 / country code — the
+    // shape store order exports use) is the same number with the 0 dropped.
+    const normalized = p.startsWith('+966') ? '0' + p.slice(4) : p.startsWith('966') ? '0' + p.slice(3) : /^5\d{8}$/.test(p) ? '0' + p : p;
     return /^05\d{8}$/.test(normalized) ? normalized : undefined;
   };
   const num = (v, min, max) => {

@@ -68,7 +68,8 @@ ShipChat backend). No network, no credentials.
 
 `/start` opens home without clearing a draft. `/new` or “شحنة جديدة” starts a new draft and offers “I am the sender” / “I am the recipient”.
 The selected creator supplies their name/phone, city, district and street address
-first; the other participant follows in the same order. Shipment contents,
+first (the sender's street address is optional — see Address rules below);
+the other participant follows in the same order. Shipment contents,
 weight and contents value precede review and confirmation. Old role buttons
 cannot switch a live draft or carry into another order.
 
@@ -98,6 +99,17 @@ locally. Single-line and multiline contact rows remain supported; future place
 names wait until preceding contact fields are complete. Ambiguous free text
 continues through model extraction. Questions are never used as field values
 by the local parser.
+
+Address rules (owner decisions, 2026-12-12): the sender drops the shipment at
+the carrier branch himself, so the sender's district alone is his address — a
+detailed sender street address is optional, is never asked for once the
+district is known, and the district name is sent as the sender address when no
+detailed address was given. A recipient district name that matches no catalog
+district of the city does not stop the flow at the district picker: the bot
+continues with a valid default district of the city as the district ID while
+keeping the customer's written district name and full address text exactly as
+written. A matching district name still gets the normal picker confirmation,
+and no district text at all still gets the normal district prompt.
 
 The bot sends one short prompt for the current step. Verification expectations
 appear at review. Order creation, OTP, carrier prices, payment and waybill

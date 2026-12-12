@@ -6,7 +6,7 @@ const SIDES = {
   sender: {name:'senderName',phone:'senderPhone',city:'senderCity',district:'senderDistrict',address:'senderAddress'},
   recipient: {name:'recipientName',phone:'recipientPhone',city:'city',district:'district',address:'address'},
 };
-const PHONE = /(?<!\d)(?:\+?9665\d{8}|05\d{8})(?!\d)/g;
+const PHONE = /(?<!\d)(?:\+?9665\d{8}|05\d{8}|5\d{8})(?!\d)/g;
 const question = text => /[؟?]|^(?:هل|كيف|وين|وش|ليش|متى|كم|عطني|اعطني|أعطني|ابي اعرف|أبغى أعرف)(?:\s|$)/.test(text.trim());
 const command = text => /^(?:كمل|كمّل|اكمل|أكمل|تمام|نعم|موافق|شكرا|شكرًا|هلا|السلام عليكم|مرحبا|إلغاء|الغاء|ألغي الطلب|الغي الطلب)[.!\s]*$/.test(text.trim());
 const clean = text => String(text || '').replace(/^[\s،,:;؛|\-]+|[\s،,:;؛|\-]+$/g,'').trim();
@@ -114,6 +114,6 @@ async function parseContact(text, session, catalog, groupOverride) {
 
 function isCompoundContact(text) {
   const raw=normalizeDigits(text);
-  return /(?:\+?9665|05)\d{8}/.test(raw) || /\n/.test(raw) || /\s(?:شارع|طريق|مبنى)\s/.test(raw);
+  return /(?:\+?9665|05)\d{8}/.test(raw) || /(?<!\d)5\d{8}(?!\d)/.test(raw) || /\n/.test(raw) || /\s(?:شارع|طريق|مبنى)\s/.test(raw);
 }
 module.exports={parseContact,extractContact,isCompoundContact,SIDES};

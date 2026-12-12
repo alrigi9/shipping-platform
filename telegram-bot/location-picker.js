@@ -197,7 +197,18 @@ class LocationPicker {
     session.pendingChoice=null;
     session.stage=STAGES.COLLECTING;
     await this.bot.telegram.editMessageText(chatId,query.message.message_id,`✅ ${spec.label}: ${item.name}`).catch(()=>{});
-    if (spec.city) return this.open(chatId,session,spec.side==='s' ? 'senderDistrict' : 'district', f[spec.side==='s' ? 'senderDistrict' : 'district']);
+    if (spec.city) {
+      const districtField = spec.side==='s' ? 'senderDistrict' : 'district';
+      // A district name the customer already wrote that exactly matches
+      // one district of the just-picked city is accepted directly too
+      // (owner rule, 2026-12-12) — no second picker.
+      if (f[districtField] && await this.bot.resolveTextGeography(chatId,session,districtField)) return this.resume(chatId,session);
+      // Recipient district fallback (owner rule, 2026-12-12): a stored
+      // recipient district name that matches nothing in the just-picked
+      // city must not open the district picker — continue instead.
+      if (spec.side==='r' && f.district && await this.bot.recipientDistrictFallback(chatId,session)) return this.resume(chatId,session);
+      return this.open(chatId,session,districtField, f[districtField]);
+    }
     return this.resume(chatId,session);
   }
 

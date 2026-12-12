@@ -285,6 +285,13 @@ class Bot {
       }
       const step=session.nextStep()?.key;
       if (['city','district','senderCity','senderDistrict'].includes(step) && !isCompoundContact(text)) {
+        // A typed answer that exactly matches one catalog entry IS the
+        // answer, not a search: accept it and move on (owner rule).
+        if (await this.acceptTypedGeography(chatId, session, step, text)) {
+          if (!await this.resolveGeography(chatId, session)) return;
+          if (session.isComplete()) return this.showReview(chatId, session);
+          return this.promptMissing(chatId, session);
+        }
         return this.locations.open(chatId,session,step,text);
       }
       await this.handleCollecting(chatId, session, text);
@@ -358,7 +365,7 @@ class Bot {
 
   async handleContact(chatId, session, phoneNumber, contact = {}) {
     const normalized = normalizeDigits(phoneNumber).replace(/[\s-]/g, '');
-    const local = normalized.startsWith('+966') ? '0' + normalized.slice(4) : normalized.startsWith('966') ? '0' + normalized.slice(3) : normalized;
+    const local = normalized.startsWith('+966') ? '0' + normalized.slice(4) : normalized.startsWith('966') ? '0' + normalized.slice(3) : /^5\d{8}$/.test(normalized) ? '0' + normalized : normalized;
     if (!/^05\d{8}$/.test(local)) {
       await this.send(chatId, 'رقم الجوال غير سعودي. اكتب رقمك بصيغة 05xxxxxxxx لو سمحت.');
       return;
@@ -496,14 +503,82 @@ class Bot {
       }
     }
 
-    // Every manually supplied location is confirmed through a backend
-    // catalog button, including an exact single match.
-    const field = session.nextStep()?.key;
-    if (['city','district','senderCity','senderDistrict'].includes(field) && f[field] && !f[`${field}Id`]) {
+    // Geography values the customer supplied in his own text are
+    // resolved field by field (owner rule, 2026-12-12): a single exact
+    // catalog match is accepted directly — no picker, no tap
+    // confirmation; an unmatched recipient district takes the fallback;
+    // only an ambiguous or unmatched value opens the picker.
+    for (;;) {
+      const field = session.nextStep()?.key;
+      if (!['city','district','senderCity','senderDistrict'].includes(field)) return true;
+      if (!f[field] || f[`${field}Id`]) return true;
+      if (field === 'district' && await this.recipientDistrictFallback(chatId, session)) continue;
+      if (await this.resolveTextGeography(chatId, session, field)) continue;
       await this.locations.open(chatId,session,field,f[field]);
       return false;
     }
-    return true;
+  }
+
+  // Accepts a text-supplied city/district value in place when it
+  // resolves to exactly one catalog entry (exact normalized-name
+  // match). Stores the catalog name and ID. Returns false when there
+  // is no such confident match, so the caller keeps the picker path.
+  async resolveTextGeography(chatId, session, field) {
+    const f = session.fields;
+    if (!f[field] || f[`${field}Id`]) return false;
+    try {
+      const catalog = this.catalogFor(chatId);
+      let item = null;
+      if (field === 'senderCity' || field === 'city') {
+        item = await catalog.resolveCityExact(f[field]);
+      } else {
+        const parentId = field === 'senderDistrict' ? f.senderCityId : f.cityId;
+        if (!parentId) return false;
+        item = await catalog.resolveDistrictExact(parentId, f[field]);
+      }
+      if (!item) return false;
+      f[field] = item.name;
+      f[`${field}Id`] = Number(item.id);
+      return true;
+    } catch {
+      return false; // catalog unavailable: the picker path handles it
+    }
+  }
+
+  // A geography answer typed at the step that asked for it: store the
+  // text, then try the direct acceptance above before treating the
+  // text as a picker search.
+  async acceptTypedGeography(chatId, session, field, text) {
+    const clean = sanitizeFields({ [field]: text })[field];
+    if (!clean) return false;
+    const f = session.fields;
+    if (f[field] !== clean) { f[field] = clean; f[`${field}Id`] = null; }
+    return this.resolveTextGeography(chatId, session, field);
+  }
+
+  // Owner rule (2026-12-12): when the customer WROTE a recipient district
+  // name that matches no catalog district of the resolved city, do not
+  // stop at the district picker. Continue with a valid default district
+  // of the city (the first one the catalog returns) as the district ID,
+  // and keep the customer's written district name and full address text
+  // exactly as written — the courier delivers by the written address and
+  // the recipient's phone. Returns true when the fallback was applied.
+  // A district name that DOES match keeps the normal picker
+  // confirmation, and no district text at all keeps the normal prompt.
+  async recipientDistrictFallback(chatId, session) {
+    const f = session.fields;
+    if (!f.district || f.districtId || !f.cityId) return false;
+    try {
+      const catalog = this.catalogFor(chatId);
+      const districts = await catalog.loadDistricts(f.cityId);
+      if (!districts.length) return false;
+      if (catalog.findMatches(districts, f.district, 1).length > 0) return false;
+      f.districtId = Number(districts[0].id);
+      await this.send(chatId, `حي «${f.district}» مو موجود بقائمة أحياء ${f.city}، فكمّلنا طلبك على عنوانك المكتوب كاملًا مثل ما هو، والمندوب بيوصّل عليه وبيتواصل مع المستلم على جواله.`);
+      return true;
+    } catch {
+      return false; // catalog unavailable: the normal picker path handles it
+    }
   }
 
   // ---------- review / confirm ----------

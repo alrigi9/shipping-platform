@@ -331,7 +331,7 @@ function extractFieldsFromText(text) {
   let sm;
   while ((sm = streetRe.exec(t)) !== null) {
     let rest = sm[1].trim().replace(/[,،\s]+$/, '');
-    rest = rest.replace(/\s+جوال.*$/, '').replace(/\s+05\d{8}.*$/, '').trim();
+    rest = rest.replace(/\s+جوال.*$/, '').replace(/\s+(?:\+?966|0)?5\d{8}.*$/, '').trim();
     if (!rest) continue;
     const line = lines.find((l) => l.includes(`شارع ${rest.split('،')[0]}`)) || '';
     let side = sideOfLine(line);
@@ -527,6 +527,10 @@ function missingRequiredFields(fields) {
   const missing = [];
   for (const group of FIELD_GROUPS) {
     for (const field of group.fields) {
+      // Branch drop-off (owner rule, 2026-12-12): a known sender
+      // district doubles as the sender address — never ask for the
+      // sender's street/building once his district is known.
+      if (field === 'senderAddress' && f.senderDistrict) continue;
       const v = f[field];
       if (v === '' || v === null || v === undefined) missing.push(field);
     }

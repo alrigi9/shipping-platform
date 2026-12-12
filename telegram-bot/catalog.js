@@ -76,6 +76,26 @@ class Catalog {
     return scored.slice(0, limit).map((s) => s.item);
   }
 
+  // The one catalog item whose name (Arabic or English) normalizes
+  // exactly to the query — the only match confident enough to accept a
+  // customer-typed value without asking. Null when there is no exact
+  // match or more than one candidate (duplicate rows are ambiguous).
+  exactMatch(items, query) {
+    const want = normalizeName(query);
+    if (!want) return null;
+    const hits = (items || []).filter(item => item.name && Number(item.id) > 0 &&
+      [item.name, item.name_en].some(n => n && normalizeName(n) === want));
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  async resolveCityExact(name) {
+    return this.exactMatch(await this.loadCities(), name);
+  }
+
+  async resolveDistrictExact(cityId, name) {
+    return this.exactMatch(await this.loadDistricts(cityId), name);
+  }
+
   async resolveCity(name) {
     const cities = await this.loadCities();
     return this.findMatches(cities, name, 8);
