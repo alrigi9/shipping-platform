@@ -175,3 +175,12 @@ body [hidden]{display:none!important}
 #cardForm div#mysr button[type=submit] .currency-amount:after{direction:rtl;unicode-bidi:isolate;display:inline-block}
 
 #informationLinks{display:flex;flex-wrap:wrap;gap:12px 20px}footer{flex-wrap:wrap}
+
+/* Keep numbers and branded payment labels stable inside Arabic sentences. */
+#verifiedPhone,#authStatus bdi{direction:ltr;unicode-bidi:isolate;display:inline-block;margin-inline:4px;white-space:nowrap}
+#applePayBadge{display:inline-flex;align-items:center;gap:8px;direction:ltr}#applePayBadge small{direction:rtl}
+#cardPay{display:flex;align-items:center;justify-content:center;gap:12px}#cardPay img{object-fit:contain;flex:none}
+button[aria-busy=true]::before{content:"";display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;margin-inline-end:8px;vertical-align:middle;animation:shop-spin .8s linear infinite}
+@keyframes shop-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){button[aria-busy=true]::before{animation:none}}
+@media(max-width:780px){html{scroll-padding-bottom:calc(94px + env(safe-area-inset-bottom,0px))}#beginCheckout,#checkoutButton,#saveOrderAddress{scroll-margin-bottom:12px}.buy-prompt{padding-bottom:12px}}
