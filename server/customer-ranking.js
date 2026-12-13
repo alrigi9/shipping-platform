@@ -32,7 +32,7 @@ const cohort=`WITH issued AS (
  JOIN customer_accounts a ON a.owner_hash=o.owner_hash
  LEFT JOIN account_profiles profile ON profile.account_id=a.id
  JOIN payment_transactions p ON p.id=json_extract(o.result,'$.paymentTransactionId') AND p.order_id=o.id AND p.invoice_id=o.payment_id
- WHERE s.issued_at>=? AND s.issued_at<? AND p.currency='SAR'
+ WHERE NOT EXISTS(SELECT 1 FROM shop_orders so WHERE so.order_id=o.id) AND s.issued_at>=? AND s.issued_at<? AND p.currency='SAR'
  AND p.status IN ('paid','captured') AND p.amount>0 AND coalesce(p.refunded,0)>=0 AND coalesce(p.refunded,0)<p.amount
 ), ranked AS (
  SELECT account_id,phone,name,count(*) waybills,sum(net_halalas) net_halalas,
