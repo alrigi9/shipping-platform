@@ -183,3 +183,24 @@ test('deadline does not release stock until an unused intent is canceled and con
  const attempt=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(uncertain.id),payment={id:'late-'+crypto.randomUUID(),amount:3699,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:uncertain.id,attempt_id:attempt.attempt_id},source:{company:'mada'}};paymentMap.set(payment.id,payment);await life.attachPayment(uncertain.id,payment.id);assert.equal(data.order(uncertain.id).inventory_state,'sold');assert.equal(holds.active(data.order(uncertain.id).account_id),undefined);assert.equal(await shop.releaseExpired(uncertain.id),false);
  const offline=await createFor(body(),crypto.randomUUID());await life.startIntentPayment(offline.id,'1');const get=gw.getMoyasarIntent;try{gw.getMoyasarIntent=async()=>{throw Error('fixture unavailable');};await assert.rejects(shop.releaseExpired(offline.id,true));assert.equal(data.order(offline.id).inventory_state,'reserved');}finally{gw.getMoyasarIntent=get;}
 });
+
+test('inclusive shop tax totals remain exact for one or many bundles, including shipping',()=>{
+ const {breakdown}=require('../public/shop/pricing');
+ assert.deepEqual(breakdown(9900,0,1500),{subtotalBeforeTax:8609,shippingBeforeTax:0,tax:1291,total:9900,vatRateBps:1500});
+ assert.deepEqual(breakdown(19800,0,1500),{subtotalBeforeTax:17217,shippingBeforeTax:0,tax:2583,total:19800,vatRateBps:1500});
+ for(let n=1;n<=100;n++){for(const shipping of [0,1699]){const b=breakdown(9900*n,shipping,1500);assert.equal(b.subtotalBeforeTax+b.shippingBeforeTax+b.tax,b.total);assert.equal(b.total,9900*n+shipping);}}
+ assert.equal(breakdown(9900,0,null),null);assert.equal(breakdown(9900.5,0,1500),null);assert.equal(breakdown(9900,0,10001),null);assert.equal(breakdown(9900,0,0).tax,0);
+});
+test('shop tax disclosure uses the order snapshot; admin controls the optional former price',async()=>{
+ const accounting=require('../server/shop-accounting'),prior=data.settings(),costs=accounting.settings();
+ try{
+ setSetting('shop_settings',JSON.stringify({...prior,shippingIncluded:true,taxIncluded:true}));setSetting('shop_accounting',JSON.stringify({...costs,vatRateBps:1500}));
+ db.prepare("UPDATE shop_products SET price=9900,compare_at=14900,stock=20 WHERE id='product'").run();
+ const o=await createFor({...body(),expectedTotal:19800},crypto.randomUUID());assert.equal(o.taxBreakdown.tax,2583);assert.equal(o.taxBreakdown.subtotalBeforeTax,17217);assert.equal(o.total,19800);
+ setSetting('shop_accounting',JSON.stringify({...costs,vatRateBps:500}));assert.equal(shop.view(o.id).taxBreakdown.vatRateBps,1500);assert.equal(shop.view(o.id).taxBreakdown.total,19800);
+ const catalog=await(await request('/api/shop/catalog',undefined,'')).json();assert.equal(catalog.vatRateBps,500);assert.equal(catalog.products.find(p=>p.id==='product').compareAt,14900);assert.doesNotMatch(JSON.stringify(o.taxBreakdown),/cost|fee|margin|profit/);
+ const p=db.prepare("SELECT * FROM shop_products WHERE id='product'").get(),payload={...p,active:true,compareAt:9900};assert.equal((await request('/api/admin/shop/products',payload,adminCookie)).status,400);
+ const saved=await request('/api/admin/shop/products',{...payload,compareAt:15900},adminCookie);assert.equal(saved.status,200);assert.equal((await saved.json()).products.find(p=>p.id==='product').compareAt,15900);
+ const next=db.prepare("SELECT * FROM shop_products WHERE id='product'").get();assert.equal((await request('/api/admin/shop/products',{...next,active:true,compareAt:0},adminCookie)).status,200);assert.equal(db.prepare("SELECT compare_at FROM shop_products WHERE id='product'").get().compare_at,0);
+ }finally{setSetting('shop_settings',JSON.stringify(prior));setSetting('shop_accounting',JSON.stringify(costs));}
+});

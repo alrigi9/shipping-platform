@@ -41,9 +41,10 @@ function saveProduct(id,body,actor='admin'){
  }).immediate();
 }
 function capture(orderId,lines,quote){
- const s=settings();const details={schema:1,settings:s,shippingQuoted:sar(quote.basePriceSar),lines:lines.map(i=>({...i,cost:product(i.id)}))};
+ const s=settings();const details={schema:1,settings:s,pricing:{taxIncluded:require('./shop-data').settings().taxIncluded,vatRateBps:s.vatRateBps},shippingQuoted:sar(quote.basePriceSar),lines:lines.map(i=>({...i,cost:product(i.id)}))};
  db.prepare('INSERT INTO shop_cost_snapshots(order_id,details) VALUES(?,?)').run(orderId,JSON.stringify(details));
 }
+function customerTotals(id){const o=db.prepare('SELECT subtotal,shipping FROM shop_orders WHERE order_id=?').get(id),snapshot=parse(db.prepare('SELECT details FROM shop_cost_snapshots WHERE order_id=?').get(id)?.details);return o&&snapshot?.pricing?.taxIncluded===true?require('../public/shop/pricing').breakdown(o.subtotal,o.shipping,snapshot.pricing.vatRateBps):null;}
 function reconciliation(id){const r=db.prepare('SELECT * FROM shop_cost_reconciliations WHERE order_id=?').get(id);return r?{...parse(r.details),version:r.version,updatedAt:r.updated_at}:{version:0};}
 function sources(id){
  const order=db.prepare('SELECT s.*,o.result,o.selected_quote,o.quotes FROM shop_orders s JOIN customer_orders o ON o.id=s.order_id WHERE s.order_id=?').get(id);if(!order)fail('طلب المتجر غير موجود.',404);
@@ -133,4 +134,4 @@ function routes(app){
  app.get('/api/admin/shop/accounting/orders/:id',(req,res)=>res.json({ok:true,accounting:calculate(req.params.id),history:db.prepare("SELECT actor,details,created_at FROM shop_cost_history WHERE scope='order' AND target=? ORDER BY id DESC LIMIT 30").all(req.params.id).map(r=>({...r,details:parse(r.details)}))}));
  app.post('/api/admin/shop/accounting/orders/:id',(req,res)=>res.json({ok:true,accounting:reconcile(req.params.id,req.body,req.adminActor||'admin')}));
 }
-module.exports={settings,saveSettings,product,saveProduct,capture,calculate,reconcile,report,csv,routes,round,sar};
+module.exports={customerTotals,settings,saveSettings,product,saveProduct,capture,calculate,reconcile,report,csv,routes,round,sar};
