@@ -6,11 +6,13 @@ CREATE INDEX IF NOT EXISTS shop_owner ON shop_orders(account_id,created_at);
 CREATE INDEX IF NOT EXISTS shop_reservations ON shop_orders(inventory_state,release_after);`);
 db.exec(`CREATE TABLE IF NOT EXISTS shop_fulfillment(order_id TEXT PRIMARY KEY REFERENCES shop_orders(order_id),stage TEXT NOT NULL CHECK(stage IN ('pending','preparing','ready','on_hold')),version INTEGER NOT NULL DEFAULT 1,note TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
 if(!db.prepare('PRAGMA table_info(shop_products)').all().some(c=>c.name==='compare_at'))db.exec('ALTER TABLE shop_products ADD COLUMN compare_at INTEGER NOT NULL DEFAULT 0 CHECK(compare_at>=0)');
+db.exec(`CREATE TABLE IF NOT EXISTS shop_address_updates(order_id TEXT PRIMARY KEY REFERENCES shop_orders(order_id),payload TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 function settings(){try{return {holdMinutes:5,enabled:false,title:'متجر شيب شات',description:'منتجاتك، إلى بابك',supportPhone:'',applePay:false,shippingIncluded:false,taxIncluded:false,...JSON.parse(getSetting('shop_settings')||'{}')};}catch{return {holdMinutes:5,enabled:false,title:'متجر شيب شات'};}}
 function order(id){return db.prepare('SELECT * FROM shop_orders WHERE order_id=?').get(id);}
 function amount(row,q){const s=order(row.id);return s?s.total:Math.round(Number((q||JSON.parse(row.selected_quote||'{}')).priceSar)*100);}
 function assertPayable(row,q){const s=order(row.id);if(!s)return;
+ if(db.prepare('SELECT 1 FROM shop_address_updates WHERE order_id=?').get(row.id))fail('لم يتأكد تحديث العنوان. أعد حفظه قبل الدفع.',409);
  if(s.inventory_state!=='reserved'||s.release_after<=Date.now())fail('انتهى حجز المنتجات. حدّث حالة الطلب قبل إنشاء طلب جديد.',409);
  if(String(q.partnerId)!=='1'||Math.round(q.priceSar*100)!==s.shipping_quote)fail('عرض الشحن لا يطابق طلب المتجر.',409);
 }

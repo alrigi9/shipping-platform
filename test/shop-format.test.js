@@ -1,0 +1,4 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),f=require('../public/shop/format');
+test('store phone variants produce the same canonical Saudi number',()=>{for(const p of ['0550000001','550000001','966550000001','+966550000001','٠٥٥٠٠٠٠٠٠١','+966 55 000 0001'])assert.equal(f.phone(p),'+966550000001');for(const p of ['055','+965550000001','9660550000001','text550000001'])assert.equal(f.phone(p),null);});
+test('delivery durations are labelled Arabic and unknown English is never presented as an estimate',()=>{assert.equal(f.delivery('2 Days'),'مدة التوصيل المتوقعة: يومان');assert.equal(f.delivery('2–4 Business Days'),'مدة التوصيل المتوقعة: 2–4 أيام عمل');assert.match(f.delivery('',1),/يوم عمل واحد/);assert.match(f.delivery('unknown'),/تُحدّد/);assert.match(f.delivery('٣ أيام عمل'),/3 أيام عمل/);});

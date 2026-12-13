@@ -33,6 +33,10 @@ test('both quote endpoints preserve provider conditions; no-service response is 
  status=200;response={data:{}};await assert.rejects(torod.courierPartners('order','warehouse'),/غير صالح/);
  response={data:[{id:7}]};assert.equal(Number.isNaN((await torod.courierPartners('order','warehouse'))[0].rate),true);
 });
+test('provider order update uses the documented fields and refuses ambiguous confirmations',async()=>{
+ let payload,response={status:true,data:{order_id:'provider-fixture'}};global.fetch=async(url,options)=>{if(String(url).endsWith('/token'))return Response.json({data:{bearer_token:'fixture-token'}});assert.ok(String(url).endsWith('/order/update'));payload=Object.fromEntries(options.body.entries());return Response.json(response);};
+ const d={recipientName:'أحمد',recipientPhone:'0550000001',itemDescription:'باكج',orderTotal:99,weightKg:1,noOfBox:1,address:'شارع الاختبار 12',cityId:4,districtId:51};await torod.updateOrder('provider-fixture',d);assert.equal(payload.order_id,'provider-fixture');assert.equal(payload.city_id,'44');assert.equal(payload.type,'address_city');assert.equal(payload.phone_number,'966550000001');assert.equal(payload.payment,'Prepaid');assert.equal(payload.name,'أحمد');assert.equal(payload.address,d.address);response={status:true,data:{order_id:'wrong'}};await assert.rejects(torod.updateOrder('provider-fixture',d),/لم يؤكد/);
+});
 test('429 cooldown blocks other endpoints and survives module reload; Retry-After seconds and dates are honored',async()=>{
  let calls=0;global.fetch=async()=>{calls++;return Response.json({message:'Rate limited'},{status:429,headers:{'Retry-After':'120'}});};
  await assert.rejects(torod.getWalletBalance(),e=>e.status===429&&e.provider==='torod'&&e.retryAfterMs>119000);

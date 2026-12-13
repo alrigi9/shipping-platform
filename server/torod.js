@@ -186,6 +186,13 @@ async function createOrder(o, reservedNumber) {
   return { orderId: String(d.order_id), orderNumber: referenceId, status: d.status, raw: json };
 }
 
+// Official Update Order: https://docs.torod.co/docs/torod-references/4477f8413842f-update-order
+async function updateOrder(orderId,o){
+ const json=await authed('POST','order/update',{order_id:String(orderId),name:o.recipientName,email:SHIPPING_EMAIL,phone_number:String(o.recipientPhone).replace(/^0/,'966'),item_description:o.itemDescription,order_total:o.orderTotal,payment:'Prepaid',weight:o.weightKg,no_of_box:o.noOfBox||1,type:'address_city',address:o.address,city_id:await providerCityId(o.cityId),district_id:o.districtId});
+ if(json?.status!==true||String(json?.data?.order_id)!==String(orderId)||json?.data?.tracking_id)throw new Error('لم يؤكد مزود الشحن تحديث العنوان. أعد الحفظ قبل الدفع.');
+ return json.data;
+}
+
 /** Courier partners for an order. Price field is `rate` (NOT price/shipping_price). */
 async function courierPartners(orderId, warehouse, type = 'normal') {
   if (!warehouse) throw new Error('عنوان استلام المرسل مطلوب.');
@@ -656,6 +663,7 @@ module.exports = {
   numericReference,
   createPickupAddress,
   createOrder,
+  updateOrder,
   findOrder,
   courierPartners,
   shipOrder,

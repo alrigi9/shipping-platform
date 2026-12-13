@@ -5,6 +5,8 @@ const accounting=require('./shop-accounting'),operations=require('./shop-operati
 const torod=require('./torod'),accounts=require('./accounts'),life=require('./lifecycle'),checkout=require('./checkout'),gw=require('./gateways');
 const origin=()=>(process.env.PUBLIC_ORIGIN||'https://shipchat.app').replace(/\/$/,'')+'/shope';
 const callbackUrl=id=>origin()+'/?order='+encodeURIComponent(id);
+const infoKeys=['legalName','registrationNumber','supportEmail','productContents','usageInstructions','returnPolicy','terms','privacyPolicy'];
+const publicInfo=s=>Object.fromEntries(infoKeys.map(k=>[k,s[k]||'']));
 const products=()=>db.prepare('SELECT * FROM shop_products ORDER BY rowid').all();
 const integer=(v,min,max,label)=>{const n=Number(v);if(!Number.isSafeInteger(n)||n<min||n>max)fail(label+' غير صحيح.');return n;};
 const text=(v,max=120)=>String(v||'').trim().slice(0,max);
@@ -51,10 +53,39 @@ async function create(account,body,key){
  }});
  return view(result.orderId);
 }
+function canEditAddress(id){const s=data.order(id),o=life.rowFor(id),m=life.meta(o);return !!(s&&s.inventory_state==='reserved'&&s.release_after>Date.now()&&!o.result&&!o.payment_id&&!m.cancel_requested&&['created','awaiting_payment','payment_failed','payment_expired'].includes(o.state)&&!db.prepare('SELECT 1 FROM invoice_attempts WHERE order_id=?').get(id));}
+async function updateAddress(account,id,body){
+ owned(account,id);
+ return life.locked(id,async()=>{
+  if(!canEditAddress(id))fail('لا يمكن تعديل العنوان بعد بدء الدفع أو انتهاء الحجز. حدّث حالة الطلب أو تواصل مع الدعم.',409);
+  const s=data.order(id),o=life.rowFor(id),previous=JSON.parse(o.details),pending=db.prepare('SELECT payload FROM shop_address_updates WHERE order_id=?').get(id);
+  const address=await accounts.validateAddress({...body.address,phone:account.phone});
+  if(Number(body.expectedTotal)!==s.total)fail('حدّث الطلب وراجع إجماليه قبل التعديل.',409);
+  // Persist the exact target before the provider write; retries can only repeat it.
+  const target={recipientName:address.name,cityId:address.cityId,districtId:address.districtId,city:address.city,district:address.district,address:address.address};
+  if(pending&&JSON.stringify(JSON.parse(pending.payload).target)!==JSON.stringify(target))fail('هناك تحديث عنوان غير محسوم. أعد حفظ العنوان المعروض أولًا.',409);
+  const c={lines:JSON.parse(s.items),subtotal:s.subtotal,weightKg:previous.weightKg};
+  const r=pending?JSON.parse(pending.payload).rate:await rate(c,address.cityId);
+  // Preserve original commercial terms, even if admin changes store settings later.
+  if(s.shipping!==0&&r.shipping!==s.shipping)fail('تغيّر سعر الشحن لهذه المدينة؛ لا يمكن تعديل إجمالي الطلب الحالي. تواصل مع الدعم.',409);
+  if(!canEditAddress(id))fail('انتهت مهلة الحجز أثناء التعديل. حدّث حالة الطلب.',409);
+  const next={...previous,...target};
+  db.prepare('INSERT OR IGNORE INTO shop_address_updates(order_id,payload) VALUES(?,?)').run(id,JSON.stringify({target,rate:r}));
+  try{await torod.updateOrder(life.meta(o).provider_order_id,next);}catch(e){life.event(id,'shop_address_update_pending','customer',{message:'لم يتأكد تحديث عنوان التوصيل لدى المزود'});throw e;}
+  db.transaction(()=>{
+   db.prepare('UPDATE customer_orders SET details=?,quotes=?,selected_quote=NULL,quote_expires=? WHERE id=?').run(JSON.stringify(next),JSON.stringify([r.q]),Date.now()+15*60000,id);
+   db.prepare('UPDATE shop_orders SET shipping_quote=? WHERE order_id=?').run(r.shipping,id);
+   const snapshot=db.prepare('SELECT details FROM shop_cost_snapshots WHERE order_id=?').get(id);if(snapshot){const cost=JSON.parse(snapshot.details);cost.shippingQuoted=Math.round(r.q.basePriceSar*100);db.prepare('UPDATE shop_cost_snapshots SET details=? WHERE order_id=?').run(JSON.stringify(cost),id);}
+   db.prepare('DELETE FROM shop_address_updates WHERE order_id=?').run(id);life.event(id,'shop_address_updated','customer');
+  }).immediate();
+  return view(id);
+ });
+}
 function owned(account,id){const s=data.order(String(id));if(!s||s.account_id!==account.account_id)fail('الطلب غير موجود في حسابك.',404);return s;}
 function view(id,admin=false){const s=data.order(id),o=life.rowFor(id),m=life.meta(o),result=JSON.parse(o.result||'null'),address=JSON.parse(o.details);
  const status=result?'shipped':['refund_requested','refund_processing','refund_unknown','partially_refunded','refunded','payment_review'].includes(o.state)?o.state:m.payment_state==='paid'?'paid':s.inventory_state==='released'?'cancelled':o.state;
- return {id,status,reservationExpiresAt:s.release_after,serverNow:Date.now(),items:JSON.parse(s.items),subtotal:s.subtotal,shipping:s.shipping,total:s.total,taxBreakdown:accounting.customerTotals(id),inventory:s.inventory_state,createdAt:s.created_at,paymentStatus:m.payment_state,trackingId:result?.trackingId||'',trackingStatus:result?.status||'',address:{name:address.recipientName,cityId:address.cityId,districtId:address.districtId,city:address.city,district:address.district,address:address.address},...(admin?{operation:operations.description(id),accounting:accounting.calculate(id),shippingQuote:s.shipping_quote,shippingCost:Math.round(Number(JSON.parse(o.selected_quote||o.quotes||'[]')?.basePriceSar??JSON.parse(o.quotes||'[]')[0]?.basePriceSar??0)*100),phone:address.recipientPhone,approved:!!s.approved,releaseAfter:s.release_after,lifecycle:life.details(o,{admin:true})}:{})};
+ const pendingAddress=db.prepare('SELECT payload FROM shop_address_updates WHERE order_id=?').get(id),deliveryQuote=JSON.parse(o.selected_quote||'null')||JSON.parse(o.quotes||'[]')[0];
+ return {id,status,canEditAddress:canEditAddress(id),addressUpdatePending:!!pendingAddress,pendingAddress:pendingAddress?JSON.parse(pendingAddress.payload).target:null,days:deliveryQuote?.days,deliveryTime:deliveryQuote?.deliveryTime,reservationExpiresAt:s.release_after,serverNow:Date.now(),items:JSON.parse(s.items),subtotal:s.subtotal,shipping:s.shipping,total:s.total,taxBreakdown:accounting.customerTotals(id),inventory:s.inventory_state,createdAt:s.created_at,paymentStatus:m.payment_state,trackingId:result?.trackingId||'',trackingStatus:result?.status||'',address:{name:address.recipientName,cityId:address.cityId,districtId:address.districtId,city:address.city,district:address.district,address:address.address},...(admin?{operation:operations.description(id),accounting:accounting.calculate(id),shippingQuote:s.shipping_quote,shippingCost:Math.round(Number(JSON.parse(o.selected_quote||o.quotes||'[]')?.basePriceSar??JSON.parse(o.quotes||'[]')[0]?.basePriceSar??0)*100),phone:address.recipientPhone,approved:!!s.approved,releaseAfter:s.release_after,lifecycle:life.details(o,{admin:true})}:{})};
 }
 // Release stock only after every known payment attempt is confirmed terminal.
 // An unavailable provider, ambiguous request or consumed intent keeps its reservation.
@@ -82,7 +113,7 @@ async function tick(){holds.expireDrafts();const rows=db.prepare("SELECT s.order
 function taxBreakdown(subtotal,shipping){return data.settings().taxIncluded?require('../public/shop/pricing').breakdown(subtotal,shipping,accounting.settings().vatRateBps):null;}
 function mount(app,asyncH){
  app.use('/api/shop',require('./limits')(60,60000,600));
- app.get('/api/shop/catalog',(req,res)=>{holds.expireDrafts();const s=data.settings();res.json({ok:true,enabled:ready(),title:s.title,description:s.description,supportPhone:s.supportPhone,applePay:!!s.applePay,shippingIncluded:!!s.shippingIncluded,taxIncluded:!!s.taxIncluded,vatRateBps:s.taxIncluded?accounting.settings().vatRateBps:null,carrier:'SMSA',products:products().filter(p=>p.active).map(publicProduct)});});
+ app.get('/api/shop/catalog',(req,res)=>{holds.expireDrafts();const s=data.settings();res.json({ok:true,enabled:ready(),title:s.title,description:s.description,supportPhone:s.supportPhone,applePay:!!s.applePay,shippingIncluded:!!s.shippingIncluded,taxIncluded:!!s.taxIncluded,vatRateBps:s.taxIncluded?accounting.settings().vatRateBps:null,information:publicInfo(s),carrier:'SMSA',products:products().filter(p=>p.active).map(publicProduct)});});
  app.use('/api/shop',(req,res,next)=>{try{req.shopAccount=accounts.current(req);next();}catch(e){next(e);}});
  app.get('/api/shop/hold',asyncH(async(req,res)=>res.json({ok:true,hold:holds.view(await reconcileAccount(req.shopAccount)),serverNow:Date.now()})));
  app.post('/api/shop/hold',asyncH(async(req,res)=>{if(!ready())fail('المتجر غير متاح للطلب حاليًا.',503);await reconcileAccount(req.shopAccount);const h=holds.reserve(req.shopAccount,req.body?.items,cart);res.json({ok:true,hold:holds.view(h),serverNow:Date.now()});}));
@@ -91,6 +122,7 @@ function mount(app,asyncH){
  app.get('/api/shop/orders',(req,res)=>res.json({ok:true,orders:db.prepare('SELECT order_id FROM shop_orders WHERE account_id=? ORDER BY created_at DESC LIMIT 50').all(req.shopAccount.account_id).map(r=>view(r.order_id))}));
  app.get('/api/shop/orders/:id',(req,res)=>{owned(req.shopAccount,req.params.id);res.json({ok:true,order:view(req.params.id)});});
  app.post('/api/shop/orders/:id/sync',asyncH(async(req,res)=>{owned(req.shopAccount,req.params.id);await life.sync(req.params.id,'shop');res.json({ok:true,order:view(req.params.id)});}));
+ app.post('/api/shop/orders/:id/address',asyncH(async(req,res)=>res.json({ok:true,order:await updateAddress(req.shopAccount,req.params.id,req.body||{})})));
  app.post('/api/shop/orders/:id/intent',asyncH(async(req,res)=>{owned(req.shopAccount,req.params.id);res.json({ok:true,...await life.startIntentPayment(req.params.id,'1',{renew:req.body?.renew===true,previousPaymentId:req.body?.previousPaymentId},'shop')});}));
  app.post('/api/shop/orders/:id/attach',asyncH(async(req,res)=>{owned(req.shopAccount,req.params.id);await life.attachPayment(req.params.id,req.body?.paymentId,'shop');res.json({ok:true,order:view(req.params.id)});}));
 }
@@ -99,7 +131,7 @@ function adminRoutes(app,asyncH){
  app.get('/api/admin/shop',(req,res)=>res.json({ok:true,settings:data.settings(),inventory:holds.metrics(),products:products().map(adminProduct)}));
  app.get('/api/admin/shop/pickups',asyncH(async(req,res)=>res.json({ok:true,pickups:await torod.pickupLocations()})));
  app.post('/api/admin/shop/settings',asyncH(async(req,res)=>{
-  const b=req.body||{},s={enabled:b.enabled===true,title:text(b.title,80),description:text(b.description,250),supportPhone:text(b.supportPhone,20),applePay:b.applePay===true,shippingIncluded:b.shippingIncluded===true,taxIncluded:b.taxIncluded===true};if(!s.title)fail('أدخل اسم المتجر.');s.trackingUrl=trackingUrl(b.trackingUrl??data.settings().trackingUrl);s.holdMinutes=integer(b.holdMinutes??data.settings().holdMinutes,1,30,'مدة الحجز بالدقائق');
+  const b=req.body||{},s={enabled:b.enabled===true,title:text(b.title,80),description:text(b.description,250),supportPhone:text(b.supportPhone,20),applePay:b.applePay===true,shippingIncluded:b.shippingIncluded===true,taxIncluded:b.taxIncluded===true};for(const k of infoKeys)s[k]=text(b[k]??data.settings()[k],['legalName','registrationNumber','supportEmail'].includes(k)?200:5000);if(!s.title)fail('أدخل اسم المتجر.');s.trackingUrl=trackingUrl(b.trackingUrl??data.settings().trackingUrl);s.holdMinutes=integer(b.holdMinutes??data.settings().holdMinutes,1,30,'مدة الحجز بالدقائق');
   if(b.warehouse){if((b.warehouse!==data.settings().warehouse||!data.settings().sender)&&!(await torod.pickupLocations()).some(p=>p.warehouse===b.warehouse))fail('اختر مستودعًا مسجلًا.');s.sender=await accounts.validateAddress(b.sender||{});s.warehouse=b.warehouse;}
   if(s.enabled&&(!s.warehouse||!products().some(p=>p.active&&p.weight>0&&(p.stock>0||data.settings().enabled))))fail('أكمل المستودع ومنتجًا متاحًا للبيع قبل فتح المتجر.');
   setSetting('shop_settings',JSON.stringify(s));res.json({ok:true,settings:s});
@@ -123,4 +155,4 @@ function adminRoutes(app,asyncH){
 }
 function send(req,res){res.set('Cache-Control','no-store').sendFile(path.join(__dirname,'../public/shop/index.html'));}
 function sendTracking(req,res){const url=trackingUrl(data.settings().trackingUrl);res.set('Cache-Control','no-store').type('html').send(fs.readFileSync(path.join(__dirname,'../public/shop/tracking.html'),'utf8').replaceAll(defaultTrackingUrl,url));}
-module.exports={mount,adminRoutes,send,sendTracking,create,view,rate,cart,releaseExpired,tick,callbackUrl};
+module.exports={mount,adminRoutes,send,sendTracking,create,view,rate,cart,releaseExpired,tick,callbackUrl,updateAddress};

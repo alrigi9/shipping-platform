@@ -158,3 +158,20 @@ body [hidden]{display:none!important}
 @media(max-width:780px){.price-block{margin:16px 0 10px}.previous-price{font-size:16px}.product .availability-stamp{inset-block-start:28px;inset-inline-start:26px;font-size:13px}}
 
 @media(max-width:780px) and (hover:hover){.shop-nav a:not(.is-active):hover,.shop-nav button:not(.is-active):not(:disabled):hover{background:var(--accent-hover);color:var(--white)}}
+/* Checkout feedback stays adjacent to the affected field. */
+.field-error{color:var(--error);font-size:15px;margin:8px 0;line-height:1.6}.field-error:empty{display:none}
+[aria-invalid=true]{border-color:var(--error)}.phone:has([aria-invalid=true]){border-color:var(--error)}
+#authStatus{font-size:15px;margin:10px 0}#street{min-height:76px;resize:vertical}
+.address-review{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:18px}.address-review h3{margin:0 0 8px}.address-review p{margin:8px 0;overflow-wrap:anywhere}
+#addressActions>button{width:100%;margin-top:10px}.store-information{margin-top:24px}.store-information details{background:var(--white);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:10px}.store-information summary{cursor:pointer;font-weight:600}.store-information p{white-space:pre-wrap;overflow-wrap:anywhere}
+.quantity-readonly{border:0;justify-content:center}.quantity-readonly output{font-size:15px;color:var(--muted)}
+.previous-price{text-decoration-thickness:1px;color:#A52F48}
+#cardForm div#mysr button[type=submit]{background:var(--accent)!important;color:var(--white)!important;font-family:inherit}#cardForm div#mysr button[type=submit]:hover{background:var(--accent-hover)!important}#cardForm div#mysr button[type=submit]:disabled{background:var(--disabled-bg)!important;color:var(--disabled-ink)!important}
+#paymentDisclosure{font-size:14px;margin:16px 0 4px}#checkoutStatus{font-size:16px}button[aria-busy=true]{cursor:wait}
+
+.payment-methods{display:flex;align-items:center;gap:16px;margin-top:20px}.payment-methods img{object-fit:contain}.payment-methods span{font:600 18px Arial,sans-serif;color:#000}.payment-methods small{font:14px Plex,Arial,sans-serif;color:var(--muted)}
+
+#cardForm div#mysr button[type=submit] .currency-amount{font-size:0!important}#cardForm div#mysr button[type=submit] .currency-amount>*{display:none!important}#cardForm div#mysr button[type=submit] .currency-amount:after{content:var(--shop-payment-amount);font-size:16px}
+#cardForm div#mysr button[type=submit] .currency-amount:after{direction:rtl;unicode-bidi:isolate;display:inline-block}
+
+#informationLinks{display:flex;flex-wrap:wrap;gap:12px 20px}footer{flex-wrap:wrap}

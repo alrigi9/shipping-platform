@@ -204,3 +204,34 @@ test('shop tax disclosure uses the order snapshot; admin controls the optional f
  const next=db.prepare("SELECT * FROM shop_products WHERE id='product'").get();assert.equal((await request('/api/admin/shop/products',{...next,active:true,compareAt:0},adminCookie)).status,200);assert.equal(db.prepare("SELECT compare_at FROM shop_products WHERE id='product'").get().compare_at,0);
  }finally{setSetting('shop_settings',JSON.stringify(prior));setSetting('shop_accounting',JSON.stringify(costs));}
 });
+
+test('single-name recipient can review and update an unpaid order without changing its total, inventory or ID',async()=>{
+ db.prepare("UPDATE shop_products SET stock=30,price=1000 WHERE id='product'").run();
+ const o=await createFor({...body(),address:{...body().address,name:'أحمد'}},crypto.randomUUID());
+ const original=torod.updateOrder,stock=db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,deadline=o.reservationExpiresAt;let calls=0;
+ torod.updateOrder=async(id,d)=>{calls++;assert.equal(id,'provider-'+o.id);assert.equal(d.recipientName,'سارة');assert.equal(d.cityId,1);assert.equal(d.address,'شارع جديد مبنى 15');};
+ try{assert.equal(o.canEditAddress,true);const changed=await shop.updateAddress(account,o.id,{address:{name:'سارة',cityId:1,districtId:11,address:'شارع جديد مبنى 15'},expectedTotal:o.total});assert.equal(changed.id,o.id);assert.equal(changed.total,o.total);assert.equal(changed.reservationExpiresAt,deadline);assert.equal(changed.address.name,'سارة');assert.equal(changed.address.city,'الرياض');assert.equal(changed.addressUpdatePending,false);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,stock);assert.equal(calls,1);assert.equal(JSON.parse(db.prepare('SELECT details FROM shop_cost_snapshots WHERE order_id=?').get(o.id).details).shippingQuoted,1200);
+ await assert.rejects(shop.updateAddress({...account,account_id:'unauthorized'},o.id,{}),/غير موجود/);assert.equal(calls,1);
+ await life.startIntentPayment(o.id,'1');assert.equal(shop.view(o.id).canEditAddress,false);await assert.rejects(shop.updateAddress(account,o.id,{address:{name:'سارة',cityId:1,districtId:11,address:'شارع جديد مبنى 15'},expectedTotal:o.total}),/بدء الدفع/);assert.equal(calls,1);
+ }finally{torod.updateOrder=original;}
+});
+test('ambiguous provider address updates persist and block payment until exact-target retry confirms success',async()=>{
+ db.prepare("UPDATE shop_products SET stock=30,price=1000 WHERE id='product'").run();const o=await createFor(body(),crypto.randomUUID()),original=torod.updateOrder;
+ const b={address:{name:'أحمد',cityId:1,districtId:11,address:'شارع السلام مبنى 12'},expectedTotal:o.total};
+ try{torod.updateOrder=async()=>{throw Error('fixture provider timeout');};await assert.rejects(shop.updateAddress(account,o.id,b),/timeout/);assert.equal(shop.view(o.id).addressUpdatePending,true);assert.equal(shop.view(o.id).address.cityId,2);await assert.rejects(life.startIntentPayment(o.id,'1'),/تحديث العنوان/);assert.equal(db.prepare('SELECT count(*) n FROM invoice_attempts WHERE order_id=?').get(o.id).n,0);
+ await assert.rejects(shop.updateAddress(account,o.id,{...b,address:{...b.address,address:'عنوان مختلف مبنى 22'}}),/غير محسوم/);
+ torod.updateOrder=async()=>({});const updated=await shop.updateAddress(account,o.id,b);assert.equal(updated.addressUpdatePending,false);assert.equal(updated.address.cityId,1);
+ }finally{torod.updateOrder=original;}
+});
+test('address changes reject altered totals, unsupported routes, expired holds and overlapping writes',async()=>{
+ db.prepare("UPDATE shop_products SET stock=30,price=1000 WHERE id='product'").run();const o=await createFor(body(),crypto.randomUUID()),original=torod.updateOrder,oldRate=torod.quoteWithoutOrder;
+ let calls=0;torod.updateOrder=async()=>{calls++;};const b={address:{name:'أحمد',cityId:1,districtId:11,address:'شارع السلام مبنى 12'},expectedTotal:o.total};
+ try{await assert.rejects(shop.updateAddress(account,o.id,{...b,expectedTotal:1}),/إجمال/);torod.quoteWithoutOrder=async()=>[];await assert.rejects(shop.updateAddress(account,o.id,b),/غير متاحة/);torod.quoteWithoutOrder=oldRate;assert.equal(calls,0);await life.locked(o.id,()=>assert.rejects(shop.updateAddress(account,o.id,b),/قيد المعالجة/));
+ db.prepare('UPDATE shop_orders SET release_after=? WHERE order_id=?').run(Date.now()-1,o.id);await assert.rejects(shop.updateAddress(account,o.id,b),/انتهاء الحجز/);assert.equal(calls,0);
+ }finally{torod.updateOrder=original;torod.quoteWithoutOrder=oldRate;}
+});
+test('seller information is admin controlled, optional and preserved by old settings clients',async()=>{
+ const prior=data.settings();try{let r=await request('/api/admin/shop/settings',{...prior,legalName:'منشأة اختبار',returnPolicy:'نص سياسة معتمد',terms:'',privacyPolicy:'بيانات الاختبار'},adminCookie);assert.equal(r.status,200);let catalog=await(await request('/api/shop/catalog',undefined,'')).json();assert.equal(catalog.information.legalName,'منشأة اختبار');assert.equal(catalog.information.terms,'');r=await request('/api/admin/shop/settings',prior,adminCookie);assert.equal(r.status,200);catalog=await(await request('/api/shop/catalog',undefined,'')).json();assert.equal(catalog.information.returnPolicy,'نص سياسة معتمد');}finally{setSetting('shop_settings',JSON.stringify(prior));}
+});
+
+test('OTP server accepts each advertised Saudi phone format without sending a message',()=>{for(const p of ['0550000001','550000001','966550000001','+966550000001'])assert.equal(require('../server/authentica').phone(p),'+966550000001');});
