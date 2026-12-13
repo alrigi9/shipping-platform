@@ -155,3 +155,15 @@ for (const responseKind of ['consumed', 'unknown', 'malformed', 'network']) {
     assert.ok(!f.events.some(event => event.startsWith('attached:')));
   });
 }
+
+test('mada-only shop sheet rejects other networks before creating an intent or charging',async()=>{
+ const f=fixture({supportedNetworks:['mada']}),pending=f.open(),rejected=assert.rejects(pending,/مدى/);
+ assert.deepEqual(Array.from(f.sessions[0].request.supportedNetworks),['mada']);
+ await f.sessions[0].onpaymentauthorized({payment:{token:{paymentMethod:{network:'Visa'}}}});await rejected;
+ assert.equal(f.requests.length,0);assert.ok(!f.events.includes('prepare'));assert.ok(f.events.includes('abort'));
+});
+test('mada-only shop sheet completes mada authorization normally',async()=>{
+ const f=fixture({supportedNetworks:['mada']}),pending=f.open();
+ await f.sessions[0].onpaymentauthorized({payment:{token:{paymentMethod:{network:'Mada'}}}});await pending;
+ assert.ok(f.events.includes('complete:1'));assert.ok(f.events.includes('attached:payment-fixture'));
+});

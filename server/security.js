@@ -1,6 +1,7 @@
 'use strict';
 function headers(req,res,next){
   res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'self'; script-src 'self' https://applepay.cdn-apple.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.moyasar.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+  if(/^\/shope\/tracking\/?$/.test(req.path))res.set('Content-Security-Policy',res.get('Content-Security-Policy')+'; frame-src https://torod.co');
   if(process.env.NODE_ENV==='production')res.set('Strict-Transport-Security','max-age=31536000');
   next();
 }

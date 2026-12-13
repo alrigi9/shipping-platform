@@ -1,5 +1,5 @@
 'use strict';
-const crypto=require('node:crypto'),path=require('node:path');
+const crypto=require('node:crypto'),path=require('node:path'),fs=require('node:fs');
 const {db,setSetting}=require('./db'),data=require('./shop-data'),{fail}=data;
 const accounting=require('./shop-accounting');
 const torod=require('./torod'),accounts=require('./accounts'),life=require('./lifecycle'),checkout=require('./checkout'),gw=require('./gateways');
@@ -8,6 +8,8 @@ const callbackUrl=id=>origin()+'/?order='+encodeURIComponent(id);
 const products=()=>db.prepare('SELECT * FROM shop_products ORDER BY rowid').all();
 const integer=(v,min,max,label)=>{const n=Number(v);if(!Number.isSafeInteger(n)||n<min||n>max)fail(label+' غير صحيح.');return n;};
 const text=(v,max=120)=>String(v||'').trim().slice(0,max);
+const defaultTrackingUrl='https://torod.co/ar/order/tracking/BceCBBya';
+function trackingUrl(value){const url=String(value||defaultTrackingUrl).trim();if(!/^https:\/\/torod\.co\/ar\/order\/tracking\/[A-Za-z0-9]+$/.test(url))fail('أدخل رابط تتبع طرود الصحيح.');return url;}
 function publicProduct(p){return {id:p.id,name:p.name,description:p.description,image:p.image,price:p.price,stock:p.stock,active:!!p.active,weight:p.weight,version:p.version};}
 function ready(){const s=data.settings();return !!(s.enabled&&s.warehouse&&s.sender&&products().some(p=>p.active&&p.weight>0&&p.stock>0));}
 function cart(items){
@@ -87,8 +89,8 @@ function adminRoutes(app,asyncH){
  app.get('/api/admin/shop',(req,res)=>res.json({ok:true,settings:data.settings(),products:products().map(publicProduct)}));
  app.get('/api/admin/shop/pickups',asyncH(async(req,res)=>res.json({ok:true,pickups:await torod.pickupLocations()})));
  app.post('/api/admin/shop/settings',asyncH(async(req,res)=>{
-  const b=req.body||{},s={enabled:b.enabled===true,title:text(b.title,80),description:text(b.description,250),supportPhone:text(b.supportPhone,20),applePay:b.applePay===true,shippingIncluded:b.shippingIncluded===true,taxIncluded:b.taxIncluded===true};if(!s.title)fail('أدخل اسم المتجر.');
-  if(b.warehouse){if(!(await torod.pickupLocations()).some(p=>p.warehouse===b.warehouse))fail('اختر مستودعًا مسجلًا.');s.sender=await accounts.validateAddress(b.sender||{});s.warehouse=b.warehouse;}
+  const b=req.body||{},s={enabled:b.enabled===true,title:text(b.title,80),description:text(b.description,250),supportPhone:text(b.supportPhone,20),applePay:b.applePay===true,shippingIncluded:b.shippingIncluded===true,taxIncluded:b.taxIncluded===true};if(!s.title)fail('أدخل اسم المتجر.');s.trackingUrl=trackingUrl(b.trackingUrl??data.settings().trackingUrl);
+  if(b.warehouse){if((b.warehouse!==data.settings().warehouse||!data.settings().sender)&&!(await torod.pickupLocations()).some(p=>p.warehouse===b.warehouse))fail('اختر مستودعًا مسجلًا.');s.sender=await accounts.validateAddress(b.sender||{});s.warehouse=b.warehouse;}
   if(s.enabled&&(!s.warehouse||!products().some(p=>p.active&&p.stock>0&&p.weight>0)))fail('أكمل المستودع ومنتجًا متاحًا للبيع قبل فتح المتجر.');
   setSetting('shop_settings',JSON.stringify(s));res.json({ok:true,settings:s});
  }));
@@ -108,4 +110,5 @@ function adminRoutes(app,asyncH){
  app.post('/api/admin/shop/orders/:id/release',asyncH(async(req,res)=>res.json({ok:true,released:await releaseExpired(req.params.id,true)})));
 }
 function send(req,res){res.set('Cache-Control','no-store').sendFile(path.join(__dirname,'../public/shop/index.html'));}
-module.exports={mount,adminRoutes,send,create,view,rate,cart,releaseExpired,tick,callbackUrl};
+function sendTracking(req,res){const url=trackingUrl(data.settings().trackingUrl);res.set('Cache-Control','no-store').type('html').send(fs.readFileSync(path.join(__dirname,'../public/shop/tracking.html'),'utf8').replaceAll(defaultTrackingUrl,url));}
+module.exports={mount,adminRoutes,send,sendTracking,create,view,rate,cart,releaseExpired,tick,callbackUrl};

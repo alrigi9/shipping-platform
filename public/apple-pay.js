@@ -2,12 +2,12 @@
 
 // Called directly by the click handler: begin() must run before any await
 // so Safari retains the user gesture. Provider requests happen in callbacks.
-function openApplePay({ amount, loadConfig, prepare, completed, isCurrent }) {
+function openApplePay({ amount, loadConfig, prepare, completed, isCurrent, supportedNetworks = ['mada', 'visa', 'masterCard'] }) {
   return new Promise((resolve, reject) => {
     if (!Number.isSafeInteger(amount) || amount < 100) throw new Error('مبلغ الدفع غير صالح.');
     const session = new ApplePaySession(5, {
       countryCode: 'SA', currencyCode: 'SAR',
-      supportedNetworks: ['mada', 'visa', 'masterCard'],
+      supportedNetworks,
       merchantCapabilities: ['supports3DS', 'supportsDebit', 'supportsCredit'],
       total: { label: 'ShipChat', amount: (amount / 100).toFixed(2) },
     });
@@ -68,6 +68,7 @@ function openApplePay({ amount, loadConfig, prepare, completed, isCurrent }) {
     session.onpaymentauthorized = async (event) => {
       if (authorizing) return;
       if (!current()) return abort();
+      if(supportedNetworks.length===1&&supportedNetworks[0]==='mada'&&String(event.payment?.token?.paymentMethod?.network||'').toLowerCase()!=='mada')return abort(new Error('الدفع في المتجر متاح ببطاقات مدى فقط. اختر بطاقة مدى في Apple Pay.'));
       authorizing = true;
       try {
         const { publishableKey } = await config();
