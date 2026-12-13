@@ -4,6 +4,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS shop_products(id TEXT PRIMARY KEY,name TEXT 
 CREATE TABLE IF NOT EXISTS shop_orders(order_id TEXT PRIMARY KEY REFERENCES customer_orders(id),account_id TEXT NOT NULL,request_fingerprint TEXT NOT NULL,items TEXT NOT NULL,subtotal INTEGER NOT NULL,shipping INTEGER NOT NULL,shipping_quote INTEGER NOT NULL,total INTEGER NOT NULL,inventory_state TEXT NOT NULL DEFAULT 'reserved',release_after INTEGER NOT NULL,approved INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS shop_owner ON shop_orders(account_id,created_at);
 CREATE INDEX IF NOT EXISTS shop_reservations ON shop_orders(inventory_state,release_after);`);
+db.exec(`CREATE TABLE IF NOT EXISTS shop_fulfillment(order_id TEXT PRIMARY KEY REFERENCES shop_orders(order_id),stage TEXT NOT NULL CHECK(stage IN ('pending','preparing','ready','on_hold')),version INTEGER NOT NULL DEFAULT 1,note TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 function settings(){try{return {enabled:false,title:'متجر شيب شات',description:'منتجاتك، إلى بابك',supportPhone:'',applePay:false,shippingIncluded:false,taxIncluded:false,...JSON.parse(getSetting('shop_settings')||'{}')};}catch{return {enabled:false,title:'متجر شيب شات'};}}
 function order(id){return db.prepare('SELECT * FROM shop_orders WHERE order_id=?').get(id);}
@@ -12,7 +13,7 @@ function assertPayable(row,q){const s=order(row.id);if(!s)return;
  if(s.inventory_state!=='reserved'||s.release_after<=Date.now())fail('انتهى حجز المنتجات. حدّث حالة الطلب قبل إنشاء طلب جديد.',409);
  if(String(q.partnerId)!=='1'||Math.round(q.priceSar*100)!==s.shipping_quote)fail('عرض الشحن لا يطابق طلب المتجر.',409);
 }
-function mayShip(id){const s=order(id);return !s||s.approved===1;}
+function mayShip(id){const s=order(id);return !s||(s.approved===1&&db.prepare('SELECT stage FROM shop_fulfillment WHERE order_id=?').get(id)?.stage!=='on_hold');}
 function commitPaid(id){const s=order(id);if(!s)return;const paid=db.prepare("SELECT 1 FROM payment_transactions WHERE order_id=? AND status IN ('paid','captured') AND currency='SAR' AND amount=? AND refunded=0").get(id,s.total);if(paid)db.prepare("UPDATE shop_orders SET inventory_state='sold' WHERE order_id=? AND inventory_state='reserved'").run(id);}
 function release(id){return db.transaction(()=>{const s=order(id);if(!s||s.inventory_state!=='reserved')return false;for(const i of JSON.parse(s.items))db.prepare('UPDATE shop_products SET stock=stock+?,version=version+1 WHERE id=?').run(i.quantity,i.id);db.prepare("UPDATE shop_orders SET inventory_state='released' WHERE order_id=?").run(id);return true;}).immediate();}
 module.exports={settings,order,amount,assertPayable,mayShip,commitPaid,release,fail};

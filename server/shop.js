@@ -1,7 +1,7 @@
 'use strict';
 const crypto=require('node:crypto'),path=require('node:path'),fs=require('node:fs');
 const {db,setSetting}=require('./db'),data=require('./shop-data'),{fail}=data;
-const accounting=require('./shop-accounting');
+const accounting=require('./shop-accounting'),operations=require('./shop-operations');
 const torod=require('./torod'),accounts=require('./accounts'),life=require('./lifecycle'),checkout=require('./checkout'),gw=require('./gateways');
 const origin=()=>(process.env.PUBLIC_ORIGIN||'https://shipchat.app').replace(/\/$/,'')+'/shope';
 const callbackUrl=id=>origin()+'/?order='+encodeURIComponent(id);
@@ -48,7 +48,7 @@ async function create(account,body,key){
 function owned(account,id){const s=data.order(String(id));if(!s||s.account_id!==account.account_id)fail('الطلب غير موجود في حسابك.',404);return s;}
 function view(id,admin=false){const s=data.order(id),o=life.rowFor(id),m=life.meta(o),result=JSON.parse(o.result||'null'),address=JSON.parse(o.details);
  const status=result?'shipped':['refund_requested','refund_processing','refund_unknown','partially_refunded','refunded','payment_review'].includes(o.state)?o.state:m.payment_state==='paid'?'paid':s.inventory_state==='released'?'cancelled':o.state;
- return {id,status,items:JSON.parse(s.items),subtotal:s.subtotal,shipping:s.shipping,total:s.total,inventory:s.inventory_state,createdAt:s.created_at,paymentStatus:m.payment_state,trackingId:result?.trackingId||'',trackingStatus:result?.status||'',address:{name:address.recipientName,city:address.city,district:address.district,address:address.address},...(admin?{accounting:accounting.calculate(id),shippingQuote:s.shipping_quote,shippingCost:Math.round(Number(JSON.parse(o.selected_quote||o.quotes||'[]')?.basePriceSar??JSON.parse(o.quotes||'[]')[0]?.basePriceSar??0)*100),phone:address.recipientPhone,approved:!!s.approved,releaseAfter:s.release_after,lifecycle:life.details(o,{admin:true})}:{})};
+ return {id,status,items:JSON.parse(s.items),subtotal:s.subtotal,shipping:s.shipping,total:s.total,inventory:s.inventory_state,createdAt:s.created_at,paymentStatus:m.payment_state,trackingId:result?.trackingId||'',trackingStatus:result?.status||'',address:{name:address.recipientName,city:address.city,district:address.district,address:address.address},...(admin?{operation:operations.description(id),accounting:accounting.calculate(id),shippingQuote:s.shipping_quote,shippingCost:Math.round(Number(JSON.parse(o.selected_quote||o.quotes||'[]')?.basePriceSar??JSON.parse(o.quotes||'[]')[0]?.basePriceSar??0)*100),phone:address.recipientPhone,approved:!!s.approved,releaseAfter:s.release_after,lifecycle:life.details(o,{admin:true})}:{})};
 }
 // Release stock only after every known payment attempt is confirmed terminal.
 // An unavailable provider, ambiguous request or consumed intent keeps its reservation.
@@ -105,8 +105,10 @@ function adminRoutes(app,asyncH){
   else db.prepare('INSERT INTO shop_products(id,name,description,image,price,weight,stock,active) VALUES(?,?,?,?,?,?,?,?)').run(id,name,description,image,price,weight,stock,b.active?1:0);
   res.json({ok:true,products:products().map(publicProduct)});
  });
- app.get('/api/admin/shop/orders',(req,res)=>{const page=integer(req.query.page||1,1,100000,'الصفحة'),q='%'+text(req.query.search,100)+'%';const where="FROM shop_orders s JOIN customer_orders o ON o.id=s.order_id WHERE s.order_id LIKE ? OR json_extract(o.details,'$.recipientPhone') LIKE ? OR json_extract(o.details,'$.recipientName') LIKE ?";const args=[q,q,q];res.json({ok:true,page,total:db.prepare('SELECT count(*) n '+where).get(...args).n,orders:db.prepare('SELECT s.order_id '+where+' ORDER BY s.created_at DESC,s.order_id DESC LIMIT 20 OFFSET ?').all(...args,(page-1)*20).map(r=>view(r.order_id,true))});});
- app.post('/api/admin/shop/orders/:id/prepare',asyncH(async(req,res)=>{if(!data.order(req.params.id))fail('الطلب غير موجود.',404);await life.sync(req.params.id,'admin');if(life.meta(life.rowFor(req.params.id)).payment_state!=='paid')fail('انتظر تأكيد الدفع أولًا.');db.prepare('UPDATE shop_orders SET approved=1 WHERE order_id=?').run(req.params.id);await life.ship(req.params.id,'admin');res.json({ok:true,order:view(req.params.id,true)});}));
+ app.get('/api/admin/shop/orders',(req,res)=>{const r=operations.list(req.query);res.json({ok:true,page:r.page,total:r.total,orders:r.ids.map(id=>view(id,true))});});
+ app.post('/api/admin/shop/orders/bulk',asyncH(async(req,res)=>res.json({ok:true,results:await operations.bulk(req.body||{})})));
+ app.post('/api/admin/shop/orders/labels',asyncH(async(req,res)=>{const pdf=await operations.print(req.body?.ids);res.set({'Content-Type':'application/pdf','Content-Disposition':'attachment; filename=shipchat-waybills.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"}).send(pdf);}));
+ app.post('/api/admin/shop/orders/:id/prepare',asyncH(async(req,res)=>{await operations.issue(req.params.id,req.body?.version);res.json({ok:true,order:view(req.params.id,true)});}));
  app.post('/api/admin/shop/orders/:id/release',asyncH(async(req,res)=>res.json({ok:true,released:await releaseExpired(req.params.id,true)})));
 }
 function send(req,res){res.set('Cache-Control','no-store').sendFile(path.join(__dirname,'../public/shop/index.html'));}

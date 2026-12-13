@@ -90,7 +90,7 @@ test('shop unexpected non-mada settlement is held for review and cannot issue a 
  const o=await shop.create(account,body(),crypto.randomUUID());await life.startIntentPayment(o.id,'1');
  const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id),p={id:'visa-'+crypto.randomUUID(),amount:3699,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{type:'creditcard',company:'visa'}};
  paymentMap.set(p.id,p);const before=shippingCalls;await life.attachPayment(o.id,p.id);await life.sync(o.id,'customer',{fulfill:true});assert.equal(life.meta(life.rowFor(o.id)).payment_state,'review');
- const r=await request('/api/admin/shop/orders/'+o.id+'/prepare',{},adminCookie);assert.equal(r.status,400);assert.equal(shippingCalls,before);
+ const r=await request('/api/admin/shop/orders/'+o.id+'/prepare',{},adminCookie);assert.equal(r.status,409);assert.equal(shippingCalls,before);
 });
 
 test('tracking URL is admin controlled and only the tracking page can embed Torod',async()=>{
@@ -103,4 +103,40 @@ test('tracking URL is admin controlled and only the tracking page can embed Toro
  const home=await request('/shope/',undefined,'');assert.doesNotMatch(home.headers.get('content-security-policy'),/frame-src https:\/\/torod.co/);assert.match(await home.text(),/الدفع ببطاقة مدى/);
  assert.equal((await request('/api/admin/shop/settings',{...settings,warehouse:'UNKNOWN'},adminCookie)).status,400);assert.equal(lookups,1);
  }finally{torod.pickupLocations=original;setSetting('shop_settings',JSON.stringify(prior));}
+});
+
+test('shop filters use immutable product names, exact halalas, status and tracking; labels stay with their orders',async()=>{
+ const ops=require('../server/shop-operations');
+ const matching=ops.list({product:'منتج اختبار',minTotal:'36.99',maxTotal:'36.99'});assert.ok(matching.total>0);for(const id of matching.ids)assert.equal(data.order(id).total,3699);
+ assert.equal(ops.list({product:'منتج غير موجود'}).total,0);assert.ok(ops.list({payment:'pending'}).total>0);assert.equal(ops.list({minTotal:'37',maxTotal:'98'}).total,0);assert.equal(ops.list({product:'%'}).total,0);
+ assert.throws(()=>ops.list({minTotal:'1.001'}),/قيمة/);assert.throws(()=>ops.list({minTotal:'99',maxTotal:'1'}),/أقل/);assert.throws(()=>ops.list({status:'fake'}),/حالة/);
+ const shipped=db.prepare('SELECT order_id FROM shipments LIMIT 1').get().order_id;assert.equal(ops.list({search:'shop-track'}).ids.includes(shipped),true);
+ assert.equal(shop.view(shipped,true).operation.labelAvailable,false);db.prepare('UPDATE shipments SET aws_label=? WHERE order_id=?').run('https://labels.example/fixture.pdf',shipped);assert.equal(ops.list({label:'yes'}).ids.includes(shipped),true);assert.equal(shop.view(shipped,true).operation.labelAvailable,true);
+ const r=await request('/api/admin/shop/orders?minTotal=36.99&maxTotal=36.99&product='+encodeURIComponent('منتج اختبار'),undefined,adminCookie);assert.equal(r.status,200);assert.ok((await r.json()).orders.every(o=>o.total===3699));
+});
+async function paidShopOrder(){db.prepare("UPDATE shop_products SET stock=100 WHERE id='product'").run();const o=await shop.create(account,body(),crypto.randomUUID());await life.startIntentPayment(o.id,'1');const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id),p={id:'bulk-'+crypto.randomUUID(),amount:3699,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{company:'mada',type:'creditcard'}};paymentMap.set(p.id,p);await life.attachPayment(o.id,p.id);return o.id;}
+test('bulk fulfillment has partial results, version guards, audit and no manual paid/delivered override',async()=>{
+ const ops=require('../server/shop-operations'),a=await paidShopOrder(),b=await shop.create(account,body(),crypto.randomUUID()),before=shippingCalls;
+ const r=await request('/api/admin/shop/orders/bulk',{ids:[a,b.id],action:'preparing',versions:{[a]:0,[b.id]:0},note:'اختبار تجهيز'},adminCookie);assert.equal(r.status,200);const results=(await r.json()).results;assert.equal(results[0].ok,true);assert.equal(results[1].ok,false);assert.equal(ops.workflow(a).version,1);assert.equal(ops.workflow(b.id).stage,'pending');assert.equal(shippingCalls,before);
+ await assert.rejects(ops.setStage(a,'ready',0),/تغيّرت/);await ops.setStage(a,'ready',1);assert.equal(ops.list({status:'ready'}).ids.includes(a),true);
+ assert.equal((await request('/api/admin/shop/orders/bulk',{ids:[a],action:'paid'},adminCookie)).status,400);assert.equal((await request('/api/admin/shop/orders/bulk',{ids:[a],action:'delivered'},adminCookie)).status,400);assert.equal((await request('/api/admin/shop/orders/bulk',{ids:[a,a],action:'sync'},adminCookie)).status,400);
+ assert.equal((await request('/api/admin/shop/orders/bulk',{ids:[a],action:'sync'},cookie)).status,401);assert.equal((await request('/api/admin/shop/orders/labels',{ids:[a]},cookie)).status,401);
+ assert.equal(db.prepare("SELECT count(*) n FROM order_events WHERE order_id=? AND type='shop_fulfillment'").get(a).n,2);
+ await ops.setStage(a,'on_hold',2,'انتظار مراجعة');assert.equal(data.mayShip(a),false);await assert.rejects(ops.issue(a,3),/معلّق/);assert.equal(shippingCalls,before);
+ await ops.setStage(a,'ready',3);await ops.issue(a,4);await ops.issue(a,4);assert.equal(shippingCalls,before+1);assert.equal(ops.description(a).status,'issued');await assert.rejects(ops.setStage(a,'preparing',4),/بدأ إصدار/);
+});
+test('same-status provider refresh repairs a late label and exposes it on that order',async()=>{
+ const ops=require('../server/shop-operations'),id=await paidShopOrder();await ops.issue(id,0);const original=torod.findOrder,old=JSON.parse(life.rowFor(id).result);
+ try{torod.findOrder=async()=>({order_id:life.meta(life.rowFor(id)).provider_order_id,tracking_id:old.trackingId,status:old.status,aws_label:'https://labels.example/late.pdf'});await life.sync(id,'admin');assert.equal(JSON.parse(life.rowFor(id).result).awsLabel,'https://labels.example/late.pdf');assert.equal(db.prepare('SELECT aws_label FROM shipments WHERE order_id=?').get(id).aws_label,'https://labels.example/late.pdf');assert.equal(ops.description(id).labelAvailable,true);}finally{torod.findOrder=original;}
+});
+test('bulk PDF combines original label pages in selected order and fails without a partial file',async()=>{
+ const ops=require('../server/shop-operations'),label=require('../server/label'),{PDFDocument}=require('pdf-lib'),original=label.download;
+ const ids=db.prepare('SELECT s.order_id FROM shop_orders s JOIN shipments sh ON sh.order_id=s.order_id LIMIT 2').all().map(r=>r.order_id);assert.equal(ids.length,2);
+ const make=async size=>{const pdf=await PDFDocument.create();pdf.addPage([size,200]);return Buffer.from(await pdf.save());};const first=await make(100),second=await make(150);
+ for(let i=0;i<ids.length;i++)db.prepare('UPDATE shipments SET aws_label=? WHERE order_id=?').run('https://labels.example/'+i+'.pdf',ids[i]);
+ try{label.download=async url=>url.endsWith('/0.pdf')?first:second;const r=await request('/api/admin/shop/orders/labels',{ids},adminCookie);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/application\/pdf/);const merged=await PDFDocument.load(await r.arrayBuffer());assert.equal(merged.getPageCount(),2);assert.equal(merged.getPage(0).getWidth(),100);assert.equal(merged.getPage(1).getWidth(),150);
+ label.download=async()=>{throw Error('provider unavailable');};const broken=await request('/api/admin/shop/orders/labels',{ids},adminCookie);assert.equal(broken.status,422);assert.match((await broken.json()).error,/لم يُصدر ملف ناقص/);
+ const unpaid=await shop.create(account,body(),crypto.randomUUID());assert.equal((await request('/api/admin/shop/orders/labels',{ids:[ids[0],unpaid.id]},adminCookie)).status,409);
+ assert.equal((await request('/api/admin/shop/orders/labels',{ids:[...ids,'not-shop']},adminCookie)).status,404);
+ }finally{label.download=original;}
 });
