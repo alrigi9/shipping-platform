@@ -137,6 +137,7 @@ app.get('/api/quote', asyncH(async (req, res) => {
 
 require('./customer-auth').mount(app,asyncH);
 require('./accounts').mount(app,asyncH);
+require('./shop').mount(app,asyncH);
 require('./checkout').mount(app, asyncH, applyPricing);
 require('./chat-service').publicRoutes(app);
 require('./telegram-channel').publicRoutes(app);
@@ -177,6 +178,7 @@ app.use('/api/admin',(req,res,next)=>{
 app.get('/api/admin/audit',(req,res)=>res.json({ok:true,events:db.prepare('SELECT * FROM admin_audit ORDER BY id DESC LIMIT 100').all()}));
 require('./authentica-routes')(app,asyncH);
 require('./operations').adminRoutes(app,asyncH);
+require('./shop').adminRoutes(app,asyncH);
 require('./chat-service').adminRoutes(app);
 require('./analytics').adminRoutes(app);
 require('./experience').adminRoutes(app);
@@ -251,12 +253,12 @@ app.get('/api/admin/shipments',(req,res)=>{
   const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1)));
   const search=String(req.query.search||'').slice(0,80);
   const term='%'+search+'%';
-  const where="(s.order_id LIKE ? OR s.tracking_id LIKE ? OR s.recipient_name LIKE ? OR s.courier_name LIKE ? OR json_extract(o.details,'$.orderNumber') LIKE ?)";
+  const where="NOT EXISTS(SELECT 1 FROM shop_orders so WHERE so.order_id=s.order_id) AND (s.order_id LIKE ? OR s.tracking_id LIKE ? OR s.recipient_name LIKE ? OR s.courier_name LIKE ? OR json_extract(o.details,'$.orderNumber') LIKE ?)";
   const args=[term,term,term,term,term];
   const rows=db.prepare(`SELECT s.*,f.details financial,o.details customer,o.state order_state FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id LEFT JOIN customer_orders o ON o.id=s.order_id WHERE ${where} ORDER BY s.id DESC LIMIT 50 OFFSET ?`).all(...args,(page-1)*50);
   const total=db.prepare(`SELECT count(*) n FROM shipments s LEFT JOIN customer_orders o ON o.id=s.order_id WHERE ${where}`).get(...args).n;
   const refundJoin="LEFT JOIN payment_transactions pt ON pt.id=json_extract(o.result,'$.paymentTransactionId')";
-  const totals=db.prepare(`SELECT count(*) count, sum(s.price_sar) sales, sum(COALESCE(pt.refunded,0))/100.0 refunds, sum(s.price_sar-COALESCE(pt.refunded,0)/100.0) net_sales, sum(json_extract(f.details,'$.costSar')) costs, sum(json_extract(f.details,'$.feeSar')) fees, sum(json_extract(f.details,'$.profitSar')-COALESCE(pt.refunded,0)/100.0) profits, sum(CASE WHEN json_extract(f.details,'$.profitSar') IS NULL THEN 1 ELSE 0 END) unknown FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id LEFT JOIN customer_orders o ON o.id=s.order_id ${refundJoin}`).get();
+  const totals=db.prepare(`SELECT count(*) count, sum(s.price_sar) sales, sum(COALESCE(pt.refunded,0))/100.0 refunds, sum(s.price_sar-COALESCE(pt.refunded,0)/100.0) net_sales, sum(json_extract(f.details,'$.costSar')) costs, sum(json_extract(f.details,'$.feeSar')) fees, sum(json_extract(f.details,'$.profitSar')-COALESCE(pt.refunded,0)/100.0) profits, sum(CASE WHEN json_extract(f.details,'$.profitSar') IS NULL THEN 1 ELSE 0 END) unknown FROM shipments s LEFT JOIN shipment_financials f ON f.order_id=s.order_id LEFT JOIN customer_orders o ON o.id=s.order_id ${refundJoin} WHERE NOT EXISTS(SELECT 1 FROM shop_orders so WHERE so.order_id=s.order_id)`).get();
   res.json({ok:true,page,total,totals,shipments:rows.map(({financial,customer,...s})=>{
     const order=db.prepare('SELECT result FROM customer_orders WHERE id=?').get(s.order_id);
     const result=order?.result?JSON.parse(order.result):null;
@@ -298,6 +300,7 @@ app.get('/.well-known/apple-developer-merchantid-domain-association', (req, res)
 // Friendly entry point; the existing admin route still enforces authentication.
 app.get('/admin', (req, res) => res.redirect(302, '/#/admin'));
 app.get('/favicon.ico', (req, res) => res.redirect(302, '/favicon.svg'));
+app.get(['/shope','/shope/'],require('./shop').send);
 app.get(['/', '/index.html'], require('./public-page').send);
 app.use(express.static(path.join(__dirname, '..', 'public'),{setHeaders:(res,file)=>{if(/\.(html|js|css)$/.test(file))res.set('Cache-Control','no-cache, max-age=0, must-revalidate');}}));
 app.use('/api', (req,res)=>res.status(404).json({ok:false,error:'المسار غير موجود.'}));

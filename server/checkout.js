@@ -102,7 +102,7 @@ function publicQuote(q) { return q ? { partnerId:q.partnerId,id:q.id,name:String
 function customerView(row){
   const info=life.details(row),{paymentState,shippingState,lastSync,cancelRequested,invoiceId,trackingId,trackingStatus}=info;
   const lastError=info.lastError?(paymentState==='paid'?'تم الدفع. نراجع إصدار أو تحديث الشحنة؛ لا تدفع مرة أخرى.':'تعذر إكمال الطلب. حدّث الحالة أو تواصل مع الدعم.'):null;
-  return {id:row.id,orderNumber:orderNumber(row),state:row.state,order:JSON.parse(row.details),selected:publicQuote(JSON.parse(row.selected_quote||'null')),gateway:row.gateway,paymentId:row.payment_id,lifecycle:{paymentState,shippingState,lastSync,cancelRequested,invoiceId,trackingId,trackingStatus,lastError,actions:{...info.actions,canCancel:false}},result:publicResult(row,JSON.parse(row.result||'null'))};
+  return {id:row.id,shop:require('./shop-data').order(row.id)?{total:require('./shop-data').order(row.id).total}:undefined,orderNumber:orderNumber(row),state:row.state,order:JSON.parse(row.details),selected:publicQuote(JSON.parse(row.selected_quote||'null')),gateway:row.gateway,paymentId:row.payment_id,lifecycle:{paymentState,shippingState,lastSync,cancelRequested,invoiceId,trackingId,trackingStatus,lastError,actions:{...info.actions,canCancel:false}},result:publicResult(row,JSON.parse(row.result||'null'))};
 }
 async function createOrderFor(input,ownerHash,key,options={}) {
   if(gw.APP_MODE==='live'&&!require('./readiness').liveReady())fail('الخدمة غير متاحة حاليًا؛ يجري استكمال ربط الشحن والدفع. حاول لاحقًا.',503);

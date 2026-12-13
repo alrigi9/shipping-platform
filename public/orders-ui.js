@@ -97,7 +97,8 @@ async function customerPay(order,renew=false,sameTab=false){
 function orderCard(order,isAdmin=false){
   const info=isAdmin?order:order.lifecycle,d=order.order||{},card=document.createElement('details');card.className='order-card'+(isAdmin?' admin-order-card':'');card.dataset.orderId=order.id;
   const summary=document.createElement('summary'),title=document.createElement('span'),status=document.createElement('span');title.textContent=order.orderNumber||order.id;status.className='order-status';const group=isAdmin&&orderStatusGroups.find(g=>g.states.includes(order.state));status.textContent=group?group.label:(orderLabels[order.state]||order.state);if(group)status.dataset.group=group.id;summary.append(title,status);if(isAdmin){title.className='order-number';title.dir='ltr';const hint=document.createElement('span');hint.className='order-open-hint';hint.textContent='عرض التفاصيل';summary.append(hint);card.addEventListener('toggle',event=>{if(event.target===card)hint.textContent=card.open?'إخفاء التفاصيل':'عرض التفاصيل';});}const preview=document.createElement('span');preview.className='order-list-preview';preview.textContent=[d.recipientName,d.sender?.city||d.senderCity,d.city,order.selected?.name].filter(Boolean).join(' · ');summary.append(preview);card.appendChild(summary);
-  if(order.selected)appendWeightPrice(card,order.selected);
+  if(order.shop&&!isAdmin){const link=document.createElement('a');link.href='/shope/?order='+encodeURIComponent(order.id);link.textContent='متابعة طلب المتجر — '+money(order.shop.total/100)+' ريال';card.append(link);return card;}
+  if(order.selected&&!order.shop)appendWeightPrice(card,order.selected);
   const grid=document.createElement('div');grid.className='order-data';
   if(isAdmin){
   grid.classList.add('order-overview');
@@ -115,9 +116,9 @@ function orderCard(order,isAdmin=false){
   dataItem(grid,'الدفع',payLabels[info.paymentState]||info.paymentState);dataItem(grid,'إصدار الشحنة',shippingLabels[info.shippingState]||info.shippingState);
   dataItem(grid,'شركة الشحن',order.selected?.name);dataItem(grid,'حالة النقل',info.trackingStatus?customerTrackingStatus(info.trackingStatus):'—');
   dataItem(grid,'آخر تحديث',shippingFormat.date(info.lastSync));
-  dataItem(grid,'سعر البيع (ريال)',money(info.financial?.saleSar??order.selected?.priceSar));
+  dataItem(grid,order.shop?'إجمالي طلب المتجر (ريال)':'سعر البيع (ريال)',money(order.shop?order.shop.total/100:info.financial?.saleSar??order.selected?.priceSar));
   dataItem(grid,'تكلفة الشحن (ريال)',money(info.financial?.costSar??order.selected?.basePriceSar));
-  dataItem(grid,'الربح التقديري (ريال)',money(info.financial?.profitSar));
+  if(!order.shop)dataItem(grid,'الربح التقديري (ريال)',money(info.financial?.profitSar));
   }else{
     if(order.result)appendWaybillLinks(card,order.result);
     dataItem(grid,'شركة الشحن',order.selected?.name);
@@ -149,7 +150,7 @@ function orderCard(order,isAdmin=false){
   const prefix=isAdmin?'/api/admin/orders/':'/api/orders/',refresh=isAdmin?()=>window.refreshAdminOrder?window.refreshAdminOrder(order.id):loadAllAdminOrders():renderCustomerOrders;
   if(isAdmin&&['created','awaiting_payment','payment_failed','payment_expired'].includes(order.state)){
     action(actions,'نسخ رابط استكمال الطلب',async()=>{
-      const link=location.origin+'/#/orders?order='+encodeURIComponent(order.id);
+      const link=location.origin+(order.shop?'/shope/?order=':'/#/orders?order=')+encodeURIComponent(order.id);
       try{await navigator.clipboard.writeText(link);}catch{orderReference(card,'رابط الاستكمال',link);}
       const note=document.createElement('p');note.className='small';note.setAttribute('role','status');note.textContent='رابط الاستكمال مخصص لصاحب الطلب؛ يفتحه من جلسته الأصلية أو بعد تسجيل الدخول بحسابه. لم يتم إرساله تلقائيًا.';actions.after(note);
     });

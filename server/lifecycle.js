@@ -1,4 +1,5 @@
 'use strict';
+const shopData=require('./shop-data');
 const crypto=require('node:crypto');
 const lockContext=new (require('node:async_hooks').AsyncLocalStorage)();
 const {db,getSetting,setSetting}=require('./db');
@@ -58,14 +59,14 @@ function bootstrapInvoice(row){
   // invent a legacy invoice attempt for it (its id is a payment id,
   // and reading it as an invoice would fail every later sync).
   if(db.prepare('SELECT 1 FROM invoice_attempts WHERE order_id=? AND invoice_id=?').get(row.id,row.payment_id))return;
-  const amount=Math.round(JSON.parse(row.selected_quote||'{}').priceSar*100);
+  const amount=shopData.amount(row);
   if(!Number.isSafeInteger(amount))return;
   const saved=JSON.parse(row.payment_response||'{}');
   db.prepare("INSERT OR IGNORE INTO invoice_attempts(attempt_id,order_id,invoice_id,status,amount,url) VALUES(?,?,?,'unknown',?,?)").run('legacy-'+row.payment_id,row.id,row.payment_id,amount,saved.url||'');
 }
 function saveInvoice(row,invoice,attemptId,actor){
   const id=String(invoice.id||'');
-  const expected=Math.round(JSON.parse(row.selected_quote).priceSar*100);
+  const expected=shopData.amount(row);
   if(!id||invoice.currency!=='SAR'||invoice.amount!==expected)fail('بيانات فاتورة الدفع لا تطابق الطلب.');
   const previous=db.prepare('SELECT order_id FROM invoice_attempts WHERE invoice_id=?').get(id);
   if(previous&&previous.order_id!==row.id)fail('الفاتورة مرتبطة بطلب آخر.');
@@ -78,7 +79,7 @@ function saveInvoice(row,invoice,attemptId,actor){
 }
 function saveIntent(row, intent, attemptId, actor) {
   const id = String(intent.id || '');
-  const expected = Math.round(JSON.parse(row.selected_quote).priceSar * 100);
+  const expected = shopData.amount(row);
   if (!id || !/^pi_secret_/.test(intent.clientSecret || '')) fail('بيانات جلسة الدفع لا تطابق الطلب.');
   const previous = db.prepare('SELECT order_id FROM invoice_attempts WHERE intent_id=?').get(id);
   if (previous && previous.order_id !== row.id) fail('جلسة الدفع مرتبطة بطلب آخر.');
@@ -114,7 +115,7 @@ function paymentSummary(row,current){
   const payments=db.prepare('SELECT * FROM payment_transactions WHERE order_id=? ORDER BY created_at,id').all(row.id);
   const settled=payments.filter(p=>['paid','captured','refunded'].includes(p.status));
   const pending=payments.some(p=>['initiated','authorized','verified','unknown'].includes(p.status));
-  const expected=Math.round(JSON.parse(row.selected_quote||'{}').priceSar*100);
+  const expected=shopData.amount(row);
   if(settled.length>1)return {state:'duplicate_paid',canShip:false,payments};
   const paid=settled[0];
   if(paid){
@@ -206,6 +207,7 @@ async function refreshPayments(row,actor){
     else if(!['cancelled','payment_creating'].includes(row.state))state(row.id,'awaiting_payment',actor);
   }
   if(!row.result&&!['shipping','shipping_unknown'].includes(row.state)&&((summary.renewable&&!summary.needsCancel)||summary.state==='refunded'))wallet.release(row.id);
+  if(summary.canShip)shopData.commitPaid(row.id);
   return {...summary,current};
 }
 function eventIfChanged(id,type,value,actor){const previous=db.prepare('SELECT details FROM order_events WHERE order_id=? AND type=? ORDER BY id DESC LIMIT 1').get(id,type);if(!previous||JSON.parse(previous.details).status!==value)event(id,type,actor,{status:value});}
@@ -235,6 +237,7 @@ async function recoverOrder(row,actor,{shared=false}={}){
   return found;
 }
 async function startPayment(id,partnerId,{renew=false,previousInvoiceId}={},actor='customer'){
+  if(shopData.order(id))fail('استخدم الدفع المضمّن الخاص بالمتجر.');
   return locked(id,async()=>{
     let row=rowFor(id);const m=meta(row);
     if(m.cancel_requested||['cancelled','refund_processing','refund_unknown','refunded','partially_refunded'].includes(row.state))fail('هذا الطلب ملغى أو قيد الاسترداد؛ أنشئ طلبًا جديدًا.');
@@ -265,10 +268,10 @@ async function startPayment(id,partnerId,{renew=false,previousInvoiceId}={},acto
     if(require('./carrier-service').termsChanged(q,currentRate))fail('تغيرت شروط تسليم الشحنة؛ حدّث شركات الشحن واقرأ التنبيهات قبل الدفع.');
     await wallet.reserve(id,q.basePriceSar);
     const attemptId=crypto.randomUUID(),previous=row.payment_id;
-    db.transaction(()=>{db.prepare("INSERT INTO invoice_attempts(attempt_id,order_id,status,amount) VALUES(?,?,'creating',?)").run(attemptId,id,Math.round(q.priceSar*100));db.prepare("UPDATE customer_orders SET state='payment_creating',selected_quote=?,gateway='moyasar',payment_id=NULL,payment_response=NULL WHERE id=?").run(JSON.stringify(q),id);event(id,'payment_creating',actor,{attemptId,previousInvoiceId:previous});})();
+    db.transaction(()=>{db.prepare("INSERT INTO invoice_attempts(attempt_id,order_id,status,amount) VALUES(?,?,'creating',?)").run(attemptId,id,shopData.amount(row,q));db.prepare("UPDATE customer_orders SET state='payment_creating',selected_quote=?,gateway='moyasar',payment_id=NULL,payment_response=NULL WHERE id=?").run(JSON.stringify(q),id);event(id,'payment_creating',actor,{attemptId,previousInvoiceId:previous});})();
     row=rowFor(id);
     try{
-      assertLock(id);const p=await gw.createMoyasarInvoice({orderId:id,amountSar:q.priceSar,description:'Shipment '+number(row),attemptId});
+      assertLock(id);const p=await gw.createMoyasarInvoice({orderId:id,amountSar:shopData.amount(row,q)/100,description:'Shipment '+number(row),attemptId});
       saveInvoice(row,p.raw,attemptId,actor);state(id,'awaiting_payment',actor);return {...invoiceSafe(p),invoiceId:p.id,canRetry:true};
     }catch(e){
       const rejected=e.creationRejected===true;
@@ -283,7 +286,7 @@ async function startPayment(id,partnerId,{renew=false,previousInvoiceId}={},acto
 // payment with the secret key; the browser's report is never trusted.
 function savePayment(row, payment, attemptId, actor) {
   const id = String(payment.id || '');
-  const expected = Math.round(JSON.parse(row.selected_quote).priceSar * 100);
+  const expected = shopData.amount(row);
   if (!id || payment.currency !== 'SAR' || payment.amount !== expected) fail('بيانات عملية الدفع لا تطابق الطلب.');
   if (payment.metadata && typeof payment.metadata === 'object') {
     if (payment.metadata.order_id && String(payment.metadata.order_id) !== row.id) fail('عملية الدفع مرتبطة بطلب آخر.');
@@ -352,6 +355,7 @@ async function startIntentPayment(id, partnerId, { renew = false, previousPaymen
     let q = row.selected_quote ? JSON.parse(row.selected_quote) : null;
     if (!q) { if (row.quote_expires < Date.now()) fail('انتهى عرض السعر؛ حدّث شركات الشحن.'); q = JSON.parse(row.quotes).find(q => String(q.partnerId) === String(partnerId)); }
     if (!q || !Number.isFinite(q.priceSar) || q.priceSar <= 0) fail('اختر شركة شحن من العرض الحالي.');
+    shopData.assertPayable(row,q);
     if (!require('./carrier-policy').isAllowedCarrier(q)) fail('اختر شركة من الشركات المعتمدة بعد تحديث عروض الشحن.');
     const courierRule = db.prepare('SELECT allowed FROM order_courier_rules WHERE order_id=?').get(id), allowed = courierRule ? JSON.parse(courierRule.allowed) : [];
     if (allowed.length && !allowed.includes(String(q.partnerId))) fail('شركة الشحن غير مسموحة لهذا الطلب.');
@@ -369,11 +373,11 @@ async function startIntentPayment(id, partnerId, { renew = false, previousPaymen
       if (/^pi_secret_/.test(clientSecret || '')) return { intentId: reusable.intent_id, clientSecret, publishableKey: gw.moyasarConfig().publishableKey, amountHalalas: reusable.amount, currency: 'SAR', orderId: id, reused: true };
     }
     const attemptId = crypto.randomUUID(), previous = row.payment_id;
-    db.transaction(() => { db.prepare("INSERT INTO invoice_attempts(attempt_id,order_id,kind,status,amount) VALUES(?,?,'intent','creating',?)").run(attemptId, id, Math.round(q.priceSar * 100)); db.prepare("UPDATE customer_orders SET state='payment_creating',selected_quote=?,gateway='moyasar',payment_id=NULL,payment_response=NULL WHERE id=?").run(JSON.stringify(q), id); event(id, 'payment_creating', actor, { attemptId, previousPaymentId: previous }); })();
+    db.transaction(() => { db.prepare("INSERT INTO invoice_attempts(attempt_id,order_id,kind,status,amount) VALUES(?,?,'intent','creating',?)").run(attemptId, id, shopData.amount(row,q)); db.prepare("UPDATE customer_orders SET state='payment_creating',selected_quote=?,gateway='moyasar',payment_id=NULL,payment_response=NULL WHERE id=?").run(JSON.stringify(q), id); event(id, 'payment_creating', actor, { attemptId, previousPaymentId: previous }); })();
     row = rowFor(id);
     try {
       assertLock(id);
-      const intent = await gw.createMoyasarIntent({ orderId: id, amountSar: q.priceSar, description: 'Shipment ' + number(row), attemptId });
+      const intent = await gw.createMoyasarIntent({ orderId: id, amountSar: shopData.amount(row,q)/100, description: (shopData.order(id)?'Shop order ':'Shipment ') + number(row), attemptId, callbackUrl:shopData.order(id)?require('./shop').callbackUrl(id):undefined });
       const saved = saveIntent(row, intent, attemptId, actor);
       state(id, 'awaiting_payment', actor);
       return saved;
@@ -414,6 +418,7 @@ function completeShipment(row,shipped,p,actor){
 async function issueShipment(row,summary,actor,{acceptCost=false,expectedCost}={}){
   if(row.result)return JSON.parse(row.result);
   if(!summary.canShip)fail(paymentMessage(summary.state));
+  if(!shopData.mayShip(row.id))fail('طلب المتجر بانتظار التجهيز من الإدارة.');
   const m=meta(row);if(m.cancel_requested)fail('طلب الإلغاء/الاسترداد يمنع إصدار الشحنة.');
   if(!['paid','shipping_failed','shipping_price_changed'].includes(row.state))fail('الشحنة قيد المعالجة أو تحتاج مراجعة.');
   if(!m.provider_order_id||!row.warehouse)fail('بيانات طلب الشحن غير مكتملة.');
@@ -465,7 +470,7 @@ async function syncInternal(id,actor,{fulfill=false}={}){
     if(found?.tracking_id&&String(found.tracking_id)!==JSON.parse(row.result).trackingId)fail('رقم تتبع المزود لا يطابق البوليصة المحفوظة.');
     if(found?.status){const result=JSON.parse(row.result);if(result.status!==found.status){result.status=clean(found.status);if(found.aws_label)result.awsLabel=found.aws_label;db.prepare('UPDATE customer_orders SET result=? WHERE id=?').run(JSON.stringify(result),id);db.prepare('UPDATE shipments SET status=?,aws_label=? WHERE order_id=?').run(result.status,result.awsLabel,id);event(id,'shipment_status',actor,{status:result.status});}}
     if(found)db.prepare('INSERT INTO shipping_status_polls VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET last_polled_ms=excluded.last_polled_ms').run(id,Date.now());
-  }else if(fulfill&&(row.state==='paid'||(row.state==='shipping_failed'&&meta(row).shipping_state==='funding_wait'))&&summary?.canShip&&!meta(row).cancel_requested)await issueShipment(row,summary,actor);
+  }else if(fulfill&&shopData.mayShip(id)&&(row.state==='paid'||(row.state==='shipping_failed'&&meta(row).shipping_state==='funding_wait'))&&summary?.canShip&&!meta(row).cancel_requested)await issueShipment(row,summary,actor);
   if(meta(rowFor(id)).cancel_requested&&rowFor(id).state==='created'&&!rowFor(id).payment_id)state(id,'cancelled',actor);
   reconcileRefunds(id,actor);
   db.prepare('UPDATE checkout_meta SET last_sync=? WHERE order_id=?').run(new Date().toISOString(),id);

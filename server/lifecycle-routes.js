@@ -14,7 +14,15 @@ function publicRoutes(app,asyncH){
     if(typeof req.body.live!=='boolean'||req.body.live!==(gw.APP_MODE==='live'))return res.status(400).json({ok:false,error:'Mode mismatch'});
     const id=String(req.body.data?.invoice_id||'');
     const row=db.prepare('SELECT order_id FROM invoice_attempts WHERE invoice_id=?').get(id)||db.prepare('SELECT id order_id FROM customer_orders WHERE payment_id=?').get(id);
-    if(!row)return res.json({ok:true,ignored:true});
+    if(!row){
+      const orderId=String(req.body.data?.metadata?.order_id||''),paymentId=String(req.body.data?.id||'');
+      if(!require('./shop-data').order(orderId)||!paymentId)return res.json({ok:true,ignored:true});
+      const verified=await gw.getPayment(paymentId),attempt=db.prepare("SELECT attempt_id FROM invoice_attempts WHERE order_id=? AND kind='intent' AND attempt_id=?").get(orderId,verified.metadata?.attempt_id||'');
+      if(verified.id!==paymentId||verified.metadata?.order_id!==orderId||!attempt)return res.status(400).json({ok:false,error:'Payment correlation failed'});
+      await life.attachPayment(orderId,paymentId,'moyasar_webhook');
+      await life.sync(orderId,'moyasar_webhook');
+      return res.json({ok:true});
+    }
     // The payload is a hint. Only a fresh authenticated API read can authorize fulfillment.
     try{await life.sync(row.order_id,'moyasar_webhook',{fulfill:true});}catch(e){if(e.status===409)return res.status(503).json({ok:false,error:'Retry later'});throw e;}
     res.json({ok:true});
@@ -31,7 +39,7 @@ function publicRoutes(app,asyncH){
 }
 function adminRoutes(app,asyncH){
   const order=id=>{const row=life.rowFor(String(id));if(!row){const e=new Error('الطلب غير موجود.');e.status=404;throw e;}return row;};
-  const view=row=>({id:row.id,orderNumber:life.number(row),state:row.state,createdAt:row.created_at,order:JSON.parse(row.details),selected:JSON.parse(row.selected_quote||'null'),...life.details(row,{admin:true}),checkoutProgress:require('./checkout-progress').summary(row)});
+  const view=row=>({id:row.id,orderNumber:life.number(row),state:row.state,createdAt:row.created_at,order:JSON.parse(row.details),selected:JSON.parse(row.selected_quote||'null'),...life.details(row,{admin:true}),shop:require('./shop-data').order(row.id)?{total:require('./shop-data').order(row.id).total,subtotal:require('./shop-data').order(row.id).subtotal,shipping:require('./shop-data').order(row.id).shipping}:undefined,checkoutProgress:require('./checkout-progress').summary(row)});
   app.get('/api/admin/orders',(req,res)=>{
     const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),search='%'+String(req.query.search||'').slice(0,100)+'%',status=String(req.query.state||'');
     const group=status.startsWith('group:')?statusGroups.find(g=>g.id===status.slice(6)):null;
