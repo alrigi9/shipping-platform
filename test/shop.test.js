@@ -57,3 +57,20 @@ test('99 SAR bundle includes delivery and tax; webhook confirms payment without 
 });
 
 test('unsupported SMSA routes never fall back to another carrier or reserve inventory',async()=>{const original=torod.quoteWithoutOrder,before=db.prepare('SELECT count(*) n FROM shop_orders').get().n;try{torod.quoteWithoutOrder=async()=>[rates[1]];const r=await request('/api/shop/quote',{items:body().items,cityId:2});assert.equal(r.status,422);await assert.rejects(shop.create(account,body(),crypto.randomUUID()),/سمسا/);assert.equal(db.prepare('SELECT count(*) n FROM shop_orders').get().n,before);}finally{torod.quoteWithoutOrder=original;}});
+
+test('shop cost settings, recipe, report and reconciliation are admin-only; cost snapshots never leak to buyers',async()=>{
+ for(const route of ['/api/admin/shop/accounting','/api/admin/shop/accounting/report','/api/admin/shop/accounting/export'])assert.equal((await request(route,undefined,cookie)).status,401);
+ assert.equal((await request('/api/admin/shop/accounting/settings',{version:0},cookie)).status,401);
+ const c=require('../server/shop-accounting');
+ const settings=await request('/api/admin/shop/accounting/settings',{version:c.settings().version,vatRateBps:1500,orderPackaging4:0,otherPerOrder4:0,feeTaxIncluded:true,fees:{}},adminCookie);assert.equal(settings.status,200);
+ const recipe=await request('/api/admin/shop/accounting/products/product',{version:0,components:[{name:'عنصر داخلي',units:3,unitCost4:100000}],packaging4:0},adminCookie);assert.equal(recipe.status,200);
+ db.prepare("UPDATE shop_products SET stock=10 WHERE id='product'").run();const o=await shop.create(account,body(),crypto.randomUUID());
+ const snapshot=db.prepare('SELECT details FROM shop_cost_snapshots WHERE order_id=?').get(o.id);assert.ok(snapshot);assert.equal(JSON.parse(snapshot.details).lines[0].cost.components[0].unitCost4,100000);
+ const publicOrder=await(await request('/api/shop/orders/'+o.id)).json();assert.equal(publicOrder.order.accounting,undefined);assert.doesNotMatch(JSON.stringify(publicOrder),/unitCost|عنصر داخلي|packaging4/);
+ const catalog=await(await request('/api/shop/catalog',undefined,'')).json();assert.doesNotMatch(JSON.stringify(catalog),/unitCost|عنصر داخلي|packaging4/);
+ const report=await request('/api/admin/shop/accounting/report',undefined,adminCookie);assert.equal(report.status,200);
+ const detail=await(await request('/api/admin/shop/accounting/orders/'+o.id,undefined,adminCookie)).json();assert.equal(detail.accounting.unitCount,6);
+ const save=await request('/api/admin/shop/accounting/orders/'+o.id,{version:0,signature:detail.accounting.signature,actual:{paymentFee:0,inputVat:0},note:'تسوية اختبار موثقة'},adminCookie);assert.equal(save.status,200);
+ const history=await(await request('/api/admin/shop/accounting/orders/'+o.id,undefined,adminCookie)).json();assert.equal(history.history.length,1);
+ const csv=await request('/api/admin/shop/accounting/export',undefined,adminCookie);assert.match(csv.headers.get('content-type'),/text\/csv/);assert.match(await csv.text(),new RegExp(o.id));
+});

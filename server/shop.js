@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto'),path=require('node:path');
 const {db,setSetting}=require('./db'),data=require('./shop-data'),{fail}=data;
+const accounting=require('./shop-accounting');
 const torod=require('./torod'),accounts=require('./accounts'),life=require('./lifecycle'),checkout=require('./checkout'),gw=require('./gateways');
 const origin=()=>(process.env.PUBLIC_ORIGIN||'https://shipchat.app').replace(/\/$/,'')+'/shope';
 const callbackUrl=id=>origin()+'/?order='+encodeURIComponent(id);
@@ -37,6 +38,7 @@ async function create(account,body,key){
  const result=await checkout.createOrderFor(input,account.owner_hash,key,{creator:{role:'recipient',accountId:account.account_id,phone:account.phone},allowedCouriers:['1'],onReserved:id=>{
   for(const i of c.lines){const changed=db.prepare('UPDATE shop_products SET stock=stock-?,version=version+1 WHERE id=? AND active=1 AND stock>=? AND price=? AND weight=?').run(i.quantity,i.id,i.quantity,i.price,i.weight);if(!changed.changes)fail('تغير مخزون المنتجات أو سعرها؛ حدّث الصفحة.',409);}
   db.prepare('INSERT INTO shop_orders(order_id,account_id,request_fingerprint,items,subtotal,shipping,shipping_quote,total,release_after) VALUES(?,?,?,?,?,?,?,?,?)').run(id,account.account_id,hash,JSON.stringify(c.lines),c.subtotal,shipping,r.shipping,total,Date.now()+30*60000);
+  accounting.capture(id,c.lines,r.q);
   db.prepare('UPDATE customer_orders SET warehouse=?,quotes=?,quote_expires=? WHERE id=?').run(s.warehouse,JSON.stringify([r.q]),Date.now()+15*60000,id);
  }});
  return view(result.orderId);
@@ -44,7 +46,7 @@ async function create(account,body,key){
 function owned(account,id){const s=data.order(String(id));if(!s||s.account_id!==account.account_id)fail('الطلب غير موجود في حسابك.',404);return s;}
 function view(id,admin=false){const s=data.order(id),o=life.rowFor(id),m=life.meta(o),result=JSON.parse(o.result||'null'),address=JSON.parse(o.details);
  const status=result?'shipped':['refund_requested','refund_processing','refund_unknown','partially_refunded','refunded','payment_review'].includes(o.state)?o.state:m.payment_state==='paid'?'paid':s.inventory_state==='released'?'cancelled':o.state;
- return {id,status,items:JSON.parse(s.items),subtotal:s.subtotal,shipping:s.shipping,total:s.total,inventory:s.inventory_state,createdAt:s.created_at,paymentStatus:m.payment_state,trackingId:result?.trackingId||'',trackingStatus:result?.status||'',address:{name:address.recipientName,city:address.city,district:address.district,address:address.address},...(admin?{shippingQuote:s.shipping_quote,shippingCost:Math.round(Number(JSON.parse(o.selected_quote||o.quotes||'[]')?.basePriceSar??JSON.parse(o.quotes||'[]')[0]?.basePriceSar??0)*100),phone:address.recipientPhone,approved:!!s.approved,releaseAfter:s.release_after,lifecycle:life.details(o,{admin:true})}:{})};
+ return {id,status,items:JSON.parse(s.items),subtotal:s.subtotal,shipping:s.shipping,total:s.total,inventory:s.inventory_state,createdAt:s.created_at,paymentStatus:m.payment_state,trackingId:result?.trackingId||'',trackingStatus:result?.status||'',address:{name:address.recipientName,city:address.city,district:address.district,address:address.address},...(admin?{accounting:accounting.calculate(id),shippingQuote:s.shipping_quote,shippingCost:Math.round(Number(JSON.parse(o.selected_quote||o.quotes||'[]')?.basePriceSar??JSON.parse(o.quotes||'[]')[0]?.basePriceSar??0)*100),phone:address.recipientPhone,approved:!!s.approved,releaseAfter:s.release_after,lifecycle:life.details(o,{admin:true})}:{})};
 }
 // Release stock only after every known payment attempt is confirmed terminal.
 // An unavailable provider, ambiguous request or consumed intent keeps its reservation.
@@ -81,6 +83,7 @@ function mount(app,asyncH){
  app.post('/api/shop/orders/:id/attach',asyncH(async(req,res)=>{owned(req.shopAccount,req.params.id);await life.attachPayment(req.params.id,req.body?.paymentId,'shop');res.json({ok:true,order:view(req.params.id)});}));
 }
 function adminRoutes(app,asyncH){
+ accounting.routes(app);
  app.get('/api/admin/shop',(req,res)=>res.json({ok:true,settings:data.settings(),products:products().map(publicProduct)}));
  app.get('/api/admin/shop/pickups',asyncH(async(req,res)=>res.json({ok:true,pickups:await torod.pickupLocations()})));
  app.post('/api/admin/shop/settings',asyncH(async(req,res)=>{
