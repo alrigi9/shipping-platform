@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS shop_orders(order_id TEXT PRIMARY KEY REFERENCES cust
 CREATE INDEX IF NOT EXISTS shop_owner ON shop_orders(account_id,created_at);
 CREATE INDEX IF NOT EXISTS shop_reservations ON shop_orders(inventory_state,release_after);`);
 db.exec(`CREATE TABLE IF NOT EXISTS shop_fulfillment(order_id TEXT PRIMARY KEY REFERENCES shop_orders(order_id),stage TEXT NOT NULL CHECK(stage IN ('pending','preparing','ready','on_hold')),version INTEGER NOT NULL DEFAULT 1,note TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
+if(!db.prepare('PRAGMA table_info(shop_products)').all().some(c=>c.name==='compare_at'))db.exec('ALTER TABLE shop_products ADD COLUMN compare_at INTEGER NOT NULL DEFAULT 0 CHECK(compare_at>=0)');
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 function settings(){try{return {holdMinutes:5,enabled:false,title:'متجر شيب شات',description:'منتجاتك، إلى بابك',supportPhone:'',applePay:false,shippingIncluded:false,taxIncluded:false,...JSON.parse(getSetting('shop_settings')||'{}')};}catch{return {holdMinutes:5,enabled:false,title:'متجر شيب شات'};}}
 function order(id){return db.prepare('SELECT * FROM shop_orders WHERE order_id=?').get(id);}

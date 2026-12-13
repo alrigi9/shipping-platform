@@ -147,3 +147,7 @@ body [hidden]{display:none!important}
  .shop-tracking .intro{padding-top:10px}.shop-tracking h1{font-size:28px}.tracking-frame{border-radius:12px}
  .order-item{gap:12px}.order-item button{padding-inline:12px}.order-item p{font-size:13px}
 }
+.product{position:relative}.price-block{margin:18px 0 12px}.price-block .product-price{margin:0!important}.previous-price{display:block;width:max-content;color:#B32D3D;font-size:17px;font-weight:600;text-decoration-color:#B32D3D;text-decoration-thickness:2px;margin-bottom:3px;line-height:1.6}
+.product .availability-stamp{position:absolute;inset-block-start:30px;inset-inline-start:28px;max-width:calc(100% - 56px);margin:0;padding:6px 12px;border:2px solid var(--accent);border-radius:5px;background:var(--white);color:var(--accent);font-size:14px;font-weight:600;transform:rotate(-6deg);box-shadow:0 2px 8px #2421240a;pointer-events:none}
+#taxRow{color:var(--muted)}#taxRow strong{color:var(--ink)}
+@media(max-width:780px){.price-block{margin:16px 0 10px}.previous-price{font-size:16px}.product .availability-stamp{inset-block-start:28px;inset-inline-start:26px;font-size:13px}}
