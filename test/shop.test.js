@@ -74,3 +74,33 @@ test('shop cost settings, recipe, report and reconciliation are admin-only; cost
  const history=await(await request('/api/admin/shop/accounting/orders/'+o.id,undefined,adminCookie)).json();assert.equal(history.history.length,1);
  const csv=await request('/api/admin/shop/accounting/export',undefined,adminCookie);assert.match(csv.headers.get('content-type'),/text\/csv/);assert.match(await csv.text(),new RegExp(o.id));
 });
+
+test('shop intent references preserve recoverable purchase data without private cost data',async()=>{
+ db.prepare("UPDATE shop_products SET stock=10 WHERE id='product'").run();
+ const o=await shop.create(account,{...body(),metadata:{total_halalas:'1',buyer_name:'spoofed'}},crypto.randomUUID());
+ let captured;const original=gw.createMoyasarIntent;
+ try{gw.createMoyasarIntent=async input=>{captured=input;return original(input);};await life.startIntentPayment(o.id,'1');}finally{gw.createMoyasarIntent=original;}
+ const m=captured.metadata;assert.equal(m.order_number,o.id);assert.equal(m.total_halalas,'3699');assert.equal(m.bundle_quantity,'2');assert.equal(m.weight_grams,'400');assert.equal(m.warehouse,'STORE1');assert.equal(m.sender_address,sender.address);assert.equal(m.delivery_city,'جدة');assert.equal(m.buyer_name,'مستلم اختبار');assert.equal(m.buyer_phone,account.phone);assert.equal(m.carrier,'SMSA');assert.match(m.provider_order_id,/provider-/);assert.equal(m.order_url,'https://shipchat.app/shope/?order='+o.id);
+ assert.match(captured.description,/SKU product \| qty 2 \| unit 10.00 SAR/);assert.ok(Object.keys(m).length+2<=30);for(const [k,v]of Object.entries(m)){assert.ok(k.length<=40);assert.equal(typeof v,'string');assert.ok(Array.from(v).length<=500);}
+ assert.doesNotMatch(JSON.stringify(captured),/unitCost|packaging4|pi_secret_|عنصر داخلي/);
+ const context=require('../server/shop-payment-context'),row=life.rowFor(o.id),saved=data.order(o.id),details=JSON.parse(row.details);details.address='أ'.repeat(600);const long=context.build({...row,details:JSON.stringify(details)},saved);assert.equal(long.metadata.delivery_address.length,500);
+});
+
+test('shop unexpected non-mada settlement is held for review and cannot issue a label',async()=>{
+ const o=await shop.create(account,body(),crypto.randomUUID());await life.startIntentPayment(o.id,'1');
+ const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id),p={id:'visa-'+crypto.randomUUID(),amount:3699,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{type:'creditcard',company:'visa'}};
+ paymentMap.set(p.id,p);const before=shippingCalls;await life.attachPayment(o.id,p.id);await life.sync(o.id,'customer',{fulfill:true});assert.equal(life.meta(life.rowFor(o.id)).payment_state,'review');
+ const r=await request('/api/admin/shop/orders/'+o.id+'/prepare',{},adminCookie);assert.equal(r.status,400);assert.equal(shippingCalls,before);
+});
+
+test('tracking URL is admin controlled and only the tracking page can embed Torod',async()=>{
+ const original=torod.pickupLocations,prior=data.settings();let lookups=0;torod.pickupLocations=async()=>{lookups++;return [];};
+ try{
+ const settings={...prior,trackingUrl:'https://torod.co/ar/order/tracking/Test123'};
+ assert.equal((await request('/api/admin/shop/settings',settings,adminCookie)).status,200);assert.equal(lookups,0);
+ for(const bad of ['https://evil.example/tracking','https://torod.co.evil.example/ar/order/tracking/abc','https://torod.co/ar/order/tracking/abc?x=1','javascript:alert(1)'])assert.equal((await request('/api/admin/shop/settings',{...settings,trackingUrl:bad},adminCookie)).status,400);
+ const r=await request('/shope/tracking/',undefined,'');assert.equal(r.status,200);assert.match(r.headers.get('content-security-policy'),/frame-src https:\/\/torod.co/);assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/);const html=await r.text();assert.match(html,/src="https:\/\/torod.co\/ar\/order\/tracking\/Test123"/);assert.match(html,/rel="noopener noreferrer"/);
+ const home=await request('/shope/',undefined,'');assert.doesNotMatch(home.headers.get('content-security-policy'),/frame-src https:\/\/torod.co/);assert.match(await home.text(),/الدفع ببطاقة مدى/);
+ assert.equal((await request('/api/admin/shop/settings',{...settings,warehouse:'UNKNOWN'},adminCookie)).status,400);assert.equal(lookups,1);
+ }finally{torod.pickupLocations=original;setSetting('shop_settings',JSON.stringify(prior));}
+});

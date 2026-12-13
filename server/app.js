@@ -301,6 +301,7 @@ app.get('/.well-known/apple-developer-merchantid-domain-association', (req, res)
 app.get('/admin', (req, res) => res.redirect(302, '/#/admin'));
 app.get('/favicon.ico', (req, res) => res.redirect(302, '/favicon.svg'));
 app.get(['/shope','/shope/'],require('./shop').send);
+app.get(['/shope/tracking','/shope/tracking/'],require('./shop').sendTracking);
 app.get(['/', '/index.html'], require('./public-page').send);
 app.use(express.static(path.join(__dirname, '..', 'public'),{setHeaders:(res,file)=>{if(/\.(html|js|css)$/.test(file))res.set('Cache-Control','no-cache, max-age=0, must-revalidate');}}));
 app.use('/api', (req,res)=>res.status(404).json({ok:false,error:'المسار غير موجود.'}));

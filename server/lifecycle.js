@@ -121,6 +121,7 @@ function paymentSummary(row,current){
   if(paid){
     if(paid.amount!==expected||paid.currency!=='SAR')return {state:'mismatch',canShip:false,payments};
     if(paid.refunded>0||paid.status==='refunded')return {state:paid.refunded>=paid.amount||paid.status==='refunded'?'refunded':'partially_refunded',canShip:false,payments};
+    if(shopData.order(row.id)&&paid.network!=='mada')return {state:'review',canShip:false,payments};
     if(current.missingTransactions||!['paid'].includes(current.status)||paid.invoice_id!==row.payment_id)return {state:'review',canShip:false,payments};
     return {state:'paid',canShip:true,payments,paid};
   }
@@ -377,7 +378,8 @@ async function startIntentPayment(id, partnerId, { renew = false, previousPaymen
     row = rowFor(id);
     try {
       assertLock(id);
-      const intent = await gw.createMoyasarIntent({ orderId: id, amountSar: shopData.amount(row,q)/100, description: (shopData.order(id)?'Shop order ':'Shipment ') + number(row), attemptId, callbackUrl:shopData.order(id)?require('./shop').callbackUrl(id):undefined });
+      const shopOrder=shopData.order(id),context=shopOrder?require('./shop-payment-context').build(row,shopOrder):{description:'Shipment '+number(row)};
+      const intent = await gw.createMoyasarIntent({ orderId: id, amountSar: shopData.amount(row,q)/100, ...context, attemptId, callbackUrl:shopOrder?require('./shop').callbackUrl(id):undefined });
       const saved = saveIntent(row, intent, attemptId, actor);
       state(id, 'awaiting_payment', actor);
       return saved;
