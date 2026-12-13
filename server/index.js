@@ -24,4 +24,4 @@ require('./lifecycle').startWorker();
 
 const analyticsCleanup=setInterval(()=>{try{require('./analytics').cleanup(true);}catch{console.error('[analytics] Retention cleanup failed');}},3600000);analyticsCleanup.unref();
 
-let shopCleanupRunning=false;const shopCleanup=setInterval(async()=>{if(shopCleanupRunning)return;shopCleanupRunning=true;try{await require('./shop').tick();}catch{console.error('[shop] Reservation check deferred');}finally{shopCleanupRunning=false;}},60000);shopCleanup.unref();
+let shopCleanupRunning=false;const shopCleanup=setInterval(async()=>{if(shopCleanupRunning)return;shopCleanupRunning=true;try{await require('./shop').tick();}catch{console.error('[shop] Reservation check deferred');}finally{shopCleanupRunning=false;}},15000);shopCleanup.unref();

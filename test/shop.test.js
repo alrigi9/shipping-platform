@@ -16,6 +16,9 @@ require('../server/pricing').saveRule('1',{type:'sale',value:16.99,enabled:true,
 setSetting('shop_settings',JSON.stringify({enabled:true,title:'متجر الاختبار',warehouse:'STORE1',sender}));db.prepare("INSERT INTO shop_products(id,name,price,weight,stock,active) VALUES('product','منتج اختبار',1000,200,20,1)").run();
 const body=()=>({items:[{id:'product',quantity:2}],address:{name:'مستلم اختبار',cityId:2,districtId:22,address:'شارع الاختبار مبنى 1'},expectedTotal:3699,sender:{name:'tampered'},courierPartnerId:3});
 async function request(url,b,auth=cookie,headers={}){await ready;return fetch('http://127.0.0.1:'+server.address().port+url,{method:b===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(auth?{Cookie:auth}:{}),...headers},...(b===undefined?{}:{body:JSON.stringify(b)})});}
+let customerSequence=0;const requestCustomers=new Map();
+function customer(){const n=++customerSequence,c={account_id:'shop-client-'+n,phone:'+966559'+String(n).padStart(6,'0'),owner_hash:'shop-client-owner-'+n};db.prepare('INSERT INTO customer_accounts VALUES(?,?,?,?)').run(c.account_id,c.phone,c.owner_hash,Date.now());return c;}
+async function createFor(input,key){let c=requestCustomers.get(key);if(!c){c=customer();requestCustomers.set(key,c);}Object.assign(account,c);db.prepare('UPDATE customer_sessions SET account_id=? WHERE token_hash=?').run(c.account_id,crypto.createHash('sha256').update(token).digest('hex'));return shop.create(c,input,key);}
 test('store requires verified customer, keeps admin private and isolates shop origin',async()=>{
  assert.equal((await request('/api/shop/orders',undefined,'')).status,401);assert.equal((await request('/api/admin/shop',undefined,cookie)).status,401);
  assert.equal((await request('/api/shop/quote',{items:body().items,cityId:2},cookie,{Origin:'https://evil.example'})).status,403);
@@ -24,23 +27,23 @@ test('store requires verified customer, keeps admin private and isolates shop or
  const setup=await request('/api/admin/setup',{password:'shop-test-password-long',setupToken:'shop-fixture'},'');adminCookie=setup.headers.get('set-cookie').split(';')[0];
 });
 test('creation uses server prices, one SMSA courier, fixed warehouse and verified phone; retries do not deduct twice',async()=>{
- const key=crypto.randomUUID(),a=await shop.create(account,body(),key),b=await shop.create(account,body(),key);assert.equal(a.id,b.id);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,18);
- const row=life.rowFor(a.id),details=JSON.parse(row.details);assert.equal(row.warehouse,'STORE1');assert.deepEqual(details.sender,senderWithEmail());assert.equal(details.recipientPhone,'0550000001');assert.equal(details.weightKg,.4);assert.equal(details.orderTotal,20);assert.equal(a.total,3699);assert.equal(JSON.parse(row.quotes).length,1);assert.equal(JSON.parse(row.quotes)[0].partnerId,1);
- assert.equal((await request('/api/shop/orders/'+a.id,undefined,'')).status,401);await assert.rejects(shop.create(account,{...body(),expectedTotal:1},crypto.randomUUID()),/السعر/);await assert.rejects(shop.create(account,{...body(),items:[{id:'product',quantity:99}]},crypto.randomUUID()),/الكمية/);
+ const key=crypto.randomUUID(),a=await createFor(body(),key),b=await createFor(body(),key);assert.equal(a.id,b.id);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,18);
+ const row=life.rowFor(a.id),details=JSON.parse(row.details);assert.equal(row.warehouse,'STORE1');assert.deepEqual(details.sender,senderWithEmail());assert.equal(details.recipientPhone,'0'+account.phone.slice(4));assert.equal(details.weightKg,.4);assert.equal(details.orderTotal,20);assert.equal(a.total,3699);assert.equal(JSON.parse(row.quotes).length,1);assert.equal(JSON.parse(row.quotes)[0].partnerId,1);
+ assert.equal((await request('/api/shop/orders/'+a.id,undefined,'')).status,401);await assert.rejects(createFor({...body(),expectedTotal:1},crypto.randomUUID()),/السعر/);await assert.rejects(createFor({...body(),items:[{id:'product',quantity:99}]},crypto.randomUUID()),/الكمية/);
  const other={...account,account_id:'other'};db.prepare('INSERT INTO customer_accounts VALUES(?,?,?,?)').run('other','+966550000002','other-owner',Date.now());const otherToken='d'.repeat(64);db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(crypto.createHash('sha256').update(otherToken).digest('hex'),'other',Date.now(),Date.now(),Date.now()+600000);assert.equal((await request('/api/shop/orders/'+a.id,undefined,'shipping-customer='+otherToken)).status,404);
 });
 function senderWithEmail(){return {...sender,email:require('../server/contact').SHIPPING_EMAIL};}
-test('inventory race allows only one buyer to reserve the last units',async()=>{db.prepare("UPDATE shop_products SET stock=2 WHERE id='product'").run();const r=await Promise.allSettled([shop.create(account,body(),crypto.randomUUID()),shop.create(account,body(),crypto.randomUUID())]);assert.equal(r.filter(r=>r.status==='fulfilled').length,1);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,0);db.prepare("UPDATE shop_products SET stock=20 WHERE id='product'").run();});
+test('inventory race allows only one buyer to reserve the last units',async()=>{db.prepare("UPDATE shop_products SET stock=2 WHERE id='product'").run();const r=await Promise.allSettled([createFor(body(),crypto.randomUUID()),createFor(body(),crypto.randomUUID())]);assert.equal(r.filter(r=>r.status==='fulfilled').length,1);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,0);db.prepare("UPDATE shop_products SET stock=20 WHERE id='product'").run();});
 test('payment charges products plus delivery; customer sync cannot issue before admin preparation',async()=>{
- const o=await shop.create(account,body(),crypto.randomUUID()),intent=await life.startIntentPayment(o.id,'1');assert.equal(intent.amountHalalas,3699);await assert.rejects(life.startPayment(o.id,'1'),/المضمّن/);
+ const o=await createFor(body(),crypto.randomUUID()),intent=await life.startIntentPayment(o.id,'1');assert.equal(intent.amountHalalas,3699);await assert.rejects(life.startPayment(o.id,'1'),/المضمّن/);
  const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id),payment={id:'pay-'+crypto.randomUUID(),amount:expectedPaymentAmount,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{type:'creditcard',company:'mada'}};paymentMap.set(payment.id,payment);
  const wrong={...payment,id:'wrong-'+crypto.randomUUID(),amount:1699};paymentMap.set(wrong.id,wrong);await assert.rejects(life.attachPayment(o.id,wrong.id),/تطابق/);await life.attachPayment(o.id,payment.id);await life.sync(o.id,'customer',{fulfill:true});assert.equal(shippingCalls,0);assert.equal(shop.view(o.id).status,'paid');assert.equal(data.order(o.id).inventory_state,'sold');await assert.rejects(life.ship(o.id,'customer'),/التجهيز/);
  const r=await request('/api/admin/shop/orders/'+o.id+'/prepare',{},adminCookie);assert.equal(r.status,200,JSON.stringify(await r.clone().json()));assert.equal(shippingCalls,1);assert.equal(shop.view(o.id).status,'shipped');assert.equal(data.amount(life.rowFor(o.id)),3699);assert.equal((await require('../server/customer-ranking').ranking()).total,0);
 });
 test('unused reservations release once; unresolved payment intents keep stock reserved',async()=>{
- const o=await shop.create(account,body(),crypto.randomUUID()),before=db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock;assert.equal(await shop.releaseExpired(o.id,true),true);assert.equal(await shop.releaseExpired(o.id,true),false);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,before+2);await assert.rejects(life.startIntentPayment(o.id,'1'));
- const pending=await shop.create(account,body(),crypto.randomUUID()),intent=await life.startIntentPayment(pending.id,'1');intents.get(intent.intentId).status='fulfilled';assert.equal(await shop.releaseExpired(pending.id,true),false);assert.equal(data.order(pending.id).inventory_state,'reserved');
- const unpaid=await shop.create(account,body(),crypto.randomUUID());await life.startIntentPayment(unpaid.id,'1');assert.equal(await shop.releaseExpired(unpaid.id,true),true);
+ const o=await createFor(body(),crypto.randomUUID()),before=db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock;assert.equal(await shop.releaseExpired(o.id,true),true);assert.equal(await shop.releaseExpired(o.id,true),false);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,before+2);await assert.rejects(life.startIntentPayment(o.id,'1'));
+ const pending=await createFor(body(),crypto.randomUUID()),intent=await life.startIntentPayment(pending.id,'1');intents.get(intent.intentId).status='fulfilled';assert.equal(await shop.releaseExpired(pending.id,true),false);assert.equal(data.order(pending.id).inventory_state,'reserved');
+ const unpaid=await createFor(body(),crypto.randomUUID());await life.startIntentPayment(unpaid.id,'1');assert.equal(await shop.releaseExpired(unpaid.id,true),true);
 });
 test('settings cannot open an incomplete store; product edits reject stale inventory version',async()=>{const r=await request('/api/admin/shop/settings',{enabled:true,title:'متجر'},adminCookie);assert.equal(r.status,400);const p=db.prepare("SELECT * FROM shop_products WHERE id='product'").get();const edit={...p,stock:5};assert.equal((await request('/api/admin/shop/products',edit,adminCookie)).status,200);assert.equal((await request('/api/admin/shop/products',edit,adminCookie)).status,409);});
 
@@ -49,14 +52,14 @@ test('99 SAR bundle includes delivery and tax; webhook confirms payment without 
  try{
  db.prepare("INSERT INTO shop_products(id,name,image,price,weight,stock,active) VALUES('bundle','باكج ثلاث نكهات','/shop/bundle.jpg',9900,500,2,1)").run();
  const input={...body(),items:[{id:'bundle',quantity:1}],expectedTotal:9900},r=await(await request('/api/shop/quote',{items:input.items,cityId:2})).json();assert.equal(r.shipping,0);assert.equal(r.total,9900);
- const o=await shop.create(account,input,crypto.randomUUID());assert.equal(o.shipping,0);assert.equal(data.order(o.id).shipping_quote,1699);const intent=await life.startIntentPayment(o.id,'1');assert.equal(intent.amountHalalas,9900);
+ const o=await createFor(input,crypto.randomUUID());assert.equal(o.shipping,0);assert.equal(data.order(o.id).shipping_quote,1699);const intent=await life.startIntentPayment(o.id,'1');assert.equal(intent.amountHalalas,9900);
  const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id),p={id:'webhook-'+crypto.randomUUID(),amount:9900,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{type:'creditcard',company:'mada'}};paymentMap.set(p.id,p);setSetting('moyasar_webhook_secret','shop-fixture-webhook-secret');const before=shippingCalls;
  const hook={live:false,secret_token:'shop-fixture-webhook-secret',type:'payment_paid',data:{id:p.id,metadata:p.metadata}};
  assert.equal((await request('/api/webhooks/moyasar',hook,'')).status,200);assert.equal((await request('/api/webhooks/moyasar',hook,'')).status,200);assert.equal(shop.view(o.id).status,'paid');assert.equal(shippingCalls,before);assert.equal(data.order(o.id).inventory_state,'sold');assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='bundle'").get().stock,1);
  }finally{setSetting('shop_settings',JSON.stringify(prior));expectedPaymentAmount=3699;}
 });
 
-test('unsupported SMSA routes never fall back to another carrier or reserve inventory',async()=>{const original=torod.quoteWithoutOrder,before=db.prepare('SELECT count(*) n FROM shop_orders').get().n;try{torod.quoteWithoutOrder=async()=>[rates[1]];const r=await request('/api/shop/quote',{items:body().items,cityId:2});assert.equal(r.status,422);await assert.rejects(shop.create(account,body(),crypto.randomUUID()),/سمسا/);assert.equal(db.prepare('SELECT count(*) n FROM shop_orders').get().n,before);}finally{torod.quoteWithoutOrder=original;}});
+test('unsupported SMSA routes never fall back to another carrier or reserve inventory',async()=>{const original=torod.quoteWithoutOrder,before=db.prepare('SELECT count(*) n FROM shop_orders').get().n;try{torod.quoteWithoutOrder=async()=>[rates[1]];const r=await request('/api/shop/quote',{items:body().items,cityId:2});assert.equal(r.status,422);await assert.rejects(createFor(body(),crypto.randomUUID()),/سمسا/);assert.equal(db.prepare('SELECT count(*) n FROM shop_orders').get().n,before);}finally{torod.quoteWithoutOrder=original;}});
 
 test('shop cost settings, recipe, report and reconciliation are admin-only; cost snapshots never leak to buyers',async()=>{
  for(const route of ['/api/admin/shop/accounting','/api/admin/shop/accounting/report','/api/admin/shop/accounting/export'])assert.equal((await request(route,undefined,cookie)).status,401);
@@ -64,7 +67,7 @@ test('shop cost settings, recipe, report and reconciliation are admin-only; cost
  const c=require('../server/shop-accounting');
  const settings=await request('/api/admin/shop/accounting/settings',{version:c.settings().version,vatRateBps:1500,orderPackaging4:0,otherPerOrder4:0,feeTaxIncluded:true,fees:{}},adminCookie);assert.equal(settings.status,200);
  const recipe=await request('/api/admin/shop/accounting/products/product',{version:0,components:[{name:'عنصر داخلي',units:3,unitCost4:100000}],packaging4:0},adminCookie);assert.equal(recipe.status,200);
- db.prepare("UPDATE shop_products SET stock=10 WHERE id='product'").run();const o=await shop.create(account,body(),crypto.randomUUID());
+ db.prepare("UPDATE shop_products SET stock=10 WHERE id='product'").run();const o=await createFor(body(),crypto.randomUUID());
  const snapshot=db.prepare('SELECT details FROM shop_cost_snapshots WHERE order_id=?').get(o.id);assert.ok(snapshot);assert.equal(JSON.parse(snapshot.details).lines[0].cost.components[0].unitCost4,100000);
  const publicOrder=await(await request('/api/shop/orders/'+o.id)).json();assert.equal(publicOrder.order.accounting,undefined);assert.doesNotMatch(JSON.stringify(publicOrder),/unitCost|عنصر داخلي|packaging4/);
  const catalog=await(await request('/api/shop/catalog',undefined,'')).json();assert.doesNotMatch(JSON.stringify(catalog),/unitCost|عنصر داخلي|packaging4/);
@@ -77,7 +80,7 @@ test('shop cost settings, recipe, report and reconciliation are admin-only; cost
 
 test('shop intent references preserve recoverable purchase data without private cost data',async()=>{
  db.prepare("UPDATE shop_products SET stock=10 WHERE id='product'").run();
- const o=await shop.create(account,{...body(),metadata:{total_halalas:'1',buyer_name:'spoofed'}},crypto.randomUUID());
+ const o=await createFor({...body(),metadata:{total_halalas:'1',buyer_name:'spoofed'}},crypto.randomUUID());
  let captured;const original=gw.createMoyasarIntent;
  try{gw.createMoyasarIntent=async input=>{captured=input;return original(input);};await life.startIntentPayment(o.id,'1');}finally{gw.createMoyasarIntent=original;}
  const m=captured.metadata;assert.equal(m.order_number,o.id);assert.equal(m.total_halalas,'3699');assert.equal(m.bundle_quantity,'2');assert.equal(m.weight_grams,'400');assert.equal(m.warehouse,'STORE1');assert.equal(m.sender_address,sender.address);assert.equal(m.delivery_city,'جدة');assert.equal(m.buyer_name,'مستلم اختبار');assert.equal(m.buyer_phone,account.phone);assert.equal(m.carrier,'SMSA');assert.match(m.provider_order_id,/provider-/);assert.equal(m.order_url,'https://shipchat.app/shope/?order='+o.id);
@@ -87,7 +90,7 @@ test('shop intent references preserve recoverable purchase data without private 
 });
 
 test('shop unexpected non-mada settlement is held for review and cannot issue a label',async()=>{
- const o=await shop.create(account,body(),crypto.randomUUID());await life.startIntentPayment(o.id,'1');
+ const o=await createFor(body(),crypto.randomUUID());await life.startIntentPayment(o.id,'1');
  const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id),p={id:'visa-'+crypto.randomUUID(),amount:3699,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{type:'creditcard',company:'visa'}};
  paymentMap.set(p.id,p);const before=shippingCalls;await life.attachPayment(o.id,p.id);await life.sync(o.id,'customer',{fulfill:true});assert.equal(life.meta(life.rowFor(o.id)).payment_state,'review');
  const r=await request('/api/admin/shop/orders/'+o.id+'/prepare',{},adminCookie);assert.equal(r.status,409);assert.equal(shippingCalls,before);
@@ -114,9 +117,9 @@ test('shop filters use immutable product names, exact halalas, status and tracki
  assert.equal(shop.view(shipped,true).operation.labelAvailable,false);db.prepare('UPDATE shipments SET aws_label=? WHERE order_id=?').run('https://labels.example/fixture.pdf',shipped);assert.equal(ops.list({label:'yes'}).ids.includes(shipped),true);assert.equal(shop.view(shipped,true).operation.labelAvailable,true);
  const r=await request('/api/admin/shop/orders?minTotal=36.99&maxTotal=36.99&product='+encodeURIComponent('منتج اختبار'),undefined,adminCookie);assert.equal(r.status,200);assert.ok((await r.json()).orders.every(o=>o.total===3699));
 });
-async function paidShopOrder(){db.prepare("UPDATE shop_products SET stock=100 WHERE id='product'").run();const o=await shop.create(account,body(),crypto.randomUUID());await life.startIntentPayment(o.id,'1');const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id),p={id:'bulk-'+crypto.randomUUID(),amount:3699,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{company:'mada',type:'creditcard'}};paymentMap.set(p.id,p);await life.attachPayment(o.id,p.id);return o.id;}
+async function paidShopOrder(){db.prepare("UPDATE shop_products SET stock=100 WHERE id='product'").run();const o=await createFor(body(),crypto.randomUUID());await life.startIntentPayment(o.id,'1');const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id),p={id:'bulk-'+crypto.randomUUID(),amount:3699,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{company:'mada',type:'creditcard'}};paymentMap.set(p.id,p);await life.attachPayment(o.id,p.id);return o.id;}
 test('bulk fulfillment has partial results, version guards, audit and no manual paid/delivered override',async()=>{
- const ops=require('../server/shop-operations'),a=await paidShopOrder(),b=await shop.create(account,body(),crypto.randomUUID()),before=shippingCalls;
+ const ops=require('../server/shop-operations'),a=await paidShopOrder(),b=await createFor(body(),crypto.randomUUID()),before=shippingCalls;
  const r=await request('/api/admin/shop/orders/bulk',{ids:[a,b.id],action:'preparing',versions:{[a]:0,[b.id]:0},note:'اختبار تجهيز'},adminCookie);assert.equal(r.status,200);const results=(await r.json()).results;assert.equal(results[0].ok,true);assert.equal(results[1].ok,false);assert.equal(ops.workflow(a).version,1);assert.equal(ops.workflow(b.id).stage,'pending');assert.equal(shippingCalls,before);
  await assert.rejects(ops.setStage(a,'ready',0),/تغيّرت/);await ops.setStage(a,'ready',1);assert.equal(ops.list({status:'ready'}).ids.includes(a),true);
  assert.equal((await request('/api/admin/shop/orders/bulk',{ids:[a],action:'paid'},adminCookie)).status,400);assert.equal((await request('/api/admin/shop/orders/bulk',{ids:[a],action:'delivered'},adminCookie)).status,400);assert.equal((await request('/api/admin/shop/orders/bulk',{ids:[a,a],action:'sync'},adminCookie)).status,400);
@@ -136,7 +139,47 @@ test('bulk PDF combines original label pages in selected order and fails without
  for(let i=0;i<ids.length;i++)db.prepare('UPDATE shipments SET aws_label=? WHERE order_id=?').run('https://labels.example/'+i+'.pdf',ids[i]);
  try{label.download=async url=>url.endsWith('/0.pdf')?first:second;const r=await request('/api/admin/shop/orders/labels',{ids},adminCookie);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/application\/pdf/);const merged=await PDFDocument.load(await r.arrayBuffer());assert.equal(merged.getPageCount(),2);assert.equal(merged.getPage(0).getWidth(),100);assert.equal(merged.getPage(1).getWidth(),150);
  label.download=async()=>{throw Error('provider unavailable');};const broken=await request('/api/admin/shop/orders/labels',{ids},adminCookie);assert.equal(broken.status,422);assert.match((await broken.json()).error,/لم يُصدر ملف ناقص/);
- const unpaid=await shop.create(account,body(),crypto.randomUUID());assert.equal((await request('/api/admin/shop/orders/labels',{ids:[ids[0],unpaid.id]},adminCookie)).status,409);
+ const unpaid=await createFor(body(),crypto.randomUUID());assert.equal((await request('/api/admin/shop/orders/labels',{ids:[ids[0],unpaid.id]},adminCookie)).status,409);
  assert.equal((await request('/api/admin/shop/orders/labels',{ids:[...ids,'not-shop']},adminCookie)).status,404);
  }finally{label.download=original;}
+});
+
+test('verified hold starts once, changes quantity without renewal, transfers to an order without a second stock deduction',async()=>{
+ const holds=require('../server/shop-holds'),c=customer();db.prepare("UPDATE shop_products SET stock=20 WHERE id='product'").run();
+ const before=Date.now(),h=holds.reserve(c,body().items,shop.cart);assert.ok(h.expires_at>=before+299000&&h.expires_at<=Date.now()+300000);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,18);
+ const same=holds.reserve(c,body().items,shop.cart);assert.equal(same.id,h.id);assert.equal(same.expires_at,h.expires_at);
+ const changed=holds.reserve(c,[{id:'product',quantity:3}],shop.cart);assert.equal(changed.id,h.id);assert.equal(changed.expires_at,h.expires_at);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,17);
+ assert.throws(()=>holds.reserve(c,[{id:'product',quantity:21}],shop.cart),/الكمية/);assert.equal(holds.active(c.account_id).items,changed.items);assert.equal(holds.active(c.account_id).expires_at,h.expires_at);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,17);
+ holds.reserve(c,body().items,shop.cart);const o=await shop.create(c,body(),crypto.randomUUID());assert.equal(data.order(o.id).release_after,h.expires_at);assert.equal(holds.active(c.account_id).order_id,o.id);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,18);
+ await assert.rejects(shop.create(c,body(),crypto.randomUUID()),/طلب دفع/);assert.equal(db.prepare("SELECT count(*) n FROM shop_orders WHERE account_id=?").get(c.account_id).n,1);
+ assert.equal(await shop.releaseExpired(o.id,true),true);assert.equal(await shop.releaseExpired(o.id,true),false);assert.equal(holds.active(c.account_id),undefined);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,20);
+});
+test('100 simultaneous verified buyers cannot reserve more than ten units; expiry restores them exactly once',async()=>{
+ const holds=require('../server/shop-holds');db.prepare("INSERT INTO shop_products(id,name,price,weight,stock,active) VALUES('race','منتج اختبار التزامن',9900,500,10,1)").run();
+ const clients=Array.from({length:100},()=>customer());const cookies=clients.map(c=>{const tok=crypto.randomBytes(32).toString('hex');db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(crypto.createHash('sha256').update(tok).digest('hex'),c.account_id,Date.now(),Date.now(),Date.now()+600000);return 'shipping-customer='+tok;});
+ const responses=await Promise.all(cookies.map((auth,i)=>request('/api/shop/hold',{items:[{id:'race',quantity:1}]},auth,{'X-Forwarded-For':'198.51.100.'+(i+1)})));
+ assert.equal(responses.filter(r=>r.status===200).length,10);assert.equal(responses.filter(r=>r.status===409).length,90);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='race'").get().stock,0);assert.equal(holds.reserved('race'),10);
+ const publicCatalog=await(await request('/api/shop/catalog',undefined,'')).json();assert.equal(publicCatalog.enabled,true);const catalog=publicCatalog.products.find(p=>p.id==='race');assert.equal(catalog.availability,'temporarily_unavailable');assert.equal(catalog.stock,undefined);assert.equal(catalog.reserved,undefined);
+ db.prepare("UPDATE shop_holds SET expires_at=? WHERE order_id IS NULL AND items LIKE '%\"race\"%'").run(Date.now()-1);holds.expireDrafts();holds.expireDrafts();assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='race'").get().stock,10);assert.equal(holds.reserved('race'),0);
+ assert.equal((await request('/api/shop/hold',{items:[{id:'race',quantity:1}]},'')).status,401);
+});
+test('hold duration setting affects new holds only; expired draft and cross-account reload never renew it',async()=>{
+ const holds=require('../server/shop-holds'),prior=data.settings(),c=customer();try{
+ setSetting('shop_settings',JSON.stringify({...prior,holdMinutes:2}));const h=holds.reserve(c,[{id:'race',quantity:1}],shop.cart);assert.ok(h.expires_at<=Date.now()+120000);
+ setSetting('shop_settings',JSON.stringify({...prior,holdMinutes:9}));assert.equal(holds.reserve(c,[{id:'race',quantity:1}],shop.cart).expires_at,h.expires_at);
+ const tok=crypto.randomBytes(32).toString('hex');db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(crypto.createHash('sha256').update(tok).digest('hex'),c.account_id,Date.now(),Date.now(),Date.now()+600000);const auth='shipping-customer='+tok;
+ const own=await(await request('/api/shop/hold',undefined,auth)).json();assert.equal(own.hold.expiresAt,h.expires_at);assert.notEqual((await(await request('/api/shop/hold')).json()).hold?.id,h.id);
+ db.prepare('UPDATE shop_holds SET expires_at=? WHERE id=?').run(Date.now()-1,h.id);const expired=await(await request('/api/shop/hold',undefined,auth)).json();assert.equal(expired.hold,null);const later=holds.reserve(c,[{id:'race',quantity:1}],shop.cart);assert.notEqual(later.id,h.id);assert.ok(later.expires_at>Date.now()+539000);
+ assert.equal((await request('/api/admin/shop/settings',{...prior,holdMinutes:0},adminCookie)).status,400);assert.equal((await request('/api/admin/shop/settings',{...prior,holdMinutes:31},adminCookie)).status,400);
+ }finally{setSetting('shop_settings',JSON.stringify(prior));}
+});
+test('deadline does not release stock until an unused intent is canceled and confirmed; consumed or unreachable intents retain units',async()=>{
+ const holds=require('../server/shop-holds');
+ const o=await createFor(body(),crypto.randomUUID());await life.startIntentPayment(o.id,'1');db.prepare('UPDATE shop_orders SET release_after=? WHERE order_id=?').run(Date.now()-1,o.id);db.prepare('UPDATE shop_holds SET expires_at=? WHERE order_id=?').run(Date.now()-1,o.id);
+ const before=db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock;assert.equal(await shop.releaseExpired(o.id),true);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,before+2);assert.equal(holds.active(data.order(o.id).account_id),undefined);
+ const uncertain=await createFor(body(),crypto.randomUUID()),intent=await life.startIntentPayment(uncertain.id,'1');db.prepare('UPDATE shop_orders SET release_after=? WHERE order_id=?').run(Date.now()-1,uncertain.id);db.prepare('UPDATE shop_holds SET expires_at=? WHERE order_id=?').run(Date.now()-1,uncertain.id);const original=gw.cancelMoyasarIntent;
+ try{gw.cancelMoyasarIntent=async id=>{intents.get(id).status='fulfilled';};assert.equal(await shop.releaseExpired(uncertain.id),false);}finally{gw.cancelMoyasarIntent=original;}
+ assert.equal(data.order(uncertain.id).inventory_state,'reserved');assert.ok(holds.active(data.order(uncertain.id).account_id));
+ const attempt=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(uncertain.id),payment={id:'late-'+crypto.randomUUID(),amount:3699,currency:'SAR',status:'paid',refunded:0,metadata:{order_id:uncertain.id,attempt_id:attempt.attempt_id},source:{company:'mada'}};paymentMap.set(payment.id,payment);await life.attachPayment(uncertain.id,payment.id);assert.equal(data.order(uncertain.id).inventory_state,'sold');assert.equal(holds.active(data.order(uncertain.id).account_id),undefined);assert.equal(await shop.releaseExpired(uncertain.id),false);
+ const offline=await createFor(body(),crypto.randomUUID());await life.startIntentPayment(offline.id,'1');const get=gw.getMoyasarIntent;try{gw.getMoyasarIntent=async()=>{throw Error('fixture unavailable');};await assert.rejects(shop.releaseExpired(offline.id,true));assert.equal(data.order(offline.id).inventory_state,'reserved');}finally{gw.getMoyasarIntent=get;}
 });
