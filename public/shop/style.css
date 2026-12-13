@@ -40,7 +40,7 @@ h3{font-size:20px;line-height:1.5;font-weight:600}
 #productsTitle{font-size:18px;color:var(--muted);margin-bottom:14px}
 .products{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
 .product{background:var(--white);border:1px solid var(--line);border-radius:22px;padding:20px;min-width:0;overflow:hidden}
-.product-image{width:100%;aspect-ratio:1;object-fit:contain;border-radius:12px;background:var(--photo)}
+.product-image{display:block;width:100%;height:auto;aspect-ratio:auto;object-fit:contain;border-radius:12px;background:transparent}
 .product-placeholder{display:grid;place-items:center;background:var(--photo);color:var(--muted);font-size:48px;width:100%;aspect-ratio:1;border-radius:12px}
 .product h3{margin:16px 0 8px;overflow-wrap:anywhere}
 .product p{margin:4px 0;font-size:14px;color:var(--muted)}
