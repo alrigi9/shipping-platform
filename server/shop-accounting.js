@@ -18,12 +18,14 @@ function round(n,d){n=BigInt(n);d=BigInt(d);const sign=n<0n?-1n:1n;n=n<0n?-n:n;c
 function add(a,b){const n=Number(BigInt(a)+BigInt(b));if(!Number.isSafeInteger(n))fail('إجمالي التقرير كبير جدًا؛ اختر فترة أقصر.');return n;}
 function sar(v){if(v==null||v==='')return null;const s=String(v);if(!/^\d+(\.\d{1,4})?$/.test(s))return null;const [a,b='']=s.split('.');const n=BigInt(a)*10000n+BigInt(b.padEnd(4,'0'));return round(n,100);}
 function history(scope,target,actor,details){db.prepare('INSERT INTO shop_cost_history(scope,target,actor,details) VALUES(?,?,?,?)').run(scope,target,actor,JSON.stringify(details));}
-function settings(){return {version:0,vatRateBps:null,orderPackaging4:null,otherPerOrder4:null,feeTaxBps:null,feeTaxIncluded:true,fees:{mada:null,visa:null,mastercard:null},...parse(getSetting('shop_accounting'),{})};}
+function settings(){return {budget:null,version:0,vatRateBps:null,orderPackaging4:null,otherPerOrder4:null,feeTaxBps:null,feeTaxIncluded:true,fees:{mada:null,visa:null,mastercard:null},...parse(getSetting('shop_accounting'),{})};}
 function saveSettings(body,actor='admin'){
  return db.transaction(()=>{
   const old=settings();if(body.version!==old.version)fail('تغيرت إعدادات التكاليف؛ حدّث الصفحة.',409);
   const fees={};for(const n of ['mada','visa','mastercard']){const f=body.fees?.[n];fees[n]=f==null?null:{percentBps:integer(f.percentBps,10000),fixedHalalas:integer(f.fixedHalalas,100000)};}
-  const s={version:old.version+1,vatRateBps:nullable(body.vatRateBps,10000),orderPackaging4:nullable(body.orderPackaging4),otherPerOrder4:nullable(body.otherPerOrder4),feeTaxIncluded:body.feeTaxIncluded===true,feeTaxBps:nullable(body.feeTaxBps,10000),fees};
+  const inputBudget=body.budget===undefined?old.budget:body.budget;
+  const budget=inputBudget==null?null:{shippingHalalas:integer(inputBudget.shippingHalalas,10000000),firstFeeHalalas:integer(inputBudget.firstFeeHalalas,100000),additionalFeeHalalas:integer(inputBudget.additionalFeeHalalas,100000)};
+  const s={budget,version:old.version+1,vatRateBps:nullable(body.vatRateBps,10000),orderPackaging4:nullable(body.orderPackaging4),otherPerOrder4:nullable(body.otherPerOrder4),feeTaxIncluded:body.feeTaxIncluded===true,feeTaxBps:nullable(body.feeTaxBps,10000),fees};
   if(!s.feeTaxIncluded&&Object.values(fees).some(Boolean)&&s.feeTaxBps==null)fail('حدد ضريبة رسوم البوابة أو اختر أن الرسوم شاملة الضريبة.');
   setSetting('shop_accounting',JSON.stringify(s));history('settings','shop',actor,s);return s;
  }).immediate();
@@ -44,6 +46,19 @@ function capture(orderId,lines,quote){
  const s=settings();const details={schema:1,settings:s,pricing:{taxIncluded:require('./shop-data').settings().taxIncluded,vatRateBps:s.vatRateBps},shippingQuoted:sar(quote.basePriceSar),lines:lines.map(i=>({...i,cost:product(i.id)}))};
  db.prepare('INSERT INTO shop_cost_snapshots(order_id,details) VALUES(?,?)').run(orderId,JSON.stringify(details));
 }
+// Planning model only: never changes provider fees, invoices or reconciliations.
+function budgetEstimate(s,lines,total){
+ if(!s.budget||!lines.length)return null;
+ let bundles=0,productCost=0;
+ for(const line of lines){
+  const q=integer(line.quantity,1000000);if(!q||!line.cost?.components?.length)return null;bundles=add(bundles,q);
+  for(const c of line.cost.components){if(c.unitCost4==null)return null;productCost=add(productCost,round(BigInt(c.unitCost4)*BigInt(c.units)*BigInt(q),100));}
+ }
+ const shippingCost=s.budget.shippingHalalas,paymentFee=add(s.budget.firstFeeHalalas,round(BigInt(bundles-1)*BigInt(s.budget.additionalFeeHalalas),1));
+ const totalCosts=add(add(productCost,shippingCost),paymentFee),profitBeforeVat=integer(total)-totalCosts;
+ return {bundles,productCost,shippingCost,paymentFee,totalCosts,profitBeforeVat};
+}
+function budgetPreviews(){const s=settings();return db.prepare('SELECT id,name,price FROM shop_products WHERE active=1').all().map(p=>({id:p.id,name:p.name,examples:[1,2,3].map(quantity=>budgetEstimate(s,[{quantity,cost:product(p.id)}],p.price*quantity))}));}
 function customerTotals(id){const o=db.prepare('SELECT subtotal,shipping FROM shop_orders WHERE order_id=?').get(id),snapshot=parse(db.prepare('SELECT details FROM shop_cost_snapshots WHERE order_id=?').get(id)?.details);return o&&snapshot?.pricing?.taxIncluded===true?require('../public/shop/pricing').breakdown(o.subtotal,o.shipping,snapshot.pricing.vatRateBps):null;}
 function reconciliation(id){const r=db.prepare('SELECT * FROM shop_cost_reconciliations WHERE order_id=?').get(id);return r?{...parse(r.details),version:r.version,updatedAt:r.updated_at}:{version:0};}
 function sources(id){
@@ -113,20 +128,21 @@ function calculate(id){
  const profit=paid&&missing.length===0&&warnings.length===0?netRevenue-totalCosts+inputVat:null;
  const confirmed=profit!=null&&actual.shippingCost!=null&&actual.paymentFee!=null&&actual.inputVat!=null&&saved.signature===signature;
  const nonSaleRecordedCosts=paid?0:['productCost','packagingCost','otherCost','shippingCost'].reduce((n,k)=>n+(actual[k]??0),0)+(paymentFee??0)-inputVat;
- return {nonSaleRecordedCosts,orderId:id,createdAt:o.created_at,paid,bundles:lines.reduce((n,i)=>n+i.quantity,0),unitCount:unitsKnown?unitCount:null,breakdown,orderTotal:o.total,grossCollected,refunds,netCollected,netSales,excessCollected,...values,inputVat,netRevenue,totalCosts,profit,marginBps:profit==null||netRevenue<=0?null:round(BigInt(profit)*10000n,netRevenue),originalOutputVat,vatRateBps:s.vatRateBps??null,shippingSource:actual.shippingCost!=null?'reconciled':costFromShipping!=null?'provider_at_issue':'quote',feeSource:actual.paymentFee!=null?'reconciled':paymentFee==null?'unknown':feeSource,status:!paid?'unpaid':missing.length?'incomplete':warnings.length?'review':confirmed?'confirmed':'estimated',missing,warnings,signature,reconciliation:saved};
+ const budget=budgetEstimate(s,lines,o.total),budgetEligible=!!budget&&paid&&refunds===0&&excessCollected===0&&netSales===o.total&&settled.length===1&&!warnings.length;
+ return {budget,budgetEligible,nonSaleRecordedCosts,orderId:id,createdAt:o.created_at,paid,bundles:lines.reduce((n,i)=>n+i.quantity,0),unitCount:unitsKnown?unitCount:null,breakdown,orderTotal:o.total,grossCollected,refunds,netCollected,netSales,excessCollected,...values,inputVat,netRevenue,totalCosts,profit,marginBps:profit==null||netRevenue<=0?null:round(BigInt(profit)*10000n,netRevenue),originalOutputVat,vatRateBps:s.vatRateBps??null,shippingSource:actual.shippingCost!=null?'reconciled':costFromShipping!=null?'provider_at_issue':'quote',feeSource:actual.paymentFee!=null?'reconciled':paymentFee==null?'unknown':feeSource,status:!paid?'unpaid':missing.length?'incomplete':warnings.length?'review':confirmed?'confirmed':'estimated',missing,warnings,signature,reconciliation:saved};
 }
 function report(query={}, {allRows=false}={}){
  const page=query.page==null?1:integer(Number(query.page),100000);if(page<1)fail('رقم الصفحة غير صالح.');const pageSize=20;
  const filter=range(query),ids=db.prepare('SELECT order_id FROM shop_orders WHERE created_at>=? AND created_at<? ORDER BY created_at DESC,order_id DESC LIMIT 10001').all(filter.start,filter.end);if(ids.length>10000)fail('اختر فترة أقصر؛ الحد 10000 طلب.');
  const rows=ids.map(r=>calculate(r.order_id));
- const totals={nonSaleRecordedCosts:0,orders:rows.length,paidOrders:0,unpaidOrders:0,bundles:0,units:0,unitsUnknown:0,grossCollected:0,refunds:0,netSales:0,excessCollected:0,confirmedProfit:0,estimatedProfit:0,confirmedOrders:0,estimatedOrders:0,incompleteOrders:0,reviewOrders:0};
- for(const r of rows){if(!r.paid){totals.unpaidOrders++;totals.nonSaleRecordedCosts=add(totals.nonSaleRecordedCosts,r.nonSaleRecordedCosts);continue;}totals.paidOrders++;totals.bundles+=r.bundles;if(r.unitCount==null)totals.unitsUnknown++;else totals.units+=r.unitCount;for(const k of ['grossCollected','refunds','netSales','excessCollected'])totals[k]=add(totals[k],r[k]);totals[r.status+'Orders']++;if(r.status==='confirmed')totals.confirmedProfit=add(totals.confirmedProfit,r.profit);if(r.status==='estimated')totals.estimatedProfit=add(totals.estimatedProfit,r.profit);}
+ const totals={budgetProfit:0,budgetOrders:0,nonSaleRecordedCosts:0,orders:rows.length,paidOrders:0,unpaidOrders:0,bundles:0,units:0,unitsUnknown:0,grossCollected:0,refunds:0,netSales:0,excessCollected:0,confirmedProfit:0,estimatedProfit:0,confirmedOrders:0,estimatedOrders:0,incompleteOrders:0,reviewOrders:0};
+ for(const r of rows){if(!r.paid){totals.unpaidOrders++;totals.nonSaleRecordedCosts=add(totals.nonSaleRecordedCosts,r.nonSaleRecordedCosts);continue;}totals.paidOrders++;if(r.budgetEligible){totals.budgetProfit=add(totals.budgetProfit,r.budget.profitBeforeVat);totals.budgetOrders++;}totals.bundles+=r.bundles;if(r.unitCount==null)totals.unitsUnknown++;else totals.units+=r.unitCount;for(const k of ['grossCollected','refunds','netSales','excessCollected'])totals[k]=add(totals[k],r[k]);totals[r.status+'Orders']++;if(r.status==='confirmed')totals.confirmedProfit=add(totals.confirmedProfit,r.profit);if(r.status==='estimated')totals.estimatedProfit=add(totals.estimatedProfit,r.profit);}
  const costTotals={};for(const key of ['productCost','packagingCost','otherCost','shippingCost','paymentFee','outputVat','inputVat','netRevenue','totalCosts']){const paidRows=rows.filter(r=>r.paid);costTotals[key]={amount:paidRows.reduce((n,r)=>add(n,r[key]??0),0),missing:paidRows.filter(r=>r[key]==null).length};}
  return {ok:true,filter,timezone:'Asia/Riyadh',basis:'order_created_at_current_refunds',totals,costTotals,total:rows.length,page,pageSize,rows:allRows?rows:rows.slice((page-1)*pageSize,page*pageSize)};
 }
-function csv(query){const r=report(query,{allRows:true}),cell=v=>'"'+String(v??'').replace(/^[=+@\-]/,"'$&").replace(/"/g,'""')+'"',money=v=>v==null?'':(v/100).toFixed(2);const titles=['الطلب','تاريخ الإنشاء UTC','حالة الحساب','عدد الباكجات','عدد القطع','المحصّل','المسترد','صافي المبيعات شامل الضريبة','ضريبة المبيعات','صافي الإيراد','المنتجات','التغليف','الشحن','رسوم الدفع','أخرى','ضريبة المدخلات','الربح','نواقص وملاحظات'];return '\uFEFF'+[titles,...r.rows.map(o=>[o.orderId,o.createdAt,o.status,o.bundles,o.unitCount,...['grossCollected','refunds','netSales','outputVat','netRevenue','productCost','packagingCost','shippingCost','paymentFee','otherCost','inputVat','profit'].map(k=>money(o[k])),[...o.missing,...o.warnings].join('؛ ')])].map(row=>row.map(cell).join(',')).join('\r\n');}
+function csv(query){const r=report(query,{allRows:true}),cell=v=>'"'+String(v??'').replace(/^[=+@\-]/,"'$&").replace(/"/g,'""')+'"',money=v=>v==null?'':(v/100).toFixed(2);const titles=['الطلب','تاريخ الإنشاء UTC','حالة الحساب','عدد الباكجات','عدد القطع','المحصّل','المسترد','صافي المبيعات شامل الضريبة','ضريبة المبيعات','صافي الإيراد','المنتجات','التغليف','الشحن','رسوم الدفع','أخرى','ضريبة المدخلات','الربح','التكلفة التقديرية المعتمدة','الربح التقديري قبل تسوية الضريبة','نواقص وملاحظات'];return '\uFEFF'+[titles,...r.rows.map(o=>[o.orderId,o.createdAt,o.status,o.bundles,o.unitCount,...['grossCollected','refunds','netSales','outputVat','netRevenue','productCost','packagingCost','shippingCost','paymentFee','otherCost','inputVat','profit'].map(k=>money(o[k])),money(o.budget?.totalCosts),money(o.budgetEligible?o.budget.profitBeforeVat:null),[...o.missing,...o.warnings].join('؛ ')])].map(row=>row.map(cell).join(',')).join('\r\n');}
 function routes(app){
- app.get('/api/admin/shop/accounting',(req,res)=>res.json({ok:true,settings:settings(),products:db.prepare('SELECT id,name FROM shop_products').all().map(p=>({...p,cost:product(p.id)}))}));
+ app.get('/api/admin/shop/accounting',(req,res)=>res.json({ok:true,settings:settings(),budgetPreviews:budgetPreviews(),products:db.prepare('SELECT id,name FROM shop_products').all().map(p=>({...p,cost:product(p.id)}))}));
  app.post('/api/admin/shop/accounting/settings',(req,res)=>res.json({ok:true,settings:saveSettings(req.body,req.adminActor||'admin')}));
  app.post('/api/admin/shop/accounting/products/:id',(req,res)=>res.json({ok:true,cost:saveProduct(req.params.id,req.body,req.adminActor||'admin')}));
  app.get('/api/admin/shop/accounting/report',(req,res)=>res.json(report(req.query)));
@@ -134,4 +150,4 @@ function routes(app){
  app.get('/api/admin/shop/accounting/orders/:id',(req,res)=>res.json({ok:true,accounting:calculate(req.params.id),history:db.prepare("SELECT actor,details,created_at FROM shop_cost_history WHERE scope='order' AND target=? ORDER BY id DESC LIMIT 30").all(req.params.id).map(r=>({...r,details:parse(r.details)}))}));
  app.post('/api/admin/shop/accounting/orders/:id',(req,res)=>res.json({ok:true,accounting:reconcile(req.params.id,req.body,req.adminActor||'admin')}));
 }
-module.exports={customerTotals,settings,saveSettings,product,saveProduct,capture,calculate,reconcile,report,csv,routes,round,sar};
+module.exports={budgetEstimate,budgetPreviews,customerTotals,settings,saveSettings,product,saveProduct,capture,calculate,reconcile,report,csv,routes,round,sar};
