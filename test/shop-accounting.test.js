@@ -21,3 +21,27 @@ test('optimistic versions and source signature prevent overwriting newer costs/r
 test('reports separate confirmed, estimated and missing profits and exclude unpaid reservations',()=>{config();product();const unpaid=order({paid:false}),id=order();settle(id);const r=cost.report({period:'custom',from:'2026-12-13',to:'2026-12-13'});assert.ok(r.totals.confirmedOrders>0);assert.ok(r.totals.estimatedOrders>0);assert.equal(r.rows.find(o=>o.orderId===unpaid).profit,null);assert.equal(r.totals.confirmedProfit,r.rows.filter(o=>o.status==='confirmed').reduce((n,o)=>n+o.profit,0));assert.equal(r.totals.estimatedProfit,r.rows.filter(o=>o.status==='estimated').reduce((n,o)=>n+o.profit,0));assert.equal(cost.report({period:'custom',from:'2026-12-14',to:'2026-12-14'}).totals.orders,0);assert.match(cost.csv({period:'all'}),/تكلفة|المنتجات/);assert.throws(()=>cost.report({period:'custom',from:'2026-02-30',to:'2026-12-01'}));});
 test('component quantities remain visible when purchase prices are missing; non-sale fees stay separate',()=>{config();cost.saveProduct('bundle',{version:cost.product('bundle').version,components:[{name:'عبوة',units:3,unitCost4:null}],packaging4:0});const id=order({paid:false});assert.equal(cost.calculate(id).unitCount,6);assert.equal(cost.calculate(id).productCost,null);db.prepare("INSERT INTO payment_transactions(id,invoice_id,order_id,status,amount,currency,refunded,fee,network) VALUES(?,?,?,'failed',19800,'SAR',0,25,'mada')").run('failed-'+id,'failed-inv-'+id,id);const r=cost.calculate(id);assert.equal(r.paid,false);assert.equal(r.nonSaleRecordedCosts,25);assert.equal(r.profit,null);assert.ok(cost.report().totals.nonSaleRecordedCosts>=25);});
 test('input VAT cannot create profit from costs larger than recorded invoices; stale refunds are rejected',()=>{config();product();const id=order();assert.throws(()=>settle(id,{productCost:0,packagingCost:0,otherCost:0,shippingCost:0,paymentFee:0,inputVat:1}),/ضريبة المدخلات/);assert.throws(()=>settle(id,{shippingCost:1200,paymentFee:298,inputVat:50000}),/ضريبة المدخلات/);assert.equal(cost.calculate(id).reconciliation.version,0);});
+test('approved bundle budget: 42, 105.50 and 169 SAR without replacing provider or settled costs',()=>{
+ config();product();cost.saveProduct('bundle',{version:cost.product('bundle').version,components:['نعناع','خوخ','بطيخ'].map(name=>({name,units:1,unitCost4:110000})),packaging4:null});
+ cost.saveSettings({...cost.settings(),budget:{shippingHalalas:2050,firstFeeHalalas:350,additionalFeeHalalas:250}});
+ for(const [quantity,fee,total,profit]of [[1,350,5700,4200],[2,600,9250,10550],[3,850,12800,16900]]){
+  const id=order({quantity,fee:299,shipping:1800}),r=cost.calculate(id);assert.deepEqual(r.budget,{bundles:quantity,productCost:3300*quantity,shippingCost:2050,paymentFee:fee,totalCosts:total,profitBeforeVat:profit});assert.equal(r.budgetEligible,true);assert.equal(r.paymentFee,299);assert.equal(r.shippingCost,1800);assert.equal(r.profit,null); // Packaging still unspecified in actual accounting.
+  settle(id,{shippingCost:2200,paymentFee:325,inputVat:0});assert.equal(cost.calculate(id).budget.profitBeforeVat,profit);
+ }
+ const before=order({quantity:1}),saved=cost.calculate(before).budget;
+ cost.saveSettings({...cost.settings(),budget:{shippingHalalas:2100,firstFeeHalalas:400,additionalFeeHalalas:300}});assert.deepEqual(cost.calculate(before).budget,saved);assert.equal(cost.calculate(order({quantity:1})).budget.profitBeforeVat,4100);
+ const q=cost.settings();cost.saveSettings({version:q.version,vatRateBps:1500,fees:{}});assert.deepEqual(cost.settings().budget,q.budget); // Older admin clients preserve the new policy.
+ assert.throws(()=>cost.saveSettings({...cost.settings(),budget:{shippingHalalas:-1,firstFeeHalalas:350,additionalFeeHalalas:250}}));
+ assert.throws(()=>cost.saveSettings({...cost.settings(),budget:{shippingHalalas:2050,firstFeeHalalas:null,additionalFeeHalalas:250}}));
+ assert.equal(cost.budgetEstimate(cost.settings(),[{quantity:1,cost:{components:[{units:3,unitCost4:null}]}}],9900),null);
+ assert.equal(cost.budgetEstimate({...cost.settings(),budget:{shippingHalalas:0,firstFeeHalalas:0,additionalFeeHalalas:0}},[{quantity:1,cost:{components:[{units:3,unitCost4:0}]}}],9900).profitBeforeVat,9900);
+});
+test('approved budget excludes unpaid, refunded, duplicate collections and legacy snapshots from aggregate/export',()=>{
+ config();product();cost.saveSettings({...cost.settings(),budget:{shippingHalalas:2050,firstFeeHalalas:350,additionalFeeHalalas:250}});
+ const unpaid=order({paid:false}),refunded=order(),duplicate=order(),legacy=order({snapshot:false});
+ db.prepare('UPDATE payment_transactions SET refunded=9900 WHERE order_id=?').run(refunded);payment(duplicate,298,'extra');
+ for(const id of [unpaid,refunded,duplicate,legacy])assert.equal(cost.calculate(id).budgetEligible,false);
+ const r=cost.report({}, {allRows:true});assert.equal(r.totals.budgetProfit,r.rows.filter(o=>o.budgetEligible).reduce((n,o)=>n+o.budget.profitBeforeVat,0));assert.equal(r.totals.budgetOrders,r.rows.filter(o=>o.budgetEligible).length);
+ assert.match(cost.csv(),/الربح التقديري قبل تسوية الضريبة/);assert.equal(cost.calculate(legacy).budget,null);
+ cost.saveSettings({...cost.settings(),budget:null});assert.equal(cost.calculate(order()).budget,null);
+});
