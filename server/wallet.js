@@ -13,7 +13,15 @@ function cents(value,{balance=false}={}) {
   const n=balance?Math.floor(Number(value)*100+1e-8):Math.ceil(Number(value)*100-1e-8);
   if(!Number.isSafeInteger(n)||Math.abs(n)>1e12||(!balance&&n<0))throw blocked();return n;
 }
+let queue=Promise.resolve(),queued=0;
 async function locked(fn) {
+  if(context.getStore()){assertLock();return fn();}
+  if(queued>=300)throw blocked('الخدمة تعالج طلبات أخرى الآن؛ أعد المحاولة بعد قليل.');
+  const previous=queue,started=Date.now();let done;queue=new Promise(resolve=>{done=resolve;});queued++;
+  await previous;
+  try{if(Date.now()-started>60000)throw blocked('الخدمة مشغولة؛ أعد المحاولة بعد قليل.');return await providerLocked(fn);}finally{queued--;done();}
+}
+async function providerLocked(fn) {
   if(context.getStore()){assertLock();return fn();}
   const token=crypto.randomUUID(),deadline=Date.now()+5000;
   while(true){
@@ -46,7 +54,9 @@ function view(snapshot){
   return {issuedCostSar:issued.cost??(issued.missing?null:0),issuedCostMissing:Number(issued.missing||0),balanceSar:snapshot.balance/100,reservedSar:held/100,pendingDebitSar:pending/100,availableSar:Math.max(0,snapshot.balance-held)/100,minimumSar:MINIMUM/100,newOrdersAllowed:snapshot.balance-held>=MINIMUM,heldOrders:snapshot.holds.length,checkedAt:snapshot.checkedAt};
 }
 async function status(){return locked(async()=>view(await read()));}
-async function assertNewOrder(){return locked(async()=>{const s=await read();if(s.balance-reserved(s)<MINIMUM)throw blocked();return view(s);});}
+// Share overlapping preflight checks only. Every actual reserve/issue still reads fresh under the lock.
+let preflight=null;
+async function assertNewOrder(){if(preflight)return preflight;const pending=locked(async()=>{const s=await read();if(s.balance-reserved(s)<MINIMUM)throw blocked();return view(s);});preflight=pending;try{return await pending;}finally{if(preflight===pending)preflight=null;}}
 async function available(orderId){return locked(async()=>{const s=await read();return Math.max(0,s.balance-reserved(s,orderId));});}
 async function reserve(orderId,cost){return locked(async()=>{
   const amount=cents(cost),s=await read(),existing=s.holds.find(h=>h.order_id===orderId);

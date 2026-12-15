@@ -18,15 +18,29 @@ function rateLimited(scope,header) {
   db.prepare('INSERT INTO torod_request_limits VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET until_ms=MAX(until_ms,excluded.until_ms)').run(scope,until);
   return cooldownError(until);
 }
+// Bound outbound sockets during checkout bursts; never retry a mutating request.
+let activeRequests=0;const waiting=[];
+async function run(scope,request){
+ if(activeRequests>=4){if(waiting.length>=300)throw Object.assign(Error('خدمة الشحن مشغولة؛ أعد المحاولة بعد قليل.'),{status:503,definitiveRejection:true});await new Promise(resolve=>waiting.push(resolve));}else activeRequests++;
+ try{assertReady(scope);return await request();}finally{const next=waiting.shift();if(next)next();else activeRequests--;}
+}
 // Only idempotent order-list reads are shared. Never cache a write or a failed request.
 const pages=new Map();
 function clearOrderPages(){pages.clear();}
-async function orderPage(key,load) {
+async function orderPage(key,load,ttl=15000) {
   const existing=pages.get(key);
   if(existing&&(existing.pending||existing.expires>Date.now()))return existing.promise;
   if(pages.size>=100)for(const [k,v] of pages)if(!v.pending&&v.expires<=Date.now())pages.delete(k);
   const entry={pending:true,expires:0};
-  entry.promise=Promise.resolve().then(load).then(value=>{entry.pending=false;entry.expires=Date.now()+15000;return value;},error=>{if(pages.get(key)===entry)pages.delete(key);throw error;});
+  entry.promise=Promise.resolve().then(load).then(value=>{entry.pending=false;entry.expires=Date.now()+ttl;return value;},error=>{if(pages.get(key)===entry)pages.delete(key);throw error;});
   pages.set(key,entry);return entry.promise;
 }
-module.exports={assertReady,rateLimited,orderPage,clearOrderPages};
+// Coalesce identical read-only quote requests; never share creation, payment or shipping writes.
+const quoteReads=new Map();
+async function quoteRead(key,load){
+ const cached=quoteReads.get(key);if(cached&&(cached.pending||cached.expires>Date.now()))return cached.promise;
+ for(const [k,v]of quoteReads)if(!v.pending&&v.expires<=Date.now())quoteReads.delete(k);
+ if(quoteReads.size>=300)return load();
+ const entry={pending:true,expires:0};entry.promise=Promise.resolve().then(load).then(value=>{entry.pending=false;entry.expires=Date.now()+15000;return value;},error=>{if(quoteReads.get(key)===entry)quoteReads.delete(key);throw error;});quoteReads.set(key,entry);return entry.promise;
+}
+module.exports={run,quoteRead,assertReady,rateLimited,orderPage,clearOrderPages};

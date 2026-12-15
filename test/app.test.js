@@ -824,7 +824,7 @@ test('complete lifecycle reconciles failed, repeated, late, paid, shipped, cance
       if(u.pathname.endsWith('/create/address'))return json({data:{warehouse:b.warehouse},status:true});
       if(u.pathname.endsWith('/order/create')){created++;const order={order_id:'life-provider-'+created,reference_id:b.reference_id,status:'Created',tracking_id:null,aws_label:null};providerOrders.set(order.order_id,order);if(mode==='order-timeout')throw new Error('fixture order timeout after acceptance');return json({data:order});}
       if(u.pathname.endsWith('/courier/partners'))return json({data:[{id:7,name:'SMSA',rate}]});
-      if(u.pathname.endsWith('/order/list')){const values=[...providerOrders.values()];const start=(Number(u.searchParams.get('page')||1)-1)*10;return json({data:values.slice(start,start+10)});}
+      if(u.pathname.endsWith('/order/list')||u.pathname.endsWith('/shipments/list')){const values=[...providerOrders.values()].filter(o=>!u.pathname.endsWith('/shipments/list')||o.tracking_id);const start=(Number(u.searchParams.get('page')||1)-1)*10;return json({data:values.slice(start,start+10)});}
       if(u.pathname.endsWith('/order/ship/process')){
         shipCount++;if(mode==='ship-rejected')return json({message:'fixture validation failure'},422);
         if(mode==='ship-406')return json({message:'Unable to create shipment now. Please review shipment information or contact support.'},406);

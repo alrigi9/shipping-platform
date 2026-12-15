@@ -43,7 +43,8 @@ function formData(fields) {
   return fd;
 }
 
-async function torodRaw(method, endpoint, { fields, token } = {}) {
+async function torodRaw(method,endpoint,options={}){return requests.run(requestScope(),()=>performTorodRequest(method,endpoint,options));}
+async function performTorodRequest(method, endpoint, { fields, token } = {}) {
   const scope=requestScope();requests.assertReady(scope);
   const url = BASE + endpoint.replace(/^\//, '');
   const headers = { Accept: 'application/json' };
@@ -75,7 +76,12 @@ async function torodRaw(method, endpoint, { fields, token } = {}) {
 }
 
 /** Fetch (and cache) a Bearer token. Throws with Torod's own message on failure. */
-async function getToken(force = false) {
+let tokenRequest=null;
+async function getToken(force=false){
+ const scope=requestScope();if(tokenRequest?.scope===scope)return tokenRequest.promise;
+ const entry={scope,promise:loadToken(force)};tokenRequest=entry;try{return await entry.promise;}finally{if(tokenRequest===entry)tokenRequest=null;}
+}
+async function loadToken(force = false) {
   const { row, clientId, clientSecret } = getConfig();
   if (!clientId || !clientSecret) {
     throw new Error('مفاتيح طرود غير مضبوطة — أدخل Client ID و Client Secret من الأدمن (#/admin).');
@@ -584,10 +590,9 @@ async function allCouriers() {
   return json.data.map(c => ({ id: c.id, partnerId: c.id, name: c.title_arabic || c.name || c.title || String(c.id) }));
 }
 async function quoteWithoutOrder(input) {
-  const list = await courierResponse('courier/partners/list', {
-    warehouse: input.warehouse, customer_city_id: await providerCityId(input.cityId), weight: input.weight,
-    order_total: input.orderTotal, no_of_box: input.boxes, payment: 'Prepaid', type: 'normal', filter_by: 'cheapest', is_insurance: 0,
-  });
+  const fields={warehouse:input.warehouse,customer_city_id:await providerCityId(input.cityId),weight:input.weight,order_total:input.orderTotal,no_of_box:input.boxes,payment:'Prepaid',type:'normal',filter_by:'cheapest',is_insurance:0};
+  const scope=requestScope();requests.assertReady(scope);
+  const list=await requests.quoteRead(scope+':'+JSON.stringify(fields),()=>courierResponse('courier/partners/list',fields));
   return list.map(mapCourier);
 }
 
@@ -624,8 +629,22 @@ async function warehouseForCity(cityId) {
   return match ? { warehouse: match.warehouse, city: { id: Number(city.id), name: city.name } } : null;
 }
 
+// Issued labels are tracked through the documented shipments-only list, avoiding
+// scans through abandoned/unpaid orders. Provider tracking state outranks "Shipped".
+async function findShipment(providerId,trackingId,{shared=false}={}){
+ const seen=new Set();for(let page=1;page<=100;page++){
+  const scope=requestScope();requests.assertReady(scope);const load=()=>authed('GET','shipments/list?page='+page);
+  const json=await(shared?requests.orderPage(scope+':shipments:'+page,load,120000):load());if(!Array.isArray(json?.data))throw Error('رد متابعة الشحنات غير صالح.');
+  const found=json.data.filter(s=>String(s.tracking_id)===String(trackingId));if(found.length>1)throw Error('تكرر رقم التتبع لدى المزود؛ يلزم مراجعة.');
+  if(found.length){const row=found[0];if(providerId&&String(row.order_id)!==String(providerId))throw Error('مرجع الشحنة لا يطابق الطلب المحفوظ.');return {...row,status:row.tracking_view_status||row.status,statusArabic:String(row.tracking_view_status_ar||'').trim().slice(0,200)};}
+  let added=0;for(const row of json.data){const key=String(row.tracking_id||row.id);if(!seen.has(key)){seen.add(key);added++;}}
+  if(json.data.length<10)return null;if(!added)throw Error('تعذر متابعة الشحنات؛ أعاد المزود الصفحة نفسها.');
+ }throw Error('تعذر العثور على الشحنة ضمن صفحات المتابعة المتاحة.');
+}
+
 // A missing record is not proof that an ambiguous write failed.
-async function findOrder(providerId, reference, {shared=false}={}) {
+async function findOrder(providerId, reference, {shared=false,trackingId=null}={}) {
+  if(trackingId)return findShipment(providerId,trackingId,{shared});
   const seen=new Set();
   for(let page=1;page<=100;page++) {
     const scope=requestScope();requests.assertReady(scope);
