@@ -151,6 +151,7 @@ class Bot {
 
   async start() {
     this.running = true;
+    this.manager?.start();
     // eslint-disable-next-line no-console
     console.log('[bot] ShipChat Telegram bot started (polling).');
     // Resume any payment watch that was in flight when the process
@@ -179,13 +180,14 @@ class Bot {
 
   stop() {
     this.running = false;
+    this.manager?.stop();
     this.delivery.stop();
     for (const session of this.sessions.values()) session.stopPaymentWatch();
   }
 
   async drain(timeoutMs=125000){
     this.stop();const deadline=Date.now()+timeoutMs;
-    while(this.delivery.busy.size||this.delivery.maintenanceBusy||this.activeUpdates){if(Date.now()>=deadline)return false;await sleep(50);}
+    while(this.delivery.busy.size||this.delivery.maintenanceBusy||this.activeUpdates||this.manager?.busy){if(Date.now()>=deadline)return false;await sleep(50);}
     return true;
   }
 
@@ -215,6 +217,7 @@ class Bot {
       }
       const message = update.message;
       if (!message) return;
+      if(this.manager && await this.manager.handle(message))return;
       const chatId = message.chat.id;
       if (message.chat.type && message.chat.type !== 'private') {
         await this.send(chatId,'لخصوصية بياناتك، افتح المحادثة الخاصة مع البوت وأرسل /start.');
@@ -1048,6 +1051,8 @@ async function main() {
     paymentPollIntervalMs: config.paymentPollIntervalMs,
     paymentPollMaxAttempts: config.paymentPollMaxAttempts,
   });
+  const {Manager,serviceKey}=require('./manager');
+  bot.manager=new Manager({telegram,baseUrl:config.shipchatBaseUrl,key:serviceKey(config.telegramToken)});
   let stopping=false;
   const shutdown = async () => {
     if(stopping)return;stopping=true;
