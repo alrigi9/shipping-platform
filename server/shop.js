@@ -149,7 +149,9 @@ function adminRoutes(app,asyncH){
   else db.prepare('INSERT INTO shop_products(id,name,description,image,price,compare_at,weight,stock,active) VALUES(?,?,?,?,?,?,?,?,?)').run(id,name,description,image,price,compareAt,weight,stock,b.active?1:0);
   res.json({ok:true,productId:id,products:products().map(adminProduct),inventory:holds.metrics()});
  });
- app.get('/api/admin/shop/orders',(req,res)=>{const r=operations.list(req.query);res.json({ok:true,page:r.page,pageSize:r.pageSize,summary:r.summary,total:r.total,orders:r.ids.map(id=>view(id,true))});});
+ app.get('/api/admin/shop/alerts',(req,res)=>res.json({ok:true,...require('./shop-alerts').report(req.query.since)}));
+ app.post('/api/admin/shop/alerts/settings',(req,res)=>res.json({ok:true,settings:require('./shop-alerts').save(req.body||{})}));
+ app.get('/api/admin/shop/orders',(req,res)=>{const r=operations.list(req.query);res.json({ok:true,page:r.page,pageSize:r.pageSize,summary:r.summary,total:r.total,boxes:r.boxes,orders:r.ids.map(id=>view(id,true))});});
  app.post('/api/admin/shop/orders/bulk',asyncH(async(req,res)=>res.json({ok:true,results:await operations.bulk(req.body||{},req.adminActor||'admin')})));
  app.post('/api/admin/shop/orders/labels',asyncH(async(req,res)=>{const {pdf,versions}=await operations.print(req.body?.ids,req.adminActor||'admin',{withVersions:true});res.set({'X-Shop-Print-Versions':JSON.stringify(versions),'Content-Type':'application/pdf','Content-Disposition':'attachment; filename=shipchat-waybills.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"}).send(pdf);}));
  app.post('/api/admin/shop/orders/:id/prepare',asyncH(async(req,res)=>{await operations.issue(req.params.id,req.body?.version);res.json({ok:true,order:view(req.params.id,true)});}));

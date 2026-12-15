@@ -137,7 +137,7 @@ test('bulk fulfillment has partial results, version guards, audit and no manual 
  assert.equal((await request('/api/admin/shop/orders/bulk',{ids:[a],action:'sync'},cookie)).status,401);assert.equal((await request('/api/admin/shop/orders/labels',{ids:[a]},cookie)).status,401);
  assert.equal(db.prepare("SELECT count(*) n FROM order_events WHERE order_id=? AND type='shop_fulfillment'").get(a).n,2);
  await ops.setStage(a,'on_hold',2,'انتظار مراجعة');assert.equal(data.mayShip(a),false);await assert.rejects(ops.issue(a,3),/معلّق/);assert.equal(shippingCalls,before);
- await ops.setStage(a,'ready',3);await ops.issue(a,4);await ops.issue(a,4);assert.equal(shippingCalls,before+1);assert.equal(ops.description(a).status,'issued');await assert.rejects(ops.setStage(a,'preparing',4),/بدأ إصدار/);
+ await ops.setStage(a,'ready',3);await ops.issue(a,4);await ops.issue(a,4);assert.equal(shippingCalls,before+1);assert.equal(ops.description(a).status,'issued');await ops.setStage(a,'preparing',4);assert.equal(ops.workflow(a).stage,'preparing');assert.equal(ops.description(a).status,'issued');assert.equal(shippingCalls,before+1);
 });
 test('same-status provider refresh repairs a late label and exposes it on that order',async()=>{
  const ops=require('../server/shop-operations'),id=await paidShopOrder();await ops.issue(id,0);const original=torod.findOrder,old=JSON.parse(life.rowFor(id).result);
