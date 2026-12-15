@@ -460,6 +460,27 @@ test('admin status groups filter all matching orders before pagination and prese
     db.prepare("DELETE FROM customer_orders WHERE id LIKE 'group-fixture-%'").run();
   }
 });
+test('admin order channels separate shop purchases before pagination/search and preserve direct details', async () => {
+ const headers={'x-admin-token':adminToken},prefix='channel-fixture-';
+ const before=await (await request('/api/admin/operations?source=shipping',undefined,headers)).json();const count=r=>r.counts.reduce((n,v)=>n+v.count,0);
+ try{
+  for(const type of ['shipping','shop'])for(let i=0;i<27;i++){
+   const id=prefix+type+'-'+i;db.prepare('INSERT INTO customer_orders(id,owner_hash,details,warehouse,state) VALUES(?,?,?,?,?)').run(id,'owner',JSON.stringify({recipientName:'اختبار فصل الطلبات'}),'pickup','created');
+   if(type==='shop')db.prepare('INSERT INTO shop_orders(order_id,account_id,request_fingerprint,items,subtotal,shipping,shipping_quote,total,release_after) VALUES(?,?,?,?,?,?,?,?,?)').run(id,'owner','fixture','[]',9900,0,2050,9900,Date.now()+60000);
+  }
+  for(const source of ['shipping','shop']){
+   const first=await(await request('/api/admin/orders?source='+source+'&search='+prefix,undefined,headers)).json(),second=await(await request('/api/admin/orders?source='+source+'&search='+prefix+'&page=2',undefined,headers)).json();
+   assert.equal(first.total,27);assert.equal(first.orders.length,25);assert.equal(second.orders.length,2);assert.ok([...first.orders,...second.orders].every(o=>o.id.startsWith(prefix+source+'-')));
+   assert.equal((await(await request('/api/admin/orders?source='+source+'&search='+prefix+(source==='shop'?'shipping':'shop'),undefined,headers)).json()).total,0);
+   assert.equal((await(await request('/api/admin/orders?source='+source+'&state=group:awaiting_payment&search='+prefix,undefined,headers)).json()).total,27);
+  }
+  assert.equal((await(await request('/api/admin/orders?search='+prefix,undefined,headers)).json()).total,54);
+  assert.ok((await(await request('/api/admin/orders/'+prefix+'shop-0/details',undefined,headers)).json()).shop);
+  assert.equal((await request('/api/admin/orders?source=invalid',undefined,headers)).status,400);
+  assert.equal((await request('/api/admin/operations?source=invalid',undefined,headers)).status,400);
+  const after=await(await request('/api/admin/operations?source=shipping',undefined,headers)).json();assert.equal(count(after)-count(before),27);
+ }finally{db.prepare("DELETE FROM checkout_meta WHERE order_id LIKE 'channel-fixture-%'").run();db.prepare("DELETE FROM shop_orders WHERE order_id LIKE 'channel-fixture-%'").run();db.prepare("DELETE FROM customer_orders WHERE id LIKE 'channel-fixture-%'").run();}
+});
 test('admin credential indicators reveal only masked suffixes and remain authenticated', async () => {
   const keys={TOROD_CLIENT_ID:'fixture-client-AB12',TOROD_CLIENT_SECRET:'fixture-secret-CD34',MOYASAR_PUBLISHABLE_KEY:'pk_test_fixture_EF56',MOYASAR_SECRET_KEY:'sk_test_fixture_GH78'};
   const previous=Object.fromEntries(Object.keys(keys).map(key=>[key,process.env[key]]));Object.assign(process.env,keys);

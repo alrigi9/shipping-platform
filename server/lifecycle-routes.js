@@ -42,10 +42,12 @@ function adminRoutes(app,asyncH){
   const view=row=>({id:row.id,orderNumber:life.number(row),state:row.state,createdAt:row.created_at,order:JSON.parse(row.details),selected:JSON.parse(row.selected_quote||'null'),...life.details(row,{admin:true}),shop:require('./shop-data').order(row.id)?{total:require('./shop-data').order(row.id).total,subtotal:require('./shop-data').order(row.id).subtotal,shipping:require('./shop-data').order(row.id).shipping}:undefined,checkoutProgress:require('./checkout-progress').summary(row)});
   app.get('/api/admin/orders',(req,res)=>{
     const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),search='%'+String(req.query.search||'').slice(0,100)+'%',status=String(req.query.state||'');
+    const source=String(req.query.source||'all');if(!['all','shipping','shop'].includes(source))return res.status(400).json({ok:false,error:'نوع الطلب غير صحيح.'});
+    const sourceCondition=source==='all'?'1=1':(source==='shipping'?'NOT ':'')+'EXISTS(SELECT 1 FROM shop_orders so WHERE so.order_id=o.id)';
     const group=status.startsWith('group:')?statusGroups.find(g=>g.id===status.slice(6)):null;
     if(status.startsWith('group:')&&!group)return res.status(400).json({ok:false,error:'مجموعة حالة غير صحيحة.'});
     const stateCondition=group?`o.state IN (${group.states.map(()=>'?').join(',')})`:status.startsWith('pay:')?"EXISTS(SELECT 1 FROM checkout_meta m WHERE m.order_id=o.id AND m.payment_state=?)":'o.state=?';
-    const where=`(?='' OR ${stateCondition}) AND (o.id LIKE ? OR json_extract(o.details,'$.orderNumber') LIKE ? OR o.payment_id LIKE ? OR json_extract(o.details,'$.sender.name') LIKE ? OR json_extract(o.details,'$.recipientName') LIKE ? OR EXISTS(SELECT 1 FROM payment_transactions p WHERE p.order_id=o.id AND p.id LIKE ?) OR EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id AND s.tracking_id LIKE ?))`;
+    const where=`${sourceCondition} AND (?='' OR ${stateCondition}) AND (o.id LIKE ? OR json_extract(o.details,'$.orderNumber') LIKE ? OR o.payment_id LIKE ? OR json_extract(o.details,'$.sender.name') LIKE ? OR json_extract(o.details,'$.recipientName') LIKE ? OR EXISTS(SELECT 1 FROM payment_transactions p WHERE p.order_id=o.id AND p.id LIKE ?) OR EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id AND s.tracking_id LIKE ?))`;
     const args=[status,...(group?group.states:[status.startsWith('pay:')?status.slice(4):status]),search,search,search,search,search,search,search];
     const rows=db.prepare(`SELECT o.* FROM customer_orders o WHERE ${where} ORDER BY o.created_at DESC,o.rowid DESC LIMIT 25 OFFSET ?`).all(...args,(page-1)*25);
     const total=db.prepare(`SELECT count(*) n FROM customer_orders o WHERE ${where}`).get(...args).n;
