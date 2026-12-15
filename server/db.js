@@ -214,13 +214,16 @@ function getAllSettings() {
 
 // Commit a reservation before contacting the provider. Never recycle numbers after
 // timeouts: a provider may have accepted the request even without a response.
-function reserveOrderNumber() {
+function reserveOrderNumber() { return reserveNumberWithPrefix('sh'); }
+function reserveShopOrderNumber() { return reserveNumberWithPrefix('shop'); }
+// Both channels share one sequence: Torod numeric references must never collide.
+function reserveNumberWithPrefix(prefix) {
   try {
     const { lastInsertRowid } = db.prepare('INSERT INTO order_numbers DEFAULT VALUES').run();
-    return 'sh' + String(lastInsertRowid).padStart(10, '0');
+    return prefix + String(lastInsertRowid).padStart(10, '0');
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_CHECK') throw new Error('وصل تسلسل أرقام الطلبات إلى الحد المسموح.');
     throw error;
   }
 }
-module.exports = { db, getSetting, setSetting, getAllSettings, reserveOrderNumber };
+module.exports = { db, getSetting, setSetting, getAllSettings, reserveOrderNumber, reserveShopOrderNumber };

@@ -45,3 +45,18 @@ test('approved budget excludes unpaid, refunded, duplicate collections and legac
  assert.match(cost.csv(),/الربح التقديري قبل تسوية الضريبة/);assert.equal(cost.calculate(legacy).budget,null);
  cost.saveSettings({...cost.settings(),budget:null});assert.equal(cost.calculate(order()).budget,null);
 });
+
+// Scope is applied before totals, pagination and CSV, using settlement evidence.
+test('paid scope hides abandoned orders, includes refunds and keeps all/unpaid auditable',()=>{
+ config();product();for(let i=0;i<21;i++)order({paid:i%2===0});const paid=order(),unpaid=order({paid:false}),refunded=order();
+ db.prepare("UPDATE payment_transactions SET status='refunded',refunded=amount WHERE order_id=?").run(refunded);
+ const all=cost.report({orderScope:'all'},{allRows:true}),paidReport=cost.report({orderScope:'paid'},{allRows:true}),unpaidReport=cost.report({orderScope:'unpaid'},{allRows:true});
+ assert.ok(paidReport.rows.some(r=>r.orderId===paid));assert.ok(paidReport.rows.some(r=>r.orderId===refunded));assert.ok(!paidReport.rows.some(r=>r.orderId===unpaid));
+ assert.ok(unpaidReport.rows.every(r=>!r.paid));assert.ok(unpaidReport.rows.some(r=>r.orderId===unpaid));
+ assert.equal(all.total,paidReport.total+unpaidReport.total);assert.equal(paidReport.totals.unpaidOrders,0);assert.equal(all.totals.netSales,paidReport.totals.netSales);
+ assert.ok(!cost.csv({orderScope:'paid'}).includes('"'+unpaid+'"'));assert.ok(cost.csv({orderScope:'unpaid'}).includes('"'+unpaid+'"'));
+ assert.throws(()=>cost.report({orderScope:'invalid'}),/اختر الطلبات/);
+ const ops=require('../server/shop-operations'),page=ops.list({orderScope:'paid'});assert.equal(page.total,paidReport.total);assert.ok(page.ids.every(id=>cost.calculate(id).paid));
+ const second=ops.list({orderScope:'paid',page:2});assert.equal(second.total,page.total);assert.equal(page.ids.length,20);assert.ok(second.ids.length>0);assert.ok(second.ids.every(id=>cost.calculate(id).paid));assert.equal(new Set([...page.ids,...second.ids]).size,page.ids.length+second.ids.length);
+ assert.equal(ops.list({orderScope:'unpaid'}).total,unpaidReport.total);assert.equal(ops.list({orderScope:'paid',search:unpaid}).total,0);assert.throws(()=>ops.list({orderScope:'invalid'}),/اختر الطلبات/);
+});
