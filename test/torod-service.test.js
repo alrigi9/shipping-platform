@@ -82,3 +82,24 @@ test('store and shipping numbers share a collision-free numeric provider referen
  assert.equal(result.orderNumber,shop);assert.equal(calls[0].reference_id,torod.numericReference(shop));assert.equal(calls[0].order_id,torod.numericReference(shop));
  assert.equal(db.prepare('SELECT provider_order_id FROM order_numbers WHERE sequence=?').get(Number(torod.numericReference(shop))).provider_order_id,'provider-store-reference');
 });
+
+test('200 identical quotes share one read and token refresh; weight changes and failures stay distinct',async()=>{
+ db.prepare("UPDATE torod_config SET token_expires_at='2000-01-01'").run();let tokens=0,quotes=0,broken=false;
+ global.fetch=async(url,options)=>{const endpoint=String(url);if(endpoint.endsWith('/token')){tokens++;await new Promise(r=>setTimeout(r,5));return Response.json({data:{bearer_token:'volume-fixture-token'}});}if(endpoint.endsWith('/courier/partners/list')){quotes++;await new Promise(r=>setTimeout(r,5));if(broken)return Response.json({message:'fixture temporary failure'},{status:503});return Response.json({data:[{id:1,title:'SMSA',rate:15,approximate_delivery_time:'2 Days'}]});}throw Error('Unexpected endpoint');};
+ const input={warehouse:'VOLUME-QUOTE',cityId:4,weight:1,orderTotal:99,boxes:1};
+ const results=await Promise.all(Array.from({length:200},()=>torod.quoteWithoutOrder(input)));assert.equal(results.length,200);assert.equal(tokens,1);assert.equal(quotes,1);
+ await torod.quoteWithoutOrder({...input,weight:2});assert.equal(quotes,2);broken=true;await assert.rejects(torod.quoteWithoutOrder({...input,weight:3}));broken=false;await torod.quoteWithoutOrder({...input,weight:3});assert.equal(quotes,4);
+});
+
+test('issued shipment tracking skips unpaid order pages and shares tracking reads across a batch',async()=>{
+ requests.clearOrderPages();let calls=0;const rows=Array.from({length:23},(_,i)=>({order_id:'issued-'+i,tracking_id:'awb-'+i,status:'Shipped',tracking_view_status:i===22?'Delivered':'In Transit',tracking_view_status_ar:i===22?'تم التسليم':'في الطريق'}));
+ global.fetch=async url=>{const u=new URL(url);assert.ok(u.pathname.endsWith('/shipments/list'));calls++;const start=(Number(u.searchParams.get('page'))-1)*10;return Response.json({data:rows.slice(start,start+10)});};
+ const results=await Promise.all(rows.map(r=>torod.findOrder(r.order_id,null,{trackingId:r.tracking_id,shared:true})));assert.equal(calls,3);assert.equal(results[22].status,'Delivered');assert.equal(results[22].statusArabic,'تم التسليم');assert.equal(results[0].status,'In Transit');
+ await assert.rejects(torod.findOrder('wrong-order',null,{trackingId:'awb-0',shared:true}),/لا يطابق/);
+ assert.equal(await torod.findOrder('absent',null,{trackingId:'missing',shared:true}),null);assert.equal(calls,3);
+});
+
+test('provider queue bounds concurrent sockets and releases slots after failures without retries',async()=>{
+ let active=0,peak=0,calls=0;const results=await Promise.allSettled(Array.from({length:200},(_,i)=>requests.run('volume-queue',async()=>{calls++;active++;peak=Math.max(peak,active);try{await new Promise(r=>setTimeout(r,2));if(i%31===0)throw Error('fixture failure');return i;}finally{active--;}})));
+ assert.equal(peak,4);assert.equal(calls,200);assert.equal(results.filter(r=>r.status==='rejected').length,7);assert.equal(await requests.run('volume-queue',async()=>42),42);
+});

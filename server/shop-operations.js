@@ -2,16 +2,18 @@
 const {db}=require('./db'),data=require('./shop-data'),{fail}=data;
 const life=()=>require('./lifecycle');
 const {scope,settledSql}=require('./shop-order-scope');
+const labels=require('./shop-labels');
 const stages={pending:'بانتظار التجهيز',preparing:'قيد التجهيز',ready:'جاهز للشحن',on_hold:'معلّق'};
 const statusSql=`CASE WHEN o.result IS NOT NULL THEN 'issued' WHEN m.payment_state IN ('refunded','partially_refunded') THEN 'refunded' WHEN s.inventory_state='released' OR o.state='cancelled' THEN 'cancelled' WHEN m.payment_state IN ('review','duplicate_paid','mismatch','authorized') OR o.state IN ('shipping_failed','shipping_unknown','shipping_price_changed','order_creation_unknown','order_creation_failed','refund_unknown','refund_processing','refund_requested') THEN 'review' WHEN f.stage='on_hold' THEN 'on_hold' WHEN m.payment_state='paid' THEN CASE WHEN f.stage IN ('preparing','ready') THEN f.stage ELSE 'paid' END ELSE 'awaiting_payment' END`;
 const statusLabels={issued:'صدرت البوليصة',refunded:'استرداد كلي / جزئي',cancelled:'ملغى',review:'يحتاج مراجعة',on_hold:'معلّق',preparing:'قيد التجهيز',ready:'جاهز للشحن',paid:'مدفوع — بانتظار التجهيز',awaiting_payment:'بانتظار الدفع'};
 function workflow(id){return db.prepare('SELECT stage,version,note,updated_at AS updatedAt FROM shop_fulfillment WHERE order_id=?').get(id)||{stage:'pending',version:0,note:'',updatedAt:null};}
-function description(id){const f=workflow(id),status=db.prepare(`SELECT ${statusSql} AS status FROM shop_orders s JOIN customer_orders o ON o.id=s.order_id LEFT JOIN checkout_meta m ON m.order_id=o.id LEFT JOIN shop_fulfillment f ON f.order_id=o.id WHERE o.id=?`).get(id)?.status;return {...f,label:stages[f.stage],status,statusLabel:statusLabels[status],labelAvailable:!!db.prepare("SELECT 1 FROM shipments WHERE order_id=? AND length(aws_label)>0").get(id)};}
+function description(id){const f=workflow(id),status=db.prepare(`SELECT ${statusSql} AS status FROM shop_orders s JOIN customer_orders o ON o.id=s.order_id LEFT JOIN checkout_meta m ON m.order_id=o.id LEFT JOIN shop_fulfillment f ON f.order_id=o.id WHERE o.id=?`).get(id)?.status;return {...f,printing:labels.state(id),label:stages[f.stage],status,statusLabel:statusLabels[status],labelAvailable:!!db.prepare("SELECT 1 FROM shipments WHERE order_id=? AND length(aws_label)>0").get(id)};}
 function moneyFilter(value){if(value==null||value==='')return null;if(!/^\d{1,9}(\.\d{1,2})?$/.test(String(value)))fail('قيمة الطلب يجب أن تكون بالريال وبمنزلتين عشريتين كحد أقصى.');const [whole,fraction='']=String(value).split('.');return Number(whole)*100+Number(fraction.padEnd(2,'0'));}
 function list(query){
  const page=Number(query.page||1);if(!Number.isSafeInteger(page)||page<1||page>100000)fail('رقم الصفحة غير صحيح.');
  const search=String(query.search||'').trim().slice(0,100),product=String(query.product||'').trim().slice(0,120),min=moneyFilter(query.minTotal),max=moneyFilter(query.maxTotal);
  if(min!=null&&max!=null&&min>max)fail('أقل قيمة لا يمكن أن تتجاوز أعلى قيمة.');
+ const pageSize=Number(query.pageSize||20);if(![20,50].includes(pageSize))fail('اختر 20 أو 50 طلبًا للصفحة.');
  const clauses=['1=1'],args=[],orderScope=scope(query.orderScope);
  if(orderScope!=='all')clauses.push((orderScope==='unpaid'?'NOT ':'')+settledSql);
  if(search){clauses.push("(instr(o.id,?)>0 OR instr(COALESCE(json_extract(o.details,'$.recipientName'),''),?)>0 OR instr(COALESCE(json_extract(o.details,'$.recipientPhone'),''),?)>0 OR instr(COALESCE(json_extract(o.result,'$.trackingId'),''),?)>0)");args.push(search,search,search,search);}
@@ -19,11 +21,13 @@ function list(query){
  if(min!=null){clauses.push('s.total>=?');args.push(min);}if(max!=null){clauses.push('s.total<=?');args.push(max);}
  if(query.status){if(!Object.hasOwn(statusLabels,query.status))fail('حالة الطلب غير صحيحة.');clauses.push(`(${statusSql})=?`);args.push(query.status);}
  if(query.payment){if(!['paid','pending','failed','refunded','partially_refunded','review','authorized','duplicate_paid','mismatch'].includes(query.payment))fail('حالة الدفع غير صحيحة.');if(query.payment==='pending')clauses.push("COALESCE(m.payment_state,'unpaid') IN ('pending','unpaid')");else{clauses.push('m.payment_state=?');args.push(query.payment);}}
+ if(query.printing){if(!['printed','unprinted','exported'].includes(query.printing))fail('حالة الطباعة غير صحيحة.');clauses.push("EXISTS(SELECT 1 FROM shipments sl WHERE sl.order_id=o.id AND length(sl.aws_label)>0)");clauses.push((query.printing==='printed'?'':'NOT ')+labels.printedSql);if(query.printing==='exported')clauses.push(labels.exportedSql);}
  if(query.label==='yes')clauses.push("EXISTS(SELECT 1 FROM shipments sh WHERE sh.order_id=o.id AND length(sh.aws_label)>0)");
  const from=' FROM shop_orders s JOIN customer_orders o ON o.id=s.order_id LEFT JOIN checkout_meta m ON m.order_id=o.id LEFT JOIN shop_fulfillment f ON f.order_id=o.id WHERE '+clauses.join(' AND ');
- return {page,total:db.prepare('SELECT count(*) n'+from).get(...args).n,ids:db.prepare('SELECT o.id'+from+' ORDER BY s.created_at DESC,o.id DESC LIMIT 20 OFFSET ?').all(...args,(page-1)*20).map(r=>r.id)};
+ return {page,pageSize,summary:summary(),total:db.prepare('SELECT count(*) n'+from).get(...args).n,ids:db.prepare('SELECT o.id'+from+' ORDER BY s.created_at DESC,o.id DESC LIMIT ? OFFSET ?').all(...args,pageSize,(page-1)*pageSize).map(r=>r.id)};
 }
-function ids(value){if(!Array.isArray(value)||!value.length||value.length>20||value.some(id=>typeof id!=='string'||!id||id.length>100)||new Set(value).size!==value.length)fail('حدد من طلب واحد إلى 20 طلبًا مختلفًا.');for(const id of value)if(!data.order(id))fail('أحد الطلبات غير موجود في المتجر.',404);return value;}
+function summary(){const rows=db.prepare(`SELECT o.id,${statusSql} status FROM shop_orders s JOIN customer_orders o ON o.id=s.order_id LEFT JOIN checkout_meta m ON m.order_id=o.id LEFT JOIN shop_fulfillment f ON f.order_id=o.id WHERE ${settledSql}`).all();const result={paid:rows.length,new:0,preparing:0,ready:0,unprinted:0,printed:0};for(const row of rows){if(row.status==='paid')result.new++;if(row.status==='preparing')result.preparing++;if(row.status==='ready')result.ready++;const p=labels.state(row.id);if(p.available)result[p.printedAt?'printed':'unprinted']++;}return result;}
+function ids(value){if(!Array.isArray(value)||!value.length||value.length>50||value.some(id=>typeof id!=='string'||!id||id.length>100)||new Set(value).size!==value.length)fail('حدد من طلب واحد إلى 50 طلبًا مختلفًا.');for(const id of value)if(!data.order(id))fail('أحد الطلبات غير موجود في المتجر.',404);return value;}
 async function setStage(id,stage,version,note=''){
  if(!Object.hasOwn(stages,stage))fail('حالة التجهيز غير صحيحة.');
  return life().locked(id,async()=>db.transaction(()=>{
@@ -54,25 +58,25 @@ async function issue(id,version){
  });
  await life().ship(id,'admin');
 }
-async function bulk(body){
- const selected=ids(body.ids),action=body.action;if(!['preparing','ready','on_hold','pending','sync','issue'].includes(action))fail('الإجراء غير متاح.');
- const results=[];for(const id of selected){try{if(action==='sync')await life().sync(id,'admin');else if(action==='issue')await issue(id,body.versions?.[id]);else await setStage(id,action,body.versions?.[id],body.note);results.push({id,ok:true,operation:description(id)});}catch(e){results.push({id,ok:false,error:life().clean(e.message)});}}
+async function bulk(body,actor='admin'){
+ const selected=ids(body.ids),action=body.action;if(!['preparing','ready','on_hold','pending','sync','issue','printed','unprinted'].includes(action))fail('الإجراء غير متاح.');
+ const results=[];for(const id of selected){try{if(action==='printed'||action==='unprinted')labels.confirm(id,{...body.printing?.[id],printed:action==='printed'},actor);else if(action==='sync')await life().sync(id,'admin',{sharedTracking:true});else if(action==='issue')await issue(id,body.versions?.[id]);else await setStage(id,action,body.versions?.[id],body.note);results.push({id,ok:true,operation:description(id)});}catch(e){results.push({id,ok:false,error:life().clean(e.message)});}}
  return results;
 }
 let printing=false;
-async function print(value){
+async function print(value,actor='admin'){
  const selected=ids(value);if(printing)fail('يجري تجهيز ملف بوالص؛ حاول بعد انتهائه.',409);
  const rows=selected.map(id=>({id,...db.prepare('SELECT aws_label FROM shipments WHERE order_id=?').get(id)}));
  const missing=rows.filter(r=>!r.aws_label);if(missing.length)fail('لا توجد بوليصة جاهزة للطلبات: '+missing.map(r=>r.id).join('، '),409);
  printing=true;try{
  const {PDFDocument,PDFName}=require('pdf-lib'),merged=await PDFDocument.create();let bytes=0;
- for(const r of rows){try{
-  const file=await require('./label').download(r.aws_label);bytes+=file.length;if(bytes>25*1024*1024)fail('حجم المجموعة كبير؛ اختر طلبات أقل.');
-  const pdf=await PDFDocument.load(file);if(!pdf.getPageCount()||pdf.getPageCount()>10||merged.getPageCount()+pdf.getPageCount()>100)fail('عدد صفحات المجموعة كبير.');
+ for(let start=0;start<rows.length;start+=4){const batch=rows.slice(start,start+4),files=await Promise.allSettled(batch.map(r=>require('./label').download(r.aws_label)));for(let index=0;index<batch.length;index++){const r=batch[index];try{
+  if(files[index].status==='rejected')throw files[index].reason;const file=files[index].value;bytes+=file.length;if(bytes>25*1024*1024)fail('حجم المجموعة كبير؛ اختر طلبات أقل.');
+  const pdf=await PDFDocument.load(file);if(!pdf.getPageCount()||pdf.getPageCount()>10||merged.getPageCount()+pdf.getPageCount()>250)fail('عدد صفحات المجموعة كبير.');
   const pages=await merged.copyPages(pdf,pdf.getPageIndices());for(const page of pages){page.node.delete(PDFName.of('Annots'));page.node.delete(PDFName.of('AA'));merged.addPage(page);}
- }catch(e){fail('تعذر تجهيز بوليصة '+r.id+'. لم يُصدر ملف ناقص؛ جرّب تحميل بوليصته منفردة.',422);}}
+ }catch(e){fail('تعذر تجهيز بوليصة '+r.id+'. لم يُصدر ملف ناقص؛ جرّب تحميل بوليصته منفردة.',422);}}}
  merged.setTitle('ShipChat waybills');merged.setSubject(selected.join(', '));const result=Buffer.from(await merged.save());
- db.transaction(()=>{for(const id of selected)life().event(id,'shop_labels_exported','admin',{message:'تجهيز ملف طباعة جماعي',orders:selected.length});}).immediate();return result;
+ labels.exported(rows,actor);return result;
  }finally{printing=false;}
 }
 module.exports={list,description,workflow,setStage,issue,bulk,print};
