@@ -65,3 +65,19 @@ test('50-waybill PDF, explicit printed confirmation, reprints and filters preser
   assert.equal((await request('/api/admin/shop/orders/bulk',{ids:chosen,action:'printed',printing},cookie)).status,401);
  }finally{label.download=original;}
 });
+
+test('200 new buyers can verify concurrently, retry safely and read accounts behind NAT without relaxing SMS protections',async()=>{
+ const otp=require('../server/authentica'),realFetch=global.fetch;let sends=0,verifies=0;
+ global.fetch=async(url,options)=>{if(String(url).startsWith('http://127.0.0.1:'))return realFetch(url,options);assert.ok(String(url).startsWith('https://api.authentica.sa/api/v2/'));const body=JSON.parse(options.body||'{}');if(String(url).endsWith('/send-otp')){sends++;return new Response(JSON.stringify({success:true}));}if(String(url).endsWith('/verify-otp')){verifies++;return new Response(JSON.stringify({status:body.otp==='123456'}));}assert.ok(String(url).endsWith('/balance'));return new Response(JSON.stringify({success:true,data:{balance:1000}}));};
+ try{
+  await otp.save({token:'fixture-volume-otp-token',templateId:1,dailyLimit:500,phoneDailyLimit:10,enabled:false});setSetting('authentica_tested','true');await otp.save({templateId:1,dailyLimit:500,phoneDailyLimit:10,enabled:true});
+  const fresh=await Promise.all(Array.from({length:220},async(_,i)=>{const ip='198.51.'+Math.floor(i/200)+'.'+(i%200+1),r=await request('/api/customer/session',undefined,'',{'X-Forwarded-For':ip});return {ip,cookie:r.headers.get('set-cookie').split(';')[0],number:'558'+String(i).padStart(6,'0'),key:crypto.randomUUID()};}));
+  const sent=await Promise.all(fresh.map(c=>call(c,'/api/customer/otp/send',{phone:c.number,requestId:c.key})));assert.ok(sent.every(r=>r.status===200));assert.equal(sends,220);
+  const replay=await call(fresh[0],'/api/customer/otp/send',{phone:fresh[0].number,requestId:fresh[0].key});assert.equal(replay.status,200);assert.equal(sends,220);
+  assert.equal((await call({...fresh[0],ip:'203.0.113.1'},'/api/customer/otp/send',{phone:fresh[0].number,requestId:crypto.randomUUID()})).status,429);assert.equal(sends,220);
+  const logins=await Promise.all(fresh.slice(0,200).map(async(c,i)=>{const r=await request('/api/customer/otp/verify',{challengeId:sent[i].json.challengeId,otp:'123456'},c.cookie,{'X-Forwarded-For':c.ip});assert.equal(r.status,200);return {...c,cookie:r.headers.get('set-cookie').split(';')[0]};}));assert.equal(verifies,200);
+  const profiles=await Promise.all(logins.map(c=>call({...c,ip:'198.19.2.1'},'/api/account')));assert.ok(profiles.every(r=>r.status===200));
+  setSetting('authentica_daily_limit',230);
+  const nearCap=await Promise.all(Array.from({length:20},(_,i)=>call({cookie:'',ip:'203.0.113.'+(i+10)},'/api/customer/otp/send',{phone:'557'+String(i).padStart(6,'0'),requestId:crypto.randomUUID()})));assert.equal(nearCap.filter(r=>r.status===200).length,10);assert.equal(nearCap.filter(r=>r.status===429).length,10);assert.equal(sends,230);assert.equal(db.prepare('SELECT count(*) n FROM otp_events').get().n,230);
+ }finally{global.fetch=realFetch;}
+});
