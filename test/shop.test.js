@@ -27,12 +27,23 @@ test('store requires verified customer, keeps admin private and isolates shop or
  const setup=await request('/api/admin/setup',{password:'shop-test-password-long',setupToken:'shop-fixture'},'');adminCookie=setup.headers.get('set-cookie').split(';')[0];
 });
 test('creation uses server prices, one SMSA courier, fixed warehouse and verified phone; retries do not deduct twice',async()=>{
- const key=crypto.randomUUID(),a=await createFor(body(),key),b=await createFor(body(),key);assert.equal(a.id,b.id);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,18);
+ const key=crypto.randomUUID(),a=await createFor(body(),key),b=await createFor(body(),key);assert.equal(a.id,b.id);assert.match(a.id,/^shop[0-9]{10}$/);assert.equal(JSON.parse(life.rowFor(a.id).details).orderNumber,a.id);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,18);
  const row=life.rowFor(a.id),details=JSON.parse(row.details);assert.equal(row.warehouse,'STORE1');assert.deepEqual(details.sender,senderWithEmail());assert.equal(details.recipientPhone,'0'+account.phone.slice(4));assert.equal(details.weightKg,.4);assert.equal(details.orderTotal,20);assert.equal(a.total,3699);assert.equal(JSON.parse(row.quotes).length,1);assert.equal(JSON.parse(row.quotes)[0].partnerId,1);
  assert.equal((await request('/api/shop/orders/'+a.id,undefined,'')).status,401);await assert.rejects(createFor({...body(),expectedTotal:1},crypto.randomUUID()),/السعر/);await assert.rejects(createFor({...body(),items:[{id:'product',quantity:99}]},crypto.randomUUID()),/الكمية/);
  const other={...account,account_id:'other'};db.prepare('INSERT INTO customer_accounts VALUES(?,?,?,?)').run('other','+966550000002','other-owner',Date.now());const otherToken='d'.repeat(64);db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(crypto.createHash('sha256').update(otherToken).digest('hex'),'other',Date.now(),Date.now(),Date.now()+600000);assert.equal((await request('/api/shop/orders/'+a.id,undefined,'shipping-customer='+otherToken)).status,404);
 });
 function senderWithEmail(){return {...sender,email:require('../server/contact').SHIPPING_EMAIL};}
+test('shop prefix survives provider timeout recovery without creating a second order',async()=>{
+ const create=torod.createOrder,find=torod.findOrder;let calls=0;
+ try{
+  torod.createOrder=async()=>{calls++;throw Error('fixture provider timeout');};
+  const key=crypto.randomUUID(),o=await createFor(body(),key);assert.match(o.id,/^shop[0-9]{10}$/);assert.equal(life.rowFor(o.id).state,'order_creation_unknown');
+  torod.findOrder=async(provider,reference)=>{assert.equal(reference,torod.numericReference(o.id));return {order_id:'recovered-shop-order'};};
+  await life.sync(o.id);assert.equal(db.prepare('SELECT provider_order_id FROM checkout_meta WHERE order_id=?').get(o.id).provider_order_id,'recovered-shop-order');
+  assert.equal(db.prepare('SELECT provider_order_id FROM order_numbers WHERE sequence=?').get(Number(torod.numericReference(o.id))).provider_order_id,'recovered-shop-order');
+  assert.equal((await createFor(body(),key)).id,o.id);assert.equal(calls,1);
+ }finally{torod.createOrder=create;torod.findOrder=find;}
+});
 test('inventory race allows only one buyer to reserve the last units',async()=>{db.prepare("UPDATE shop_products SET stock=2 WHERE id='product'").run();const r=await Promise.allSettled([createFor(body(),crypto.randomUUID()),createFor(body(),crypto.randomUUID())]);assert.equal(r.filter(r=>r.status==='fulfilled').length,1);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,0);db.prepare("UPDATE shop_products SET stock=20 WHERE id='product'").run();});
 test('payment charges products plus delivery; customer sync cannot issue before admin preparation',async()=>{
  const o=await createFor(body(),crypto.randomUUID()),intent=await life.startIntentPayment(o.id,'1');assert.equal(intent.amountHalalas,3699);await assert.rejects(life.startPayment(o.id,'1'),/المضمّن/);
@@ -45,7 +56,7 @@ test('unused reservations release once; unresolved payment intents keep stock re
  const pending=await createFor(body(),crypto.randomUUID()),intent=await life.startIntentPayment(pending.id,'1');intents.get(intent.intentId).status='fulfilled';assert.equal(await shop.releaseExpired(pending.id,true),false);assert.equal(data.order(pending.id).inventory_state,'reserved');
  const unpaid=await createFor(body(),crypto.randomUUID());await life.startIntentPayment(unpaid.id,'1');assert.equal(await shop.releaseExpired(unpaid.id,true),true);
 });
-test('settings cannot open an incomplete store; product edits reject stale inventory version',async()=>{const r=await request('/api/admin/shop/settings',{enabled:true,title:'متجر'},adminCookie);assert.equal(r.status,400);const p=db.prepare("SELECT * FROM shop_products WHERE id='product'").get();const edit={...p,stock:5};assert.equal((await request('/api/admin/shop/products',edit,adminCookie)).status,200);assert.equal((await request('/api/admin/shop/products',edit,adminCookie)).status,409);});
+test('settings cannot open an incomplete store; product edits reject stale inventory version',async()=>{const r=await request('/api/admin/shop/settings',{enabled:true,title:'متجر'},adminCookie);assert.equal(r.status,400);const p=db.prepare("SELECT * FROM shop_products WHERE id='product'").get();const edit={...p,stock:5};const saved=await request('/api/admin/shop/products',edit,adminCookie);assert.equal(saved.status,200);const result=await saved.json();assert.equal(result.products.find(p=>p.id==='product').stock,5);assert.equal(result.inventory.find(p=>p.id==='product').available,5);assert.equal((await(await request('/api/admin/shop',undefined,adminCookie)).json()).inventory.find(p=>p.id==='product').available,5);assert.equal((await request('/api/admin/shop/products',edit,adminCookie)).status,409);});
 
 test('99 SAR bundle includes delivery and tax; webhook confirms payment without the buyer returning',async()=>{
  const prior=data.settings();setSetting('shop_settings',JSON.stringify({...prior,shippingIncluded:true,taxIncluded:true}));expectedPaymentAmount=9900;

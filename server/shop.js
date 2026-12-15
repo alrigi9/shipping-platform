@@ -44,7 +44,7 @@ async function create(account,body,key){
  const held=holds.reserve(account,body.items,cart);
  // Sender and warehouse are exclusively supplied by the store's server settings.
  const input={...accounts.senderBody(s.sender),recipientName:address.name,recipientPhone:address.phone,cityId:address.cityId,districtId:address.districtId,city:address.city,district:address.district,address:address.address,itemDescription:c.lines.map(i=>i.name+' × '+i.quantity).join('، ').slice(0,200),weightKg:c.weightKg,orderTotal:c.subtotal/100,noOfBox:1,shipmentType:'normal',payment:'Prepaid'};
- const result=await checkout.createOrderFor(input,account.owner_hash,key,{creator:{role:'recipient',accountId:account.account_id,phone:account.phone},allowedCouriers:['1'],onReserved:id=>{
+ const result=await checkout.createOrderFor(input,account.owner_hash,key,{orderChannel:'shop',creator:{role:'recipient',accountId:account.account_id,phone:account.phone},allowedCouriers:['1'],onReserved:id=>{
   const expires=holds.attach(held,id,account.account_id,c.lines);
   for(const i of c.lines){const p=db.prepare('SELECT price,weight,active FROM shop_products WHERE id=?').get(i.id);if(!p?.active||p.price!==i.price||p.weight!==i.weight)fail('تغيّر المنتج؛ حدّث السعر قبل الدفع.',409);}
   db.prepare('INSERT INTO shop_orders(order_id,account_id,request_fingerprint,items,subtotal,shipping,shipping_quote,total,release_after) VALUES(?,?,?,?,?,?,?,?,?)').run(id,account.account_id,hash,JSON.stringify(c.lines),c.subtotal,shipping,r.shipping,total,expires);
@@ -145,7 +145,7 @@ function adminRoutes(app,asyncH){
   const price=integer(b.price,100,1000000,'السعر بالهللة'),weight=integer(b.weight,0,30000,'الوزن بالغرام'),stock=integer(b.stock,0,100000,'المخزون');const compareAt=integer(b.compareAt??old?.compare_at??0,0,1000000,'السعر السابق');if(compareAt&&compareAt<=price)fail('السعر السابق يجب أن يكون أعلى من سعر البيع، أو اتركه فارغًا.');if(b.active&&weight===0&&stock>0)fail('حدد الوزن قبل تفعيل المنتج.');
   if(old)db.prepare('UPDATE shop_products SET name=?,description=?,image=?,price=?,compare_at=?,weight=?,stock=?,active=?,version=version+1 WHERE id=?').run(name,description,image,price,compareAt,weight,stock,b.active?1:0,id);
   else db.prepare('INSERT INTO shop_products(id,name,description,image,price,compare_at,weight,stock,active) VALUES(?,?,?,?,?,?,?,?,?)').run(id,name,description,image,price,compareAt,weight,stock,b.active?1:0);
-  res.json({ok:true,products:products().map(adminProduct)});
+  res.json({ok:true,productId:id,products:products().map(adminProduct),inventory:holds.metrics()});
  });
  app.get('/api/admin/shop/orders',(req,res)=>{const r=operations.list(req.query);res.json({ok:true,page:r.page,total:r.total,orders:r.ids.map(id=>view(id,true))});});
  app.post('/api/admin/shop/orders/bulk',asyncH(async(req,res)=>res.json({ok:true,results:await operations.bulk(req.body||{})})));

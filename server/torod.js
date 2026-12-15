@@ -141,19 +141,19 @@ async function createPickupAddress(sender, reservedWarehouse) {
 }
 
 /** The number Torod accepts as a merchant reference.
- * The platform's own order number is `sh` + 10 digits (e.g. sh0000000001),
+ * The platform's order number is `sh` or `shop` + 10 digits (shared sequence),
  * but Torod requires a NUMERIC-ONLY reference_id — the proven working flow
  * used numeric references. The numeric reference is the order sequence
- * (the 10 digits of the `sh` number), zero-padded: unique per order,
+ * (the 10 digits of either order prefix), zero-padded: unique per order,
  * never reused, and stable across retries of the same order. */
 function numericReference(orderNumber) {
-  const m = /^sh([0-9]{10})$/.exec(String(orderNumber || ''));
+  const m = /^(?:sh|shop)([0-9]{10})$/.exec(String(orderNumber || ''));
   if (!m) throw new Error('رقم الطلب غير صالح.');
   return m[1];
 }
 
 /** Create a Torod order. `o` uses the frontend field names; maps to Postman fields.
- * The `sh...` number stays the platform's internal/display order number;
+ * The `sh...` / `shop...` number stays the platform's internal/display order number;
  * Torod receives only the numeric sequence as `order_id` / `reference_id`. */
 async function createOrder(o, reservedNumber) {
   const referenceId = reservedNumber || reserveOrderNumber();
@@ -182,7 +182,7 @@ async function createOrder(o, reservedNumber) {
   });
   const d = json?.data || {};
   if (d.order_id == null || !String(d.order_id).trim()) throw new Error('لم يرجع مزود الشحن رقم طلب صالحًا.');
-  db.prepare('UPDATE order_numbers SET provider_order_id=? WHERE sequence=?').run(String(d.order_id), Number(referenceId.slice(2)));
+  db.prepare('UPDATE order_numbers SET provider_order_id=? WHERE sequence=?').run(String(d.order_id), Number(numericRef));
   return { orderId: String(d.order_id), orderNumber: referenceId, status: d.status, raw: json };
 }
 

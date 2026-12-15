@@ -64,3 +64,21 @@ test('explicit locker and service-point handoff are distinct from branch or reci
  assert.equal(serviceDetails({pickupStatus:'Yes',warning:'Recipient delivery to a locker is available'}).method,'pickup');
  assert.equal(serviceDetails({name:'RedBox',warning:''}).method,'unknown');
 });
+
+test('store and shipping numbers share a collision-free numeric provider reference',async()=>{
+ const {reserveOrderNumber,reserveShopOrderNumber}=require('../server/db');
+ const shipping=reserveOrderNumber(),shop=reserveShopOrderNumber(),next=reserveOrderNumber();
+ assert.match(shipping,/^sh[0-9]{10}$/);assert.match(shop,/^shop[0-9]{10}$/);
+ assert.equal(Number(torod.numericReference(shop)),Number(torod.numericReference(shipping))+1);
+ assert.equal(Number(torod.numericReference(next)),Number(torod.numericReference(shop))+1);
+ assert.equal(torod.numericReference('sh0000000057'),'0000000057');assert.throws(()=>torod.numericReference('shop57'),/غير صالح/);
+ const calls=[];global.fetch=async(url,options)=>{
+  const endpoint=String(url);if(endpoint.endsWith('/token'))return Response.json({data:{bearer_token:'fixture-token'}});
+  if(endpoint.includes('get-all/cities'))return Response.json({data:[{id:7,name:'الرياض'}]});
+  if(endpoint.endsWith('/order/create')){calls.push(Object.fromEntries(options.body));return Response.json({data:{order_id:'provider-store-reference',status:'created'}});}
+  throw Error('Unexpected fixture endpoint: '+endpoint);
+ };
+ const result=await torod.createOrder({recipientName:'اختبار',recipientPhone:'0550000001',cityId:4,districtId:1,address:'عنوان الاختبار',itemDescription:'باكج',orderTotal:99,weightKg:1},shop);
+ assert.equal(result.orderNumber,shop);assert.equal(calls[0].reference_id,torod.numericReference(shop));assert.equal(calls[0].order_id,torod.numericReference(shop));
+ assert.equal(db.prepare('SELECT provider_order_id FROM order_numbers WHERE sequence=?').get(Number(torod.numericReference(shop))).provider_order_id,'provider-store-reference');
+});

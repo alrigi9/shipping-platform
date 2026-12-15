@@ -1,6 +1,7 @@
 'use strict';
 const {db}=require('./db'),data=require('./shop-data'),{fail}=data;
 const life=()=>require('./lifecycle');
+const {scope,settledSql}=require('./shop-order-scope');
 const stages={pending:'بانتظار التجهيز',preparing:'قيد التجهيز',ready:'جاهز للشحن',on_hold:'معلّق'};
 const statusSql=`CASE WHEN o.result IS NOT NULL THEN 'issued' WHEN m.payment_state IN ('refunded','partially_refunded') THEN 'refunded' WHEN s.inventory_state='released' OR o.state='cancelled' THEN 'cancelled' WHEN m.payment_state IN ('review','duplicate_paid','mismatch','authorized') OR o.state IN ('shipping_failed','shipping_unknown','shipping_price_changed','order_creation_unknown','order_creation_failed','refund_unknown','refund_processing','refund_requested') THEN 'review' WHEN f.stage='on_hold' THEN 'on_hold' WHEN m.payment_state='paid' THEN CASE WHEN f.stage IN ('preparing','ready') THEN f.stage ELSE 'paid' END ELSE 'awaiting_payment' END`;
 const statusLabels={issued:'صدرت البوليصة',refunded:'استرداد كلي / جزئي',cancelled:'ملغى',review:'يحتاج مراجعة',on_hold:'معلّق',preparing:'قيد التجهيز',ready:'جاهز للشحن',paid:'مدفوع — بانتظار التجهيز',awaiting_payment:'بانتظار الدفع'};
@@ -11,7 +12,8 @@ function list(query){
  const page=Number(query.page||1);if(!Number.isSafeInteger(page)||page<1||page>100000)fail('رقم الصفحة غير صحيح.');
  const search=String(query.search||'').trim().slice(0,100),product=String(query.product||'').trim().slice(0,120),min=moneyFilter(query.minTotal),max=moneyFilter(query.maxTotal);
  if(min!=null&&max!=null&&min>max)fail('أقل قيمة لا يمكن أن تتجاوز أعلى قيمة.');
- const clauses=['1=1'],args=[];
+ const clauses=['1=1'],args=[],orderScope=scope(query.orderScope);
+ if(orderScope!=='all')clauses.push((orderScope==='unpaid'?'NOT ':'')+settledSql);
  if(search){clauses.push("(instr(o.id,?)>0 OR instr(COALESCE(json_extract(o.details,'$.recipientName'),''),?)>0 OR instr(COALESCE(json_extract(o.details,'$.recipientPhone'),''),?)>0 OR instr(COALESCE(json_extract(o.result,'$.trackingId'),''),?)>0)");args.push(search,search,search,search);}
  if(product){clauses.push("EXISTS(SELECT 1 FROM json_each(s.items) i WHERE instr(lower(json_extract(i.value,'$.name')),lower(?))>0 OR instr(lower(json_extract(i.value,'$.id')),lower(?))>0)");args.push(product,product);}
  if(min!=null){clauses.push('s.total>=?');args.push(min);}if(max!=null){clauses.push('s.total<=?');args.push(max);}

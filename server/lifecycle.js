@@ -227,12 +227,12 @@ async function prepareOrder(id,actor){
   }catch(e){state(id,e.definitiveRejection?'order_creation_failed':'order_creation_unknown',actor);error(id,'order_creation_error',e,actor);return rowFor(id);}
 }
 async function recoverOrder(row,actor,{shared=false}={}){
-  // Torod stores the NUMERIC reference (the 10 digits of the sh... number),
-  // so recovery must look it up by that reference, not by the sh... number.
+  // Torod stores the shared numeric sequence for both sh... and shop...;
+  // recovery must use that reference rather than either display prefix.
   const m=meta(row),found=await torod.findOrder(m.provider_order_id,torod.numericReference(number(row)),{shared});
   if(!found)return null;
   if(!found.order_id)fail('رد متابعة الطلب غير مكتمل.');
-  if(!m.provider_order_id){db.prepare('UPDATE checkout_meta SET provider_order_id=? WHERE order_id=?').run(String(found.order_id),row.id);db.prepare('UPDATE order_numbers SET provider_order_id=? WHERE sequence=?').run(String(found.order_id),Number(number(row).slice(2)));}
+  if(!m.provider_order_id){db.prepare('UPDATE checkout_meta SET provider_order_id=? WHERE order_id=?').run(String(found.order_id),row.id);db.prepare('UPDATE order_numbers SET provider_order_id=? WHERE sequence=?').run(String(found.order_id),Number(torod.numericReference(number(row))));}
   if(found.tracking_id&&!row.payment_id&&!row.result){state(row.id,'order_review',actor,{message:'إصدار لدى المزود قبل تأكيد الدفع؛ راجع قواعد الإصدار التلقائي.'});db.prepare("UPDATE checkout_meta SET shipping_state='unexpected' WHERE order_id=?").run(row.id);}
   else if(['order_creating','order_creation_unknown'].includes(row.state))state(row.id,'created',actor,{recovered:true});
   return found;

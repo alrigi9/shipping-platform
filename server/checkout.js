@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('crypto');
-const { db, getSetting, reserveOrderNumber } = require('./db');
+const { db, getSetting, reserveOrderNumber, reserveShopOrderNumber } = require('./db');
 const torod = require('./torod');
 const gw = require('./gateways');
 const pricing = require('./pricing');
@@ -124,7 +124,7 @@ async function createOrderFor(input,ownerHash,key,options={}) {
     const reserved=db.transaction(()=>{
       const again=db.prepare('SELECT * FROM checkout_meta WHERE owner_hash=? AND request_key=?').get(ownerHash,key);
       if(again){if(again.body_hash!==hash)fail('معرف المحاولة مستخدم لطلب مختلف.',409);return {id:again.order_id,reused:true};}
-      const id=reserveOrderNumber();details.orderNumber=id;
+      const id=options.orderChannel==='shop'?reserveShopOrderNumber():reserveOrderNumber();details.orderNumber=id;
       db.prepare("INSERT INTO customer_orders(id,owner_hash,details,warehouse,state) VALUES(?,?,?,'','order_creating')").run(id,ownerHash,JSON.stringify(details));
       db.prepare('INSERT INTO checkout_meta(order_id,owner_hash,request_key,body_hash) VALUES(?,?,?,?)').run(id,ownerHash,key,hash);
       if(options.allowedCouriers)db.prepare('INSERT INTO order_courier_rules(order_id,allowed) VALUES(?,?)').run(id,JSON.stringify(options.allowedCouriers));
