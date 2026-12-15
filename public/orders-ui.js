@@ -191,7 +191,7 @@ async function renderCustomerOrders(){const box=document.getElementById('shipmen
 let allOrdersPage=1;
 async function loadAllAdminOrders(){
   const box=document.getElementById('allOrdersList'),opened=new Set([...box.querySelectorAll('.order-card[open]')].map(e=>e.dataset.orderId));
-  const r=await adminApi('/api/admin/orders?page='+allOrdersPage+'&search='+encodeURIComponent(document.getElementById('allOrderQuery').value)+'&state='+encodeURIComponent(document.getElementById('allOrderStatus').value));box.replaceChildren();
+  const r=await adminApi('/api/admin/orders?source=shipping&page='+allOrdersPage+'&search='+encodeURIComponent(document.getElementById('allOrderQuery').value)+'&state='+encodeURIComponent(document.getElementById('allOrderStatus').value));box.replaceChildren();
   for(const order of r.orders){const card=orderCard(order,true);card.open=opened.has(order.id);box.appendChild(card);}if(!r.orders.length)box.textContent='لا توجد طلبات مطابقة.';
   document.getElementById('allOrdersPage').textContent=`صفحة ${r.page} — ${r.total} طلب`;
   document.getElementById('allOrdersPrev').disabled=r.page<=1;document.getElementById('allOrdersNext').disabled=r.page*25>=r.total;
