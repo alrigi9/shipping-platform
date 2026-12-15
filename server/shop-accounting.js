@@ -142,6 +142,7 @@ function report(query={}, {allRows=false}={}){
 }
 function csv(query){const r=report(query,{allRows:true}),cell=v=>'"'+String(v??'').replace(/^[=+@\-]/,"'$&").replace(/"/g,'""')+'"',money=v=>v==null?'':(v/100).toFixed(2);const titles=['الطلب','تاريخ الإنشاء UTC','حالة الحساب','عدد الباكجات','عدد القطع','المحصّل','المسترد','صافي المبيعات شامل الضريبة','ضريبة المبيعات','صافي الإيراد','المنتجات','التغليف','الشحن','رسوم الدفع','أخرى','ضريبة المدخلات','الربح','التكلفة التقديرية المعتمدة','الربح التقديري قبل تسوية الضريبة','نواقص وملاحظات'];return '\uFEFF'+[titles,...r.rows.map(o=>[o.orderId,o.createdAt,o.status,o.bundles,o.unitCount,...['grossCollected','refunds','netSales','outputVat','netRevenue','productCost','packagingCost','shippingCost','paymentFee','otherCost','inputVat','profit'].map(k=>money(o[k])),money(o.budget?.totalCosts),money(o.budgetEligible?o.budget.profitBeforeVat:null),[...o.missing,...o.warnings].join('؛ ')])].map(row=>row.map(cell).join(',')).join('\r\n');}
 function routes(app){
+ require('./shop-recovery').routes(app);
  app.get('/api/admin/shop/accounting',(req,res)=>res.json({ok:true,settings:settings(),budgetPreviews:budgetPreviews(),products:db.prepare('SELECT id,name FROM shop_products').all().map(p=>({...p,cost:product(p.id)}))}));
  app.post('/api/admin/shop/accounting/settings',(req,res)=>res.json({ok:true,settings:saveSettings(req.body,req.adminActor||'admin')}));
  app.post('/api/admin/shop/accounting/products/:id',(req,res)=>res.json({ok:true,cost:saveProduct(req.params.id,req.body,req.adminActor||'admin')}));
