@@ -151,7 +151,7 @@ function adminRoutes(app,asyncH){
  });
  app.get('/api/admin/shop/orders',(req,res)=>{const r=operations.list(req.query);res.json({ok:true,page:r.page,pageSize:r.pageSize,summary:r.summary,total:r.total,orders:r.ids.map(id=>view(id,true))});});
  app.post('/api/admin/shop/orders/bulk',asyncH(async(req,res)=>res.json({ok:true,results:await operations.bulk(req.body||{},req.adminActor||'admin')})));
- app.post('/api/admin/shop/orders/labels',asyncH(async(req,res)=>{const pdf=await operations.print(req.body?.ids,req.adminActor||'admin');res.set({'Content-Type':'application/pdf','Content-Disposition':'attachment; filename=shipchat-waybills.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"}).send(pdf);}));
+ app.post('/api/admin/shop/orders/labels',asyncH(async(req,res)=>{const {pdf,versions}=await operations.print(req.body?.ids,req.adminActor||'admin',{withVersions:true});res.set({'X-Shop-Print-Versions':JSON.stringify(versions),'Content-Type':'application/pdf','Content-Disposition':'attachment; filename=shipchat-waybills.pdf','Cache-Control':'private, no-store','Content-Security-Policy':"sandbox; default-src 'none'"}).send(pdf);}));
  app.post('/api/admin/shop/orders/:id/prepare',asyncH(async(req,res)=>{await operations.issue(req.params.id,req.body?.version);res.json({ok:true,order:view(req.params.id,true)});}));
  app.post('/api/admin/shop/orders/:id/release',asyncH(async(req,res)=>res.json({ok:true,released:await releaseExpired(req.params.id,true)})));
 }

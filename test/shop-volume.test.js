@@ -81,3 +81,13 @@ test('200 new buyers can verify concurrently, retry safely and read accounts beh
   const nearCap=await Promise.all(Array.from({length:20},(_,i)=>call({cookie:'',ip:'203.0.113.'+(i+10)},'/api/customer/otp/send',{phone:'557'+String(i).padStart(6,'0'),requestId:crypto.randomUUID()})));assert.equal(nearCap.filter(r=>r.status===200).length,10);assert.equal(nearCap.filter(r=>r.status===429).length,10);assert.equal(sends,230);assert.equal(db.prepare('SELECT count(*) n FROM otp_events').get().n,230);
  }finally{global.fetch=realFetch;}
 });
+
+test('box-count filters compose with printing and status before pagination; print versions cover only selected orders',async()=>{
+ for(let i=0;i<ids.length;i++)db.prepare('UPDATE shop_orders SET items=? WHERE order_id=?').run(JSON.stringify([{id:'product',name:'باكج اختبار',quantity:i%3+1,price:9900}]),ids[i]);
+ assert.equal(ops.list({boxCount:'2',orderScope:'paid',pageSize:50}).total,67);assert.equal(ops.list({boxCount:'2',orderScope:'paid',pageSize:50}).ids.length,50);assert.equal(ops.list({boxCount:'2',pageSize:50,page:2}).ids.length,17);
+ assert.equal(ops.list({boxCount:'2',status:'preparing',printing:'printed'}).total,17);assert.equal(ops.list({boxCount:'1',printing:'unprinted'}).total,1);
+ for(const boxCount of ['0','-1','1.5','abc','100001',"1 OR 1=1"])assert.throws(()=>ops.list({boxCount}),/عدد بوكسات/);
+ const original=db.prepare('SELECT items FROM shop_orders WHERE order_id=?').get(ids[199]).items;db.prepare('UPDATE shop_orders SET items=? WHERE order_id=?').run(JSON.stringify([{id:'product',quantity:1},{id:'mixed',quantity:1}]),ids[199]);assert.ok(ops.list({boxCount:2,search:ids[199]}).ids.includes(ids[199]));db.prepare('UPDATE shop_orders SET items=? WHERE order_id=?').run(original,ids[199]);
+ const label=require('../server/label'),download=label.download,{PDFDocument}=require('pdf-lib'),pdf=await PDFDocument.create();pdf.addPage([100,150]);const bytes=Buffer.from(await pdf.save());try{label.download=async()=>bytes;const r=await request('/api/admin/shop/orders/labels',{ids:[ids[0]]},adminCookie);assert.equal(r.status,200);assert.deepEqual(JSON.parse(r.headers.get('x-shop-print-versions')),{[ids[0]]:labels.state(ids[0]).version});assert.equal((await PDFDocument.load(await r.arrayBuffer())).getPageCount(),1);}finally{label.download=download;}
+ const filtered=await request('/api/admin/shop/orders?orderScope=paid&boxCount=3&pageSize=50',undefined,adminCookie);assert.equal(filtered.status,200);assert.equal((await filtered.json()).total,66);
+});

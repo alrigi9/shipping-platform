@@ -19,6 +19,7 @@ function list(query){
  if(search){clauses.push("(instr(o.id,?)>0 OR instr(COALESCE(json_extract(o.details,'$.recipientName'),''),?)>0 OR instr(COALESCE(json_extract(o.details,'$.recipientPhone'),''),?)>0 OR instr(COALESCE(json_extract(o.result,'$.trackingId'),''),?)>0)");args.push(search,search,search,search);}
  if(product){clauses.push("EXISTS(SELECT 1 FROM json_each(s.items) i WHERE instr(lower(json_extract(i.value,'$.name')),lower(?))>0 OR instr(lower(json_extract(i.value,'$.id')),lower(?))>0)");args.push(product,product);}
  if(min!=null){clauses.push('s.total>=?');args.push(min);}if(max!=null){clauses.push('s.total<=?');args.push(max);}
+ if(query.boxCount!=null&&query.boxCount!==''){const count=String(query.boxCount);if(!/^[1-9][0-9]{0,5}$/.test(count)||Number(count)>100000)fail('أدخل عدد بوكسات صحيحًا من 1 إلى 100000.');clauses.push("(SELECT COALESCE(sum(json_extract(q.value,'$.quantity')),0) FROM json_each(s.items) q)=?");args.push(Number(count));}
  if(query.status){if(!Object.hasOwn(statusLabels,query.status))fail('حالة الطلب غير صحيحة.');clauses.push(`(${statusSql})=?`);args.push(query.status);}
  if(query.payment){if(!['paid','pending','failed','refunded','partially_refunded','review','authorized','duplicate_paid','mismatch'].includes(query.payment))fail('حالة الدفع غير صحيحة.');if(query.payment==='pending')clauses.push("COALESCE(m.payment_state,'unpaid') IN ('pending','unpaid')");else{clauses.push('m.payment_state=?');args.push(query.payment);}}
  if(query.printing){if(!['printed','unprinted','exported'].includes(query.printing))fail('حالة الطباعة غير صحيحة.');clauses.push("EXISTS(SELECT 1 FROM shipments sl WHERE sl.order_id=o.id AND length(sl.aws_label)>0)");clauses.push((query.printing==='printed'?'':'NOT ')+labels.printedSql);if(query.printing==='exported')clauses.push(labels.exportedSql);}
@@ -64,7 +65,7 @@ async function bulk(body,actor='admin'){
  return results;
 }
 let printing=false;
-async function print(value,actor='admin'){
+async function print(value,actor='admin',{withVersions=false}={}){
  const selected=ids(value);if(printing)fail('يجري تجهيز ملف بوالص؛ حاول بعد انتهائه.',409);
  const rows=selected.map(id=>({id,...db.prepare('SELECT aws_label FROM shipments WHERE order_id=?').get(id)}));
  const missing=rows.filter(r=>!r.aws_label);if(missing.length)fail('لا توجد بوليصة جاهزة للطلبات: '+missing.map(r=>r.id).join('، '),409);
@@ -76,7 +77,7 @@ async function print(value,actor='admin'){
   const pages=await merged.copyPages(pdf,pdf.getPageIndices());for(const page of pages){page.node.delete(PDFName.of('Annots'));page.node.delete(PDFName.of('AA'));merged.addPage(page);}
  }catch(e){fail('تعذر تجهيز بوليصة '+r.id+'. لم يُصدر ملف ناقص؛ جرّب تحميل بوليصته منفردة.',422);}}}
  merged.setTitle('ShipChat waybills');merged.setSubject(selected.join(', '));const result=Buffer.from(await merged.save());
- labels.exported(rows,actor);return result;
+ labels.exported(rows,actor);return withVersions?{pdf:result,versions:Object.fromEntries(rows.map(r=>[r.id,labels.state(r.id).version]))}:result;
  }finally{printing=false;}
 }
 module.exports={list,description,workflow,setStage,issue,bulk,print};
