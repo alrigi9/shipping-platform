@@ -139,6 +139,7 @@ require('./customer-auth').mount(app,asyncH);
 require('./accounts').mount(app,asyncH);
 require('./shop').mount(app,asyncH);
 require('./checkout').mount(app, asyncH, applyPricing);
+require('./partner-api').mount(app);
 require('./chat-service').publicRoutes(app);
 require('./telegram-channel').publicRoutes(app);
 require('./shop-telegram').publicRoutes(app);
