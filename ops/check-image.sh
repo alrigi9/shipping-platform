@@ -2,6 +2,7 @@
 set -euo pipefail
 image=${1:?image required}
 source_dir=${2:?source directory required}
+PYTHONDONTWRITEBYTECODE=1 python3 "$source_dir/ops/test-shop-watch.py"
 [[ -f $source_dir/test/app.test.js ]] || { echo 'Application checks are missing.' >&2; exit 1; }
 # Release directories are root-only. Stage the test suite for the
 # unprivileged image user; the application test above is required.

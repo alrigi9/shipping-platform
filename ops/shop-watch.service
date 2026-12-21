@@ -1,0 +1,18 @@
+[Unit]
+Description=ShipChat store launch monitoring and manager alerts
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/shipchat-store-watch/shop-watch.py
+LoadCredentialEncrypted=bot-secrets:/etc/shipchat-telegram/bot-secrets.cred
+StateDirectory=shipchat-store-watch
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+TimeoutStartSec=100
+MemoryMax=96M
