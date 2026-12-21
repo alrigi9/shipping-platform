@@ -19,12 +19,22 @@ CREATE TABLE IF NOT EXISTS customer_sessions(token_hash TEXT PRIMARY KEY,account
 function phone(value){let p=String(value||'').trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));if(!/^(?:0|\+?966)?5[0-9]{8}$/.test(p))fail('أدخل 9 أرقام تبدأ بـ5 بعد مفتاح السعودية.');return '+966'+p.replace(/^(?:0|\+?966)/,'');}
 function config(){return {token:getSetting('authentica_token')||'',templateId:Number(getSetting('authentica_template')||1),dailyLimit:Number(getSetting('authentica_daily_limit')||100),phoneDailyLimit:Number(getSetting('authentica_phone_daily_limit')||10),enabled:getSetting('authentica_enabled')==='true',version:getSetting('authentica_version')||'',tested:getSetting('authentica_tested')==='true'};}
 function view(){const c=config();return {configured:!!c.token,maskedToken:c.token?'••••••'+c.token.slice(-4):null,templateId:c.templateId,dailyLimit:c.dailyLimit,phoneDailyLimit:c.phoneDailyLimit,enabled:c.enabled,tested:c.tested,customerSessionDays:90,adminSessionDays:30};}
-async function call(endpoint,body,token=config().token){
+async function call(endpoint,body,token=config().token,eventId=null){
  if(!token)fail('أضف توكن Authentica أولًا.');
+ const diagnostics=require('./otp-diagnostics'),started=Date.now(),secrets=[token,body?.phone,body?.otp];
  let r,data;
- try {r=await fetch(BASE+endpoint,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Authorization':token},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});data=await r.json();}
- catch {throw Object.assign(new Error('تعذر تأكيد استجابة Authentica. انتظر قبل إعادة المحاولة.'),{status:502,providerCode:'response_unknown',unknown:true});}
- if(!r.ok){const status=r.status;throw Object.assign(new Error(status===401||status===403?'رفضت Authentica بيانات الربط؛ راجع توكن التطبيق.':status===429?'بلغت حد المحاولات لدى Authentica. انتظر ثم حاول.':'رفضت Authentica الطلب؛ راجع الرصيد والقالب وإعدادات التطبيق.'),{status:502,providerCode:'http_'+status,unknown:status>=500});}
+ const record=(result,error)=>diagnostics.record({eventId,operation:endpoint,result,response:r,data,error,started,secrets});
+ try {r=await fetch(BASE+endpoint,{method:body?'POST':'GET',headers:{'Accept':'application/json','Content-Type':'application/json','X-Authorization':token},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});}
+ catch(e){record('transport_error',e);throw Object.assign(new Error('تعذر تأكيد الاتصال بخدمة الرسائل. انتظر قبل إعادة المحاولة.'),{status:502,providerCode:'transport_error',unknown:true});}
+ try {data=await r.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid response shape');}
+ catch {record('invalid_response');throw Object.assign(new Error('وصل رد غير مقروء من خدمة الرسائل. انتظر قبل إعادة المحاولة.'),{status:502,providerCode:'invalid_response',unknown:true});}
+ if(!r.ok){
+  record('http_error');const status=r.status;
+  if(endpoint==='verify-otp'&&status===422)fail('رمز التحقق غير صحيح أو انتهت صلاحيته.');
+  throw Object.assign(new Error(status===401||status===403?'رفضت Authentica بيانات الربط؛ راجع إعدادات خدمة الرسائل.':status===429?'بلغت حد المحاولات لدى Authentica. انتظر ثم حاول.':endpoint==='send-otp'&&status===422?'لم تقبل خدمة الرسائل بيانات طلب الإرسال. راجع رقم الجوال وحاول مجددًا.':'رفضت خدمة الرسائل الطلب. حاول لاحقًا أو تواصل مع الدعم.'),{status:502,providerCode:'http_'+status,unknown:status>=500});
+ }
+ const accepted=endpoint==='verify-otp'?data.status===true:data.success===true;
+ record(accepted?'accepted':'rejected');
  return data;
 }
 async function balance(token){const r=await call('balance',null,token);const value=Number(r.data?.balance);if(r.success!==true||r.data?.balance==null||!Number.isFinite(value)||value<0)fail('تعذر قراءة رصيد Authentica.',502);return {balance:value,unit:'credits',checkedAt:new Date().toISOString()};}
@@ -69,7 +79,7 @@ async function send({number,purpose,binding,ip,requestId}){
  }).immediate();
  if(reservation.reused)return {...challengeView(reservation.row),reused:true};
  const id=reservation.row.id;
- try{const r=await call('send-otp',{method:'sms',phone:normalized,template_id:c.templateId},c.token);if(r.success!==true)throw Object.assign(new Error('لم تقبل Authentica إرسال الرسالة؛ راجع إعدادات الربط.'),{status:502,providerCode:'send_rejected'});db.prepare("UPDATE otp_events SET status='accepted' WHERE id=?").run(id);}
+ try{const r=await call('send-otp',{method:'sms',phone:normalized,template_id:c.templateId},c.token,id);if(r.success!==true)throw Object.assign(new Error('لم تقبل Authentica إرسال الرسالة؛ راجع إعدادات الربط.'),{status:502,providerCode:'send_rejected'});db.prepare("UPDATE otp_events SET status='accepted' WHERE id=?").run(id);}
  catch(e){db.prepare('UPDATE otp_events SET status=?,error_code=? WHERE id=?').run(e.unknown?'unknown':'failed',e.providerCode||'send_failed',id);throw e;}
  return challengeView(db.prepare('SELECT * FROM otp_events WHERE id=?').get(id));
 }
@@ -84,7 +94,7 @@ async function verify({id,otp,binding,purpose,onVerified}){
   db.prepare('UPDATE otp_events SET attempts=attempts+1,verifying_until=? WHERE id=?').run(now+20000,r.id);return r;
  }).immediate();
  try{
-  const result=await call('verify-otp',{phone:row.phone,otp},c.token);
+  const result=await call('verify-otp',{phone:row.phone,otp},c.token,row.id);
   if(result.status!==true)fail('رمز التحقق غير صحيح أو انتهت صلاحيته.');
   return db.transaction(()=>{
    const r=db.prepare('SELECT * FROM otp_events WHERE id=?').get(row.id);
@@ -102,6 +112,6 @@ function history(query={}){
  const total=db.prepare('SELECT count(*) n FROM otp_events'+where).get(...params).n;
  const rows=db.prepare('SELECT id,phone,purpose,template_id,status,outcome,error_code,attempts,created_at,expires_at,verified_at FROM otp_events'+where+' ORDER BY created_at DESC,rowid DESC LIMIT 25 OFFSET ?').all(...params,(page-1)*25);
  const stats=db.prepare("SELECT count(*) total,coalesce(sum(status='accepted'),0) accepted,coalesce(sum(status='failed'),0) failed,coalesce(sum(status IN ('unknown','sending')),0) unknown,coalesce(sum(outcome='verified'),0) verified,coalesce(sum(created_at>?),0) last24h FROM otp_events").get(Date.now()-86400000);
- return {page,total,rows,stats};
+ return {page,total,rows:rows.map(row=>({...row,provider:require('./otp-diagnostics').history(row.id)})),stats};
 }
 module.exports={config,view,save,clear,balance,send,verify,history,phone,hash};
