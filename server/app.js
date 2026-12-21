@@ -22,6 +22,7 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(require('./security').headers);
 app.use(require('./public-compression'));
+app.use(require('./shop-monitor').middleware);
 app.use('/api',require('./security').origin);
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -138,6 +139,7 @@ app.get('/api/quote', asyncH(async (req, res) => {
 require('./customer-auth').mount(app,asyncH);
 require('./accounts').mount(app,asyncH);
 require('./shop').mount(app,asyncH);
+require('./shop-monitor').routes(app);
 require('./checkout').mount(app, asyncH, applyPricing);
 require('./partner-api').mount(app);
 require('./chat-service').publicRoutes(app);
@@ -181,6 +183,7 @@ app.get('/api/admin/audit',(req,res)=>res.json({ok:true,events:db.prepare('SELEC
 require('./authentica-routes')(app,asyncH);
 require('./operations').adminRoutes(app,asyncH);
 require('./shop').adminRoutes(app,asyncH);
+require('./shop-monitor').adminRoutes(app);
 require('./chat-service').adminRoutes(app);
 require('./analytics').adminRoutes(app);
 require('./experience').adminRoutes(app);
