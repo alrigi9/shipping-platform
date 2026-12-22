@@ -129,9 +129,9 @@ async function createOrderFor(input,ownerHash,key,options={}) {
       db.prepare('INSERT INTO checkout_meta(order_id,owner_hash,request_key,body_hash) VALUES(?,?,?,?)').run(id,ownerHash,key,hash);
       if(options.allowedCouriers)db.prepare('INSERT INTO order_courier_rules(order_id,allowed) VALUES(?,?)').run(id,JSON.stringify(options.allowedCouriers));
       if(options.onReserved)options.onReserved(id);
-      life.event(id,'order_creating','customer');return {id,reused:false};
+      if(options.orderChannel==='shop'){db.prepare("UPDATE customer_orders SET state='created' WHERE id=?").run(id);db.prepare("UPDATE checkout_meta SET shipping_state='deferred' WHERE order_id=?").run(id);life.event(id,'shop_order_saved','customer');}else life.event(id,'order_creating','customer');return {id,reused:false};
     }).immediate();
-    if(!reserved.reused)await life.locked(reserved.id,()=>life.prepareOrder(reserved.id,'customer'));
+    if(!reserved.reused&&options.orderChannel!=='shop')await life.locked(reserved.id,()=>life.prepareOrder(reserved.id,'customer'));
     const row=life.rowFor(reserved.id);
     return {ok:true,orderId:row.id,orderNumber:life.number(row),state:row.state,reused:reserved.reused};
 }

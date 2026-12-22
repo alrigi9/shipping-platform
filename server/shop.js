@@ -71,7 +71,7 @@ async function updateAddress(account,id,body){
   if(!canEditAddress(id))fail('انتهت مهلة الحجز أثناء التعديل. حدّث حالة الطلب.',409);
   const next={...previous,...target};
   db.prepare('INSERT OR IGNORE INTO shop_address_updates(order_id,payload) VALUES(?,?)').run(id,JSON.stringify({target,rate:r}));
-  try{await torod.updateOrder(life.meta(o).provider_order_id,next);}catch(e){life.event(id,'shop_address_update_pending','customer',{message:'لم يتأكد تحديث عنوان التوصيل لدى المزود'});throw e;}
+  try{if(life.meta(o).provider_order_id)await torod.updateOrder(life.meta(o).provider_order_id,next);}catch(e){life.event(id,'shop_address_update_pending','customer',{message:'لم يتأكد تحديث عنوان التوصيل لدى المزود'});throw e;}
   db.transaction(()=>{
    db.prepare('UPDATE customer_orders SET details=?,quotes=?,selected_quote=NULL,quote_expires=? WHERE id=?').run(JSON.stringify(next),JSON.stringify([r.q]),Date.now()+15*60000,id);
    db.prepare('UPDATE shop_orders SET shipping_quote=? WHERE order_id=?').run(r.shipping,id);
