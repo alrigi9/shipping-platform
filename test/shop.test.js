@@ -33,11 +33,11 @@ test('creation uses server prices, one SMSA courier, fixed warehouse and verifie
  const other={...account,account_id:'other'};db.prepare('INSERT INTO customer_accounts VALUES(?,?,?,?)').run('other','+966550000002','other-owner',Date.now());const otherToken='d'.repeat(64);db.prepare('INSERT INTO customer_sessions VALUES(?,?,?,?,?)').run(crypto.createHash('sha256').update(otherToken).digest('hex'),'other',Date.now(),Date.now(),Date.now()+600000);assert.equal((await request('/api/shop/orders/'+a.id,undefined,'shipping-customer='+otherToken)).status,404);
 });
 function senderWithEmail(){return {...sender,email:require('../server/contact').SHIPPING_EMAIL};}
-test('shop prefix survives provider timeout recovery without creating a second order',async()=>{
+test('legacy shop prefix survives provider timeout recovery without creating a second order',async()=>{
  const create=torod.createOrder,find=torod.findOrder;let calls=0;
  try{
   torod.createOrder=async()=>{calls++;throw Error('fixture provider timeout');};
-  const key=crypto.randomUUID(),o=await createFor(body(),key);assert.match(o.id,/^shop[0-9]{10}$/);assert.equal(life.rowFor(o.id).state,'order_creation_unknown');
+  const key=crypto.randomUUID(),o=await createFor(body(),key);assert.match(o.id,/^shop[0-9]{10}$/);db.prepare("UPDATE customer_orders SET state='order_creating' WHERE id=?").run(o.id);await life.locked(o.id,()=>life.prepareOrder(o.id,'admin'));assert.equal(life.rowFor(o.id).state,'order_creation_unknown');
   torod.findOrder=async(provider,reference)=>{assert.equal(reference,torod.numericReference(o.id));return {order_id:'recovered-shop-order'};};
   await life.sync(o.id);assert.equal(db.prepare('SELECT provider_order_id FROM checkout_meta WHERE order_id=?').get(o.id).provider_order_id,'recovered-shop-order');
   assert.equal(db.prepare('SELECT provider_order_id FROM order_numbers WHERE sequence=?').get(Number(torod.numericReference(o.id))).provider_order_id,'recovered-shop-order');
@@ -94,7 +94,7 @@ test('shop intent references preserve recoverable purchase data without private 
  const o=await createFor({...body(),metadata:{total_halalas:'1',buyer_name:'spoofed'}},crypto.randomUUID());
  let captured;const original=gw.createMoyasarIntent;
  try{gw.createMoyasarIntent=async input=>{captured=input;return original(input);};await life.startIntentPayment(o.id,'1');}finally{gw.createMoyasarIntent=original;}
- const m=captured.metadata;assert.equal(m.order_number,o.id);assert.equal(m.total_halalas,'3699');assert.equal(m.bundle_quantity,'2');assert.equal(m.weight_grams,'400');assert.equal(m.warehouse,'STORE1');assert.equal(m.sender_address,sender.address);assert.equal(m.delivery_city,'جدة');assert.equal(m.buyer_name,'مستلم اختبار');assert.equal(m.buyer_phone,account.phone);assert.equal(m.carrier,'SMSA');assert.match(m.provider_order_id,/provider-/);assert.equal(m.order_url,'https://shipchat.app/shope/?order='+o.id);
+ const m=captured.metadata;assert.equal(m.order_number,o.id);assert.equal(m.total_halalas,'3699');assert.equal(m.bundle_quantity,'2');assert.equal(m.weight_grams,'400');assert.equal(m.warehouse,'STORE1');assert.equal(m.sender_address,sender.address);assert.equal(m.delivery_city,'جدة');assert.equal(m.buyer_name,'مستلم اختبار');assert.equal(m.buyer_phone,account.phone);assert.equal(m.carrier,'SMSA');assert.equal(m.provider_order_id,undefined);assert.equal(m.provider_order_reference,torod.numericReference(o.id));assert.equal(m.order_url,'https://shipchat.app/shope/?order='+o.id);
  assert.match(captured.description,/SKU product \| qty 2 \| unit 10.00 SAR/);assert.ok(Object.keys(m).length+2<=30);for(const [k,v]of Object.entries(m)){assert.ok(k.length<=40);assert.equal(typeof v,'string');assert.ok(Array.from(v).length<=500);}
  assert.doesNotMatch(JSON.stringify(captured),/unitCost|packaging4|pi_secret_|عنصر داخلي/);
  const context=require('../server/shop-payment-context'),row=life.rowFor(o.id),saved=data.order(o.id),details=JSON.parse(row.details);details.address='أ'.repeat(600);const long=context.build({...row,details:JSON.stringify(details)},saved);assert.equal(long.metadata.delivery_address.length,500);
@@ -221,13 +221,14 @@ test('single-name recipient can review and update an unpaid order without changi
  const o=await createFor({...body(),address:{...body().address,name:'أحمد'}},crypto.randomUUID());
  const original=torod.updateOrder,stock=db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,deadline=o.reservationExpiresAt;let calls=0;
  torod.updateOrder=async(id,d)=>{calls++;assert.equal(id,'provider-'+o.id);assert.equal(d.recipientName,'سارة');assert.equal(d.cityId,1);assert.equal(d.address,'شارع جديد مبنى 15');};
- try{assert.equal(o.canEditAddress,true);const changed=await shop.updateAddress(account,o.id,{address:{name:'سارة',cityId:1,districtId:11,address:'شارع جديد مبنى 15'},expectedTotal:o.total});assert.equal(changed.id,o.id);assert.equal(changed.total,o.total);assert.equal(changed.reservationExpiresAt,deadline);assert.equal(changed.address.name,'سارة');assert.equal(changed.address.city,'الرياض');assert.equal(changed.addressUpdatePending,false);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,stock);assert.equal(calls,1);assert.equal(JSON.parse(db.prepare('SELECT details FROM shop_cost_snapshots WHERE order_id=?').get(o.id).details).shippingQuoted,1200);
- await assert.rejects(shop.updateAddress({...account,account_id:'unauthorized'},o.id,{}),/غير موجود/);assert.equal(calls,1);
- await life.startIntentPayment(o.id,'1');assert.equal(shop.view(o.id).canEditAddress,false);await assert.rejects(shop.updateAddress(account,o.id,{address:{name:'سارة',cityId:1,districtId:11,address:'شارع جديد مبنى 15'},expectedTotal:o.total}),/بدء الدفع/);assert.equal(calls,1);
+ try{assert.equal(o.canEditAddress,true);const changed=await shop.updateAddress(account,o.id,{address:{name:'سارة',cityId:1,districtId:11,address:'شارع جديد مبنى 15'},expectedTotal:o.total});assert.equal(changed.id,o.id);assert.equal(changed.total,o.total);assert.equal(changed.reservationExpiresAt,deadline);assert.equal(changed.address.name,'سارة');assert.equal(changed.address.city,'الرياض');assert.equal(changed.addressUpdatePending,false);assert.equal(db.prepare("SELECT stock FROM shop_products WHERE id='product'").get().stock,stock);assert.equal(calls,0);assert.equal(JSON.parse(db.prepare('SELECT details FROM shop_cost_snapshots WHERE order_id=?').get(o.id).details).shippingQuoted,1200);
+ await assert.rejects(shop.updateAddress({...account,account_id:'unauthorized'},o.id,{}),/غير موجود/);assert.equal(calls,0);
+ await life.startIntentPayment(o.id,'1');assert.equal(shop.view(o.id).canEditAddress,false);await assert.rejects(shop.updateAddress(account,o.id,{address:{name:'سارة',cityId:1,districtId:11,address:'شارع جديد مبنى 15'},expectedTotal:o.total}),/بدء الدفع/);assert.equal(calls,0);
  }finally{torod.updateOrder=original;}
 });
 test('ambiguous provider address updates persist and block payment until exact-target retry confirms success',async()=>{
  db.prepare("UPDATE shop_products SET stock=30,price=1000 WHERE id='product'").run();const o=await createFor(body(),crypto.randomUUID()),original=torod.updateOrder;
+ db.prepare('UPDATE checkout_meta SET provider_order_id=? WHERE order_id=?').run('legacy-provider-order',o.id);
  const b={address:{name:'أحمد',cityId:1,districtId:11,address:'شارع السلام مبنى 12'},expectedTotal:o.total};
  try{torod.updateOrder=async()=>{throw Error('fixture provider timeout');};await assert.rejects(shop.updateAddress(account,o.id,b),/timeout/);assert.equal(shop.view(o.id).addressUpdatePending,true);assert.equal(shop.view(o.id).address.cityId,2);await assert.rejects(life.startIntentPayment(o.id,'1'),/تحديث العنوان/);assert.equal(db.prepare('SELECT count(*) n FROM invoice_attempts WHERE order_id=?').get(o.id).n,0);
  await assert.rejects(shop.updateAddress(account,o.id,{...b,address:{...b.address,address:'عنوان مختلف مبنى 22'}}),/غير محسوم/);
@@ -246,3 +247,48 @@ test('seller information is admin controlled, optional and preserved by old sett
 });
 
 test('OTP server accepts each advertised Saudi phone format without sending a message',()=>{for(const p of ['0550000001','550000001','966550000001','+966550000001'])assert.equal(require('../server/authentica').phone(p),'+966550000001');});
+
+async function confirmedShopPayment(o,status='paid'){
+ await life.startIntentPayment(o.id,'1');const a=db.prepare('SELECT * FROM invoice_attempts WHERE order_id=?').get(o.id);
+ const p={id:'pay-'+crypto.randomUUID(),amount:o.total,currency:'SAR',status,refunded:0,metadata:{order_id:o.id,attempt_id:a.attempt_id},source:{type:'creditcard',company:'mada'}};
+ paymentMap.set(p.id,p);await life.attachPayment(o.id,p.id);return p;
+}
+test('new shop checkout stays local through address editing and intent; confirmed payment creates one provider order',async()=>{
+ db.prepare("UPDATE shop_products SET stock=30,price=1000 WHERE id='product'").run();expectedPaymentAmount=3699;
+ const original=torod.createOrder,partners=torod.courierPartners;let creates=0;
+ try{
+ torod.createOrder=async(d,id)=>{creates++;assert.equal(life.meta(life.rowFor(id)).payment_state,'paid');assert.equal(data.order(id).inventory_state,'sold');assert.equal(d.recipientName,'اسم معدل');return {orderId:'paid-provider-'+id};};
+ torod.courierPartners=async()=>{throw Error('Unpaid shop must use orderless quote');};
+ const key=crypto.randomUUID(),o=await createFor(body(),key);assert.equal(life.meta(life.rowFor(o.id)).provider_order_id,null);assert.equal(creates,0);assert.equal(life.rowFor(o.id).state,'created');
+ await shop.updateAddress(account,o.id,{address:{...body().address,name:'اسم معدل'},expectedTotal:o.total});await life.startIntentPayment(o.id,'1');assert.equal(creates,0);
+ await confirmedShopPayment(o);assert.equal(creates,1);assert.equal(life.meta(life.rowFor(o.id)).provider_order_id,'paid-provider-'+o.id);
+ await life.sync(o.id);await life.sync(o.id);assert.equal(creates,1);assert.equal((await createFor(body(),key)).id,o.id);assert.equal(creates,1);
+ }finally{torod.createOrder=original;torod.courierPartners=partners;}
+});
+test('failed payment and abandoned checkout never create Torod orders',async()=>{
+ db.prepare("UPDATE shop_products SET stock=30 WHERE id='product'").run();expectedPaymentAmount=3699;const original=torod.createOrder;let creates=0;torod.createOrder=async()=>{creates++;throw Error('Unexpected create');};
+ try{const abandoned=await createFor(body(),crypto.randomUUID());await shop.releaseExpired(abandoned.id,true);const failed=await createFor(body(),crypto.randomUUID());await confirmedShopPayment(failed,'failed');await life.sync(failed.id);assert.equal(creates,0);assert.equal(life.meta(life.rowFor(failed.id)).provider_order_id,null);}
+ finally{torod.createOrder=original;}
+});
+test('paid provider create timeout preserves payment and stock, recovers reference and never duplicates the create',async()=>{
+ db.prepare("UPDATE shop_products SET stock=30 WHERE id='product'").run();expectedPaymentAmount=3699;const original=torod.createOrder,find=torod.findOrder;let creates=0;
+ try{torod.createOrder=async()=>{creates++;throw Error('fixture lost create response');};torod.findOrder=async()=>null;
+ const o=await createFor(body(),crypto.randomUUID());await confirmedShopPayment(o);assert.equal(creates,1);assert.equal(shop.view(o.id).paymentStatus,'paid');assert.equal(data.order(o.id).inventory_state,'sold');assert.equal(life.meta(life.rowFor(o.id)).shipping_state,'order_unknown');
+ await life.sync(o.id);assert.equal(creates,1);assert.equal(await shop.releaseExpired(o.id,true),false);
+ torod.findOrder=async(id,reference)=>{assert.equal(reference,torod.numericReference(o.id));return {order_id:'recovered-paid-order'};};
+ await life.sync(o.id);assert.equal(creates,1);assert.equal(life.meta(life.rowFor(o.id)).provider_order_id,'recovered-paid-order');assert.equal(life.rowFor(o.id).state,'paid');await life.sync(o.id);assert.equal(creates,1);
+ }finally{torod.createOrder=original;torod.findOrder=find;}
+});
+
+test('simultaneous payment callbacks cannot create two provider orders; definitive rejection needs admin retry',async()=>{
+ db.prepare("UPDATE shop_products SET stock=30 WHERE id='product'").run();expectedPaymentAmount=3699;
+ const original=torod.createOrder;let creates=0,entered,release;const started=new Promise(r=>entered=r),gate=new Promise(r=>release=r);
+ try{
+ torod.createOrder=async(d,id)=>{creates++;entered();await gate;return {orderId:'concurrent-'+id};};
+ const o=await createFor(body(),crypto.randomUUID());const first=confirmedShopPayment(o);await started;
+ await assert.rejects(life.sync(o.id),/قيد المعالجة/);release();await first;await life.sync(o.id);assert.equal(creates,1);
+ torod.createOrder=async()=>{creates++;throw Object.assign(Error('fixture definitive refusal'),{definitiveRejection:true});};
+ const rejected=await createFor(body(),crypto.randomUUID());await confirmedShopPayment(rejected);assert.equal(creates,2);assert.equal(life.meta(life.rowFor(rejected.id)).shipping_state,'order_failed');await life.sync(rejected.id,'worker');assert.equal(creates,2);
+ torod.createOrder=async(d,id)=>{creates++;return {orderId:'admin-retried-'+id};};await life.sync(rejected.id,'admin');assert.equal(creates,3);assert.equal(shop.view(rejected.id).paymentStatus,'paid');
+ }finally{release?.();torod.createOrder=original;}
+});

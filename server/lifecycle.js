@@ -200,7 +200,7 @@ async function refreshPayments(row,actor){
     if(['refunded','partially_refunded','duplicate_paid','review','mismatch'].includes(summary.state))eventIfChanged(row.id,'post_shipment_payment',summary.state,actor);
   }else if(!['shipping','shipping_unknown','refund_processing','refund_unknown'].includes(row.state)){
     if(m.cancel_requested)state(row.id,['refunded','partially_refunded'].includes(summary.state)?summary.state:summary.canShip?'refund_requested':summary.renewable?'cancelled':'cancellation_pending',actor);
-    else if(summary.canShip){if(!['shipping_failed','shipping_price_changed'].includes(row.state))state(row.id,'paid',actor);}
+    else if(summary.canShip){if(m.shipping_state!=='unexpected'&&!['shipping_failed','shipping_price_changed'].includes(row.state))state(row.id,'paid',actor);}
     else if(['review','mismatch','duplicate_paid','authorized'].includes(summary.state))state(row.id,'payment_review',actor);
     else if(['refunded','partially_refunded'].includes(summary.state))state(row.id,summary.state,actor);
     else if(summary.state==='expired')state(row.id,'payment_expired',actor);
@@ -208,8 +208,38 @@ async function refreshPayments(row,actor){
     else if(!['cancelled','payment_creating'].includes(row.state))state(row.id,'awaiting_payment',actor);
   }
   if(!row.result&&!['shipping','shipping_unknown'].includes(row.state)&&((summary.renewable&&!summary.needsCancel)||summary.state==='refunded'))wallet.release(row.id);
-  if(summary.canShip)shopData.commitPaid(row.id);
+  if(summary.canShip){shopData.commitPaid(row.id);await ensurePaidShopOrder(row.id,actor);}
   return {...summary,current};
+}
+// Called only after a fresh provider payment check, while holding the order lock.
+async function ensurePaidShopOrder(id,actor){
+ const row=rowFor(id),m=meta(row);
+ if(!shopData.order(id)||m.provider_order_id||m.payment_state!=='paid'||m.cancel_requested||row.result)return;
+ if(!['deferred','order_creating','order_unknown','order_failed'].includes(m.shipping_state))return;
+ if(m.shipping_state==='order_failed'&&actor!=='admin')return;
+ assertLock(id);
+ const ambiguous=['order_creating','order_unknown'].includes(m.shipping_state);
+ try{
+  let result;
+  if(ambiguous){
+   const found=await torod.findOrder(null,torod.numericReference(number(row)));
+   if(!found?.order_id)throw Error('لم يتأكد إنشاء طلب الشحن المدفوع بعد؛ نراجع المرجع دون تكرار الإنشاء.');
+   result={orderId:String(found.order_id),raw:{data:found}};
+  }else{
+   db.prepare("UPDATE checkout_meta SET shipping_state='order_creating' WHERE order_id=?").run(id);
+   event(id,'paid_shop_order_creating',actor);
+   assertLock(id);result=await torod.createOrder(JSON.parse(row.details),number(row));
+  }
+  assertLock(id);if(!result?.orderId)throw Error('لم يتأكد رقم الطلب لدى مزود الشحن.');
+  db.prepare("UPDATE checkout_meta SET provider_order_id=?,shipping_state='not_created',last_error=NULL WHERE order_id=?").run(String(result.orderId),id);
+  db.prepare('UPDATE order_numbers SET provider_order_id=? WHERE sequence=?').run(String(result.orderId),Number(torod.numericReference(number(row))));
+  if(result.raw?.data?.tracking_id){db.prepare("UPDATE checkout_meta SET shipping_state='unexpected' WHERE order_id=?").run(id);state(id,'order_review',actor,{message:'أصدر المزود شحنة قبل موافقة تجهيز المتجر؛ راجعها قبل إعادة الإصدار.'});}
+  else{state(id,'paid',actor);event(id,'paid_shop_order_created',actor,{providerOrderId:String(result.orderId),recovered:ambiguous});}
+ }catch(e){
+  assertLock(id);db.prepare('UPDATE checkout_meta SET shipping_state=? WHERE order_id=?').run(!ambiguous&&e.definitiveRejection?'order_failed':'order_unknown',id);
+  state(id,'shipping_failed',actor);if(m.last_error!==clean(e.message))error(id,'paid_shop_order_creation_error',e,actor);
+  // Payment remains confirmed and inventory sold; do not invite another payment.
+ }
 }
 function eventIfChanged(id,type,value,actor){const previous=db.prepare('SELECT details FROM order_events WHERE order_id=? AND type=? ORDER BY id DESC LIMIT 1').get(id,type);if(!previous||JSON.parse(previous.details).status!==value)event(id,type,actor,{status:value});}
 async function prepareOrder(id,actor){
@@ -361,7 +391,10 @@ async function startIntentPayment(id, partnerId, { renew = false, previousPaymen
     const courierRule = db.prepare('SELECT allowed FROM order_courier_rules WHERE order_id=?').get(id), allowed = courierRule ? JSON.parse(courierRule.allowed) : [];
     if (allowed.length && !allowed.includes(String(q.partnerId))) fail('شركة الشحن غير مسموحة لهذا الطلب.');
     gw.assertConfigured('moyasar');
-    const currentRates = await torod.courierPartners(meta(row).provider_order_id, row.warehouse, shipmentType(row));
+    const shippingDetails=JSON.parse(row.details);
+    const currentRates = shopData.order(id)&&!meta(row).provider_order_id
+      ? await torod.quoteWithoutOrder({warehouse:row.warehouse,cityId:shippingDetails.cityId,weight:shippingDetails.weightKg,orderTotal:shippingDetails.orderTotal,boxes:shippingDetails.noOfBox||1})
+      : await torod.courierPartners(meta(row).provider_order_id, row.warehouse, shipmentType(row));
     const currentRate = currentRates.find(rate => String(rate.partnerId) === String(q.partnerId));
     if (!currentRate || !Number.isFinite(currentRate.rate) || currentRate.rate < 0 || currentRate.rate > q.basePriceSar) fail('تغير عرض شركة الشحن؛ حدّث شركات الشحن قبل الدفع.');
     if(require('./carrier-service').termsChanged(q,currentRate))fail('تغيرت شروط تسليم الشحنة؛ حدّث شركات الشحن واقرأ التنبيهات قبل الدفع.');
@@ -421,7 +454,7 @@ async function issueShipment(row,summary,actor,{acceptCost=false,expectedCost}={
   if(row.result)return JSON.parse(row.result);
   if(!summary.canShip)fail(paymentMessage(summary.state));
   if(!shopData.mayShip(row.id))fail('طلب المتجر بانتظار التجهيز من الإدارة.');
-  const m=meta(row);if(m.cancel_requested)fail('طلب الإلغاء/الاسترداد يمنع إصدار الشحنة.');
+  const m=meta(row);if(m.shipping_state==='unexpected')fail('يوجد إصدار لدى المزود يحتاج مراجعة قبل إصدار آخر.');if(m.cancel_requested)fail('طلب الإلغاء/الاسترداد يمنع إصدار الشحنة.');
   if(!['paid','shipping_failed','shipping_price_changed'].includes(row.state))fail('الشحنة قيد المعالجة أو تحتاج مراجعة.');
   if(!m.provider_order_id||!row.warehouse)fail('بيانات طلب الشحن غير مكتملة.');
   const selected=JSON.parse(row.selected_quote);
