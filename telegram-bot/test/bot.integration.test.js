@@ -1178,6 +1178,39 @@ test('broker verifies their own phone before collecting independent sender and r
  assert.equal(shipchat.lastOrderBody.creatorRole,'broker');assert.equal(shipchat.lastOrderBody.senderPhone,'0550000000');assert.equal(shipchat.lastOrderBody.recipientPhone,'0551111111');assert.equal(shipchat.lastOrderBody.brokerPhone,undefined);
  await bot.handleUpdate(update(id,'/new'));await chooseRole(bot,id,'broker');assert.equal(s.nextStep().group,'sender');assert.deepEqual(shipchat.otpSent,['0552222222']);
 });
+test('non-text messages keep brokers at OTP until successful verification',async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());
+ const id=1750,s=bot.sessionFor(id);
+ await chooseRole(bot,id,'broker');
+ await bot.handleUpdate(update(id,'0552222222'));
+ const challenge=s.challengeId;
+ for(const content of [{text:''},{text:'   '},{photo:[{file_id:'fixture-photo'}]},{sticker:{file_id:'fixture-sticker'}}]){
+  await bot.handleUpdate({message:{chat:{id,type:'private'},...content}});
+  assert.equal(s.stage,'verifying');assert.equal(s.challengeId,challenge);
+  assert.notEqual(shipchat.authenticated,true);assert.equal(shipchat.lastOrderBody,undefined);
+  assert.match(telegram.sent.at(-1).text,/ما زلنا ننتظر رمز التحقق/);
+  assert.doesNotMatch(telegram.sent.at(-1).text,/تفاصيل الشحنة/);
+  assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data,'resend_otp');
+ }
+ assert.deepEqual(shipchat.otpSent,['0552222222']);
+ await bot.handleUpdate(update(id,'000000'));assert.equal(s.stage,'verifying');
+ await bot.handleUpdate(update(id,'123456'));
+ assert.equal(shipchat.authenticated,true);assert.equal(s.stage,'collecting');assert.equal(s.nextStep().group,'sender');
+});
+test('non-text account login messages ask for OTP without reading orders or changing the draft',async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());
+ const id=1751,s=recipientSession(bot,id);s.fields.recipientName='سارة';
+ let reads=0;shipchat.getOrders=async()=>{reads++;return{orders:[],total:0};};
+ await bot.handleUpdate(callback(id,'account:login'));await bot.handleUpdate(update(id,'0550000000'));
+ const challenge=s.historyLogin.challengeId;
+ await bot.handleUpdate({message:{chat:{id,type:'private'},text:''}});
+ assert.equal(s.historyLogin.phase,'code');assert.equal(s.historyLogin.challengeId,challenge);
+ assert.equal(reads,0);assert.equal(shipchat.lastOrderBody,undefined);assert.equal(s.fields.recipientName,'سارة');
+ assert.match(telegram.sent.at(-1).text,/ما زلنا ننتظر رمز التحقق/);
+ assert.equal(telegram.sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data,'account:resend');
+ assert.deepEqual(shipchat.otpSent,['0550000000']);
+ await bot.handleUpdate(update(id,'123456'));assert.equal(s.historyLogin,null);assert.equal(reads,1);
+});
 test('expired broker authentication rechecks the broker phone, never either shipping contact',async t=>{
  const {bot,shipchat}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1701,s=bot.sessionFor(id);shipchat.authenticated=true;shipchat.authPhone='0552222222';await chooseRole(bot,id,'broker');seedDetails(bot,id);s.stage='review';shipchat.authenticated=false;
  await bot.handleUpdate(callback(id,'confirm'));assert.deepEqual(shipchat.otpSent,['0552222222']);assert.equal(shipchat.lastOrderBody,undefined);await bot.handleUpdate(update(id,'123456'));assert.equal(s.stage,'choosing_carrier');assert.equal(s.fields.senderPhone,'0550000000');assert.equal(s.fields.recipientPhone,'0551111111');
