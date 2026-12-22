@@ -239,6 +239,14 @@ class Bot {
       }
       const text = (message.text || '').trim();
       if (!text) {
+        if (session.stage === STAGES.VERIFYING || session.historyLogin?.phase === 'code') {
+          return this.send(chatId, 'ما زلنا ننتظر رمز التحقق. اكتب الرمز المرسل برسالة نصية إلى جوالك للمتابعة.', {
+            reply_markup: { inline_keyboard: [[{
+              text: 'إعادة إرسال الرمز',
+              callback_data: session.historyLogin?.phase === 'code' ? 'account:resend' : 'resend_otp',
+            }]] },
+          });
+        }
         await this.send(chatId, 'أرسل لي تفاصيل الشحنة كتابةً لو سمحت 🙂');
         return;
       }
