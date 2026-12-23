@@ -32,7 +32,7 @@ function invoice(row) {
   if (!Number.isSafeInteger(attempt.amount) || attempt.amount<=0 || attempt.currency!=='SAR' || attempt.amount!==Math.round(quote.priceSar*100)) fail('مبلغ الفاتورة يحتاج مراجعة.',409);
   return {attempt,quote};
 }
-function mint(row,invoiceId) {
+function mint(row,invoiceId,variant) {
   if (!invoiceId || row.payment_id!==invoiceId) fail('تغيرت فاتورة الطلب؛ حدّث رسالة الدفع.',409);
   const {attempt}=invoice(row);
   const expiry=attempt.expired_at ? Date.parse(attempt.expired_at) : Date.parse(attempt.created_at.replace(' ','T')+'Z')+TTL;
@@ -42,7 +42,10 @@ function mint(row,invoiceId) {
   const base=origin();
   db.prepare('DELETE FROM telegram_checkouts WHERE expires_at<=?').run(Date.now()-RETURN_TTL);
   db.prepare('INSERT INTO telegram_checkouts(id,token_hash,order_id,invoice_id,expires_at) VALUES(?,?,?,?,?)').run(id,hash(token),row.id,invoiceId,expiresAt);
-  return {url:`${base}/telegram-checkout/${id}#checkout=${token}`,expiresAt};
+  // One capability table backs both page paths: /telegram-checkout/ is the
+  // original, /checkout/ is the neutral alias other channels hand out.
+  const segment=variant==='neutral' ? 'checkout' : 'telegram-checkout';
+  return {url:`${base}/${segment}/${id}#checkout=${token}`,expiresAt};
 }
 function access(req) {
   const id=String(req.params.id || ''), token=String(req.get('Authorization') || '').match(/^Bearer ([a-f0-9]{64})$/)?.[1];
@@ -95,7 +98,7 @@ function mount(app,asyncH,{owned,ownerHashes}) {
   app.post('/api/orders/:id/telegram-checkout',limit(20,60_000,200),(req,res)=>{
     const row=owned(req,res,req.params.id);
     if (!ownerHashes(req,res).includes(row.owner_hash)) fail('صفحة الدفع متاحة لصاحب الطلب فقط.',403);
-    res.json({ok:true,...mint(row,req.body?.invoiceId)});
+    res.json({ok:true,...mint(row,req.body?.invoiceId,req.body?.variant==='neutral'?'neutral':'telegram')});
   });
   app.use('/api/telegram-checkout',limit(60,60_000,1000));
   app.get('/api/telegram-checkout/:id',(req,res)=>{const {link,row}=access(req);res.json(view(link,row));});
@@ -114,11 +117,16 @@ function mount(app,asyncH,{owned,ownerHashes}) {
     await refresh(link,row,()=>receiptAccess(req));
     res.json(receiptView(receiptAccess(req).row));
   }));
-  app.get('/telegram-checkout/:id',(req,res)=>{
+  const checkoutPage=(req,res)=>{
     if (!/^[a-f0-9]{32}$/.test(req.params.id)) return res.status(404).send('Not found');
     res.removeHeader('X-Frame-Options');
     res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self' https://telegram.org https://applepay.cdn-apple.com; style-src 'self' 'unsafe-inline'; font-src 'self' https://applepay.cdn-apple.com; img-src 'self' data:; connect-src 'self' https://api.moyasar.com; object-src 'none'; base-uri 'none'; frame-ancestors https://web.telegram.org; form-action 'self'"});
     res.sendFile(path.join(__dirname,'..','public','telegram-checkout.html'));
-  });
+  };
+  app.get('/telegram-checkout/:id',checkoutPage);
+  // Neutral alias: the identical page and capability, without the
+  // Telegram name in the path customers see (e.g. Instagram DMs). The
+  // page script derives the id from the path and calls the same APIs.
+  app.get('/checkout/:id',checkoutPage);
 }
 module.exports={mount};
