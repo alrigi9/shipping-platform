@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+ <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
+ <title>بوليصة الشحن — ShipChat</title>
+ <link rel="stylesheet" href="/waybill.css"><script defer src="/waybill.js"></script>
+</head>
+<body><main>
+ <header><span class="brand" dir="ltr">ShipChat</span><span>شيب شات</span></header>
+ <section class="card" aria-labelledby="title">
+  <p class="eyebrow">جاهزة للعرض والطباعة</p><h1 id="title">بوليصة الشحن</h1>
+  <p id="status" role="status" aria-live="polite">جارٍ تحميل البوليصة…</p>
+  <dl id="details" hidden>
+   <div><dt>رقم الطلب</dt><dd id="order" dir="ltr"></dd></div>
+   <div><dt>شركة الشحن</dt><dd id="carrier"></dd></div>
+   <div><dt>رقم التتبع</dt><dd id="tracking" dir="ltr"></dd></div>
+  </dl>
+  <div class="actions" id="actions" hidden>
+   <a id="view" target="_blank" rel="noopener">عرض البوليصة</a>
+   <a id="download" class="secondary">تحميل PDF</a>
+  </div>
+  <button id="retry" class="secondary" hidden>إعادة المحاولة</button>
+  <p class="hint" id="hint" hidden>يمكنك فتح الملف بحجم كامل أو حفظه للطباعة والمشاركة.</p>
+ </section>
+ <footer>احتفظ برابط البوليصة وشاركه مع الشخص المعني بالشحنة فقط.</footer>
+</main></body></html>

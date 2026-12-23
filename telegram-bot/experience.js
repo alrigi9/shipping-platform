@@ -105,10 +105,15 @@ class Experience {
   if(action==='support')return this.support(chatId,id,this.bot.delivery.client(j));
   if(action==='terms')return this.bot.send(chatId,[j.selectedCourier?.name,...(j.selectedCourier?.service?.notices||[]),j.selectedCourier?.service?.warning].filter(Boolean).join('\n')||'لا توجد شروط إضافية واردة من الشركة.');
   if(action==='pay')return this.pay(j);
-  if(action==='label'){
+  if(action==='label'||action==='view-label'){
    const o=await this.bot.delivery.client(j).getOrder(id);if(!o.result?.trackingId)return this.bot.send(chatId,'البوليصة لم تصدر بعد. متابعة الطلب مستمرة.');
    if(!j.deliveryMessageId)return this.bot.delivery.check(j,{force:true});
-   const pdf=await this.bot.delivery.client(j).downloadLabel(id);return this.bot.telegram.sendDocument(chatId,pdf,`waybill-${o.result.trackingId}.pdf`,'نسخة من بوليصة '+j.orderNumber);
+   if(action==='view-label'){
+    if(!await this.bot.delivery.waybillLink(j))return this.bot.send(chatId,'تعذر تجهيز رابط العرض الآن. يمكنك تنزيل الملف المرفق أو المحاولة مجددًا.');
+   }else{
+    const pdf=await this.bot.delivery.client(j).downloadLabel(id);await this.bot.telegram.sendDocument(chatId,pdf,`waybill-${o.result.trackingId}.pdf`,'نسخة من بوليصة '+j.orderNumber);
+   }
+   return this.bot.delivery.card(j,'بوليصة طلبك '+j.orderNumber+' جاهزة للعرض والتنزيل.');
   }
   j.blocked=false;return this.bot.delivery.check(j,{force:true});
  }

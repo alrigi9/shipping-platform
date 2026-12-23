@@ -188,6 +188,10 @@ class ShipChatClient {
     return this.requestWithRetry(`/api/orders/${encodeURIComponent(orderId)}/retry-creation`, { method: 'POST', body: {} });
   }
 
+  async createWaybillLink(orderId) {
+    return this.requestWithRetry(`/api/orders/${encodeURIComponent(orderId)}/waybill-link`, {method:'POST',body:{}});
+  }
+
   // Refresh payment state from Moyasar and issue the shipment when
   // paid (fulfill). Returns the order view; `result` is present once
   // the waybill is issued.

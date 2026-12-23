@@ -139,6 +139,7 @@ function responseView(req,res,row){const result=customerView(row);if(!ownerHashe
 function responseResult(req,res,row){return responseView(req,res,row).result;}
 function mount(app, asyncH, applyPricing) {
   require('./telegram-checkout').mount(app,asyncH,{owned,ownerHashes});
+  require('./waybill-links').mount(app,asyncH,{owned,ownerHashes});
   app.get('/api/session',(req,res)=>{owner(req,res,true);res.json({ok:true});});
   app.get('/api/orders', (req, res) => {
     const page=Math.max(1,Math.min(100000,Math.floor(Number(req.query.page)||1))),hashes=ownerHashes(req,res);

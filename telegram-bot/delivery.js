@@ -49,7 +49,23 @@ class DeliveryQueue {
     const due=[...this.jobs.values()].filter(j=>!j.closed&&!j.blocked&&j.nextAt<=Date.now()&&!this.busy.has(j.orderId));
     await Promise.all(due.slice(0,Math.max(0,2-this.busy.size)).map(j=>this.check(j)));
   }
-  buttons(j){return {reply_markup:{inline_keyboard:[
+  async waybillLink(j){
+    if(j.waybillUrl&&j.waybillExpiresAt>Date.now()+60000)return j.waybillUrl;
+    j.waybillUrl=null;j.waybillExpiresAt=0;
+    try{
+      const link=await this.client(j).createWaybillLink?.(j.orderId);
+      if(!link)return null;
+      const u=new URL(link.url);
+      if(u.protocol!=='https:'||u.hostname!=='shipchat.app'||u.port||u.username||u.password||u.search||!/^\/waybill\/[a-f0-9]{32}$/.test(u.pathname)||!/^#access=[a-f0-9]{64}$/.test(u.hash)||!Number.isSafeInteger(link.expiresAt)||link.expiresAt<=Date.now())return null;
+      j.waybillUrl=u.href;j.waybillExpiresAt=link.expiresAt;this.save();return j.waybillUrl;
+    }catch{return null;} // A page-link failure must never prevent the attached PDF from arriving.
+  }
+  buttons(j){
+    if(j.deliveryMessageId)return {reply_markup:{inline_keyboard:[
+      [j.waybillUrl&&j.waybillExpiresAt>Date.now()?{text:'عرض وتحميل البوليصة',url:j.waybillUrl}:{text:'عرض وتحميل البوليصة',callback_data:`order:${j.orderId}:view-label`}],
+      [{text:'إعادة إرسال PDF',callback_data:`order:${j.orderId}:label`},{text:'تحديث الحالة',callback_data:`order:${j.orderId}:refresh`}],
+    ]}};
+    return {reply_markup:{inline_keyboard:[
     ...(j.deliveryMessageId?[[{text:'📄 تنزيل البوليصة',callback_data:`order:${j.orderId}:label`}]]:j.paymentUrl&&!j.paymentAcked?[[j.checkoutUrl?{text:'💳 إكمال الدفع',web_app:{url:j.checkoutUrl}}:{text:'💳 إكمال الدفع',url:j.paymentUrl}]]:[]),
     [{text:'تحديث الحالة',callback_data:`order:${j.orderId}:refresh`},{text:'مساعدة',callback_data:`order:${j.orderId}:support`}],
     ...(!j.selectedCourier&&!j.paymentAcked?[[{text:'اختيار شركة الشحن',callback_data:`order:${j.orderId}:choose`}]]:[]),
@@ -57,6 +73,7 @@ class DeliveryQueue {
     ...(!j.paymentAcked&&j.selectedCourier&&!j.deliveryMessageId&&(!j.paymentUrl||['payment_expired','payment_failed'].includes(j.kind))?[[{text:'مراجعة / تجديد رابط الدفع',callback_data:`order:${j.orderId}:pay`}]]:[]),
   ]}};}
   async card(j,text){
+    if(j.deliveryMessageId)await this.waybillLink(j);
     const options=this.buttons(j);
     if(j.cardId){try{await this.bot.telegram.editMessageText(j.chatId,j.cardId,text,options);return;}catch(e){if(/message is not modified/i.test(e.telegramDescription||e.message))return;if(e.status===403)throw e;}}
     const sent=await this.bot.telegram.sendMessage(j.chatId,text,options);j.cardId=sent.message_id;this.save();
