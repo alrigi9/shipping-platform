@@ -120,3 +120,23 @@ test('receipt proof has a bounded return grace period and is invalidated by invo
   const old=Date.now()-25*3600e3;db.prepare('UPDATE telegram_checkouts SET expires_at=? WHERE id=?').run(old,link.id);
   assert.equal((await req(route,undefined,{Authorization:'Bearer '+makeProof(old)})).status,410);
 });
+
+test('neutral variant mints a /checkout/ link backed by the same capability and page',async()=>{
+  const f=fixture();
+  const r=await req('/api/orders/'+f.id+'/telegram-checkout',{invoiceId:f.invoiceId,variant:'neutral'},f.headers);
+  assert.equal(r.status,200);const result=await r.json(),url=new URL(result.url);
+  const id=url.pathname.split('/').pop(),params=new URLSearchParams(url.hash.slice(1)),accessToken=params.get('checkout');
+  assert.equal(url.origin,'https://shipchat.app');assert.equal(url.pathname,'/checkout/'+id);
+  assert.match(accessToken,/^[a-f0-9]{64}$/);
+  assert.ok(db.prepare('SELECT 1 FROM telegram_checkouts WHERE id=?').get(id),'one shared capability table');
+  // The identical checkout page is served on the neutral path too.
+  const page=await req('/checkout/'+id),html=await page.text();
+  assert.equal(page.status,200);assert.match(html,/id="moyasar-form"/);
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors https:\/\/web.telegram.org/);
+  assert.match(page.headers.get('cache-control'),/no-store/);
+  // And the capability API accepts the neutral-minted token unchanged.
+  const view=await req('/api/telegram-checkout/'+id,undefined,{Authorization:'Bearer '+accessToken});
+  assert.equal(view.status,200);assert.equal((await view.json()).amount,1699);
+  // The default mint keeps the original Telegram path.
+  const legacy=await mint(f);assert.match(new URL(legacy.url).pathname,/^\/telegram-checkout\/[a-f0-9]{32}$/);
+});
