@@ -36,6 +36,20 @@ Markup translation notes:
   updates arrive as fresh messages (its existing non-403 fallback).
 - The waybill PDF is uploaded through the same Zernio send endpoint as
   a multipart `attachment` (Instagram accepts PDF up to 25 MB).
+- Waybill delivery is consolidated on this channel (the transport
+  declares `capabilities.consolidatedDelivery`): exactly one send —
+  the PDF with the full summary (order, tracking, carrier, price) as
+  its caption, plus the direct shipchat.app waybill page link
+  (`/waybill/<id>`, the 7-day scoped capability minted by
+  `server/waybill-links.js`) — and no follow-up delivery card. The
+  attachment itself opens through Meta's CDN with an external-link
+  warning, so the caption link is the clean path to the same PDF.
+  Telegram's delivery sequence (PDF, then the editable card with the
+  waybill URL button) is unchanged.
+- Payment links use the neutral `/checkout/<id>` path on this channel
+  (`capabilities.neutralCheckout`): the identical checkout page and
+  capability as `/telegram-checkout/<id>`, which remains the path the
+  Telegram bot hands out.
 
 ## Environment variables (server)
 
@@ -116,6 +130,6 @@ Markup translation notes:
 
 ## Tests
 
-`telegram-bot/test/zernio-instagram.test.js` — 22 tests, all passing.
+`telegram-bot/test/zernio-instagram.test.js` — 24 tests, all passing.
 Full repo suite (`node --test test/*.test.js telegram-bot/test/*.test.js`,
-the CI selection): 311 passing, 0 failing.
+the CI selection): 445 passing, 0 failing.
