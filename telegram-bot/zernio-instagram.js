@@ -71,12 +71,18 @@ function convertSend(text, extra = {}) {
 
   const callbacks = [];
   const links = [];
+  const ordered = [];
   for (const row of markup.inline_keyboard) {
     for (const button of row || []) {
       if (!button || !button.text) continue;
-      if (button.callback_data) callbacks.push({ title: button.text, payload: CALLBACK_PREFIX + button.callback_data });
-      else if (button.url) links.push({ title: button.text, url: button.url });
-      else if (button.web_app?.url) links.push({ title: button.text, url: button.web_app.url });
+      if (button.callback_data) {
+        callbacks.push({ title: button.text, payload: CALLBACK_PREFIX + button.callback_data });
+        ordered.push({ type:'postback', title:clip(button.text), payload:CALLBACK_PREFIX + button.callback_data });
+      } else if (button.url || button.web_app?.url) {
+        const url=button.url || button.web_app.url;
+        links.push({ title:button.text, url });
+        ordered.push({ type:'url', title:clip(button.text), url });
+      }
     }
   }
   const linkLines = () => links.map((link) => `${link.title}: ${link.url}`);
@@ -91,10 +97,7 @@ function convertSend(text, extra = {}) {
   }
 
   if (callbacks.length + links.length <= MAX_BUTTONS && body.message.length <= BUTTON_TEXT_LIMIT) {
-    body.buttons = [
-      ...callbacks.map((b) => ({ type: 'postback', title: clip(b.title), payload: b.payload })),
-      ...links.map((link) => ({ type: 'url', title: clip(link.title), url: link.url })),
-    ];
+    body.buttons = ordered;
     return { body, list };
   }
 

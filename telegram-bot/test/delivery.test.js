@@ -49,3 +49,26 @@ test('late verified payment reopens a closed unpaid watch but never bypasses a b
 test('graceful shutdown waits for active delivery work before completing',async t=>{
  const f=fixture(t);f.bot.delivery.busy.add('in-flight');let completed=false;const draining=f.bot.drain(1000).then(result=>{completed=true;return result;});await new Promise(r=>setTimeout(r,10));assert.equal(completed,false);f.bot.delivery.busy.clear();assert.equal(await draining,true);assert.equal(f.bot.running,false);
 });
+
+test('issued shipments keep the PDF and offer a real Instagram URL button to the scoped page',async t=>{
+ const f=fixture(t),j=f.track('order-page');let mints=0,card;
+ f.client.createWaybillLink=async()=>{mints++;return{url:'https://shipchat.app/waybill/'+'a'.repeat(32)+'#access='+'b'.repeat(64),expiresAt:Date.now()+86400000};};
+ f.telegram.sendMessage=async(chat,text,options)=>{card=options;return{message_id:100};};
+ await f.bot.delivery.check(j);assert.equal(f.sends,1);assert.equal(mints,1);
+ const {convertSend}=require('../zernio-instagram'),converted=convertSend('بوليصتك جاهزة',card);
+ assert.equal(converted.body.buttons.length,3);assert.equal(converted.body.buttons[0].type,'url');
+ assert.equal(converted.body.buttons[0].url,j.waybillUrl);
+ assert.ok(card.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='order:order-page:label'));
+ assert.equal(loadPendingPayments(f.bot.pendingPaymentsPath)[0].waybillUrl,j.waybillUrl);
+ await f.bot.delivery.check(j,{force:true});assert.equal(mints,1);assert.equal(f.sends,1);
+ j.waybillExpiresAt=0;await f.bot.delivery.check(j,{force:true});assert.equal(mints,2);assert.equal(f.sends,1);
+});
+test('a missing page service never blocks or duplicates the PDF and can recover on refresh',async t=>{
+ const f=fixture(t),j=f.track('order-page-failure');f.client.createWaybillLink=async()=>{throw new Error('offline');};
+ await f.bot.delivery.check(j);assert.equal(f.sends,1);assert.ok(j.deliveryMessageId);assert.equal(j.waybillUrl,null);
+ assert.equal(f.bot.delivery.buttons(j).reply_markup.inline_keyboard[0][0].callback_data,'order:order-page-failure:view-label');
+ f.client.createWaybillLink=async()=>({url:'https://foreign.example/waybill/'+'a'.repeat(32)+'#access='+'b'.repeat(64),expiresAt:Date.now()+86400000});
+ assert.equal(await f.bot.delivery.waybillLink(j),null);
+ f.client.createWaybillLink=async()=>({url:'https://shipchat.app/waybill/'+'a'.repeat(32)+'#access='+'b'.repeat(64),expiresAt:Date.now()+86400000});
+ await f.bot.delivery.check(j,{force:true});assert.ok(j.waybillUrl);assert.equal(f.sends,1);
+});
