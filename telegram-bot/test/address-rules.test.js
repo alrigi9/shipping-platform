@@ -119,7 +119,9 @@ const callback = (chatId, data, messageId = 50) => ({
   callback_query: { id: `cb-${messageId}`, data, message: { message_id: messageId, chat: { id: chatId } } },
 });
 async function chooseRole(bot, chatId, role) {
-  await bot.handleUpdate(callback(chatId, `role:${bot.sessionFor(chatId).roleToken}:${role}`));
+  // Address/parser fixture starts after the separately tested identity gate.
+  const s=bot.sessionFor(chatId);s.chooseRole(role);
+  await bot.locations.start(chatId,s,{});
 }
 
 // The real pasted store message (verbatim shape from the owner).

@@ -204,7 +204,7 @@ class Experience {
    if(rest[0]==='save')return this.bot.send(chatId,this.saveDraft(chatId)?'حُفظت نسخة مشفّرة من المسودة لمدة ساعتين. استعدها من الرئيسية.':'الحفظ متاح قبل إنشاء الطلب.');
    if(rest[0]==='delete'){this.deleteDraft(chatId);return this.bot.send(chatId,'حُذفت المسودة المحفوظة.');}
    const r=loadPendingPayments(this.draftPath).find(r=>String(r.chatId)===String(chatId)&&r.expiresAt>Date.now());if(!r)return this.bot.send(chatId,'لا توجد مسودة سارية.');
-   s.resetForNewOrder();s.chooseRole(r.creatorRole);Object.assign(s.fields,r.fields,r.ids);s.preferred=r.preferred;return this.bot.promptMissing(chatId,s);
+   s.resetForNewOrder();s.chooseRole(r.creatorRole);Object.assign(s.fields,r.fields,r.ids);s.preferred=r.preferred;return this.bot.beginCreator(chatId,s);
   }
   if(kind==='flow'){
    if(!editable(s)&&!s.creatorRole)return this.home(chatId);if(s.orderId)return this.orders(chatId);
