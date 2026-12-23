@@ -351,3 +351,38 @@ test('the Bot brain answers a first Instagram DM with the role picker through Ze
     bot.stop();
   }
 });
+
+test('the transport declares the Instagram channel capabilities', () => {
+  const { client } = recordingClient();
+  const transport = new ZernioInstagramTransport({ client, accountId: ACCOUNT_ID, repliesEnabled: true, logger: silentLogger });
+  assert.deepEqual({ ...transport.capabilities }, { consolidatedDelivery: true, neutralCheckout: true });
+});
+
+// The brain asks the server for the checkout page variant the channel
+// declares: neutral /checkout/ on Instagram, /telegram-checkout/ elsewhere.
+test('the brain mints the neutral checkout path only for channels that declare it', async () => {
+  const seen = [];
+  const shipchatClientFactory = () => ({
+    createEmbeddedCheckout: async (orderId, invoiceId, { variant } = {}) => {
+      seen.push(variant);
+      const segment = variant === 'neutral' ? 'checkout' : 'telegram-checkout';
+      return { ok: true, url: `https://shipchat.app/${segment}/${'a'.repeat(32)}#checkout=${'b'.repeat(64)}` };
+    },
+  });
+  const pendingPaymentsPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ig-checkout-')), 'pending.json');
+  const base = { agent: {}, shipchatBaseUrl: 'http://127.0.0.1:9', shipchatClientFactory, pendingPaymentsPath };
+  const igBot = new Bot({ ...base, telegram: new ZernioInstagramTransport({ client: recordingClient().client, accountId: ACCOUNT_ID, repliesEnabled: true, logger: silentLogger }) });
+  const tgBot = new Bot({ ...base, telegram: { sendMessage: async () => ({ message_id: 1 }), editMessageText: async () => true, sendDocument: async () => ({ message_id: 2 }) } });
+  try {
+    const igSession = { orderId: 'o-ig', invoiceId: 'inv-1', checkoutUrl: null };
+    await igBot.prepareEmbeddedCheckout('chat-ig', igSession);
+    assert.match(igSession.checkoutUrl, /^https:\/\/shipchat\.app\/checkout\/a{32}#checkout=b{64}$/);
+    const tgSession = { orderId: 'o-tg', invoiceId: 'inv-1', checkoutUrl: null };
+    await tgBot.prepareEmbeddedCheckout('chat-tg', tgSession);
+    assert.match(tgSession.checkoutUrl, /^https:\/\/shipchat\.app\/telegram-checkout\/a{32}#checkout=b{64}$/);
+    assert.deepEqual(seen, ['neutral', 'telegram']);
+  } finally {
+    igBot.stop();
+    tgBot.stop();
+  }
+});

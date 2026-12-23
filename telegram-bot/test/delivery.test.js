@@ -72,3 +72,41 @@ test('a missing page service never blocks or duplicates the PDF and can recover 
  f.client.createWaybillLink=async()=>({url:'https://shipchat.app/waybill/'+'a'.repeat(32)+'#access='+'b'.repeat(64),expiresAt:Date.now()+86400000});
  await f.bot.delivery.check(j,{force:true});assert.ok(j.waybillUrl);assert.equal(f.sends,1);
 });
+
+// Consolidated channels (Instagram): the delivery sequence is a single
+// captioned PDF — summary + the scoped shipchat.app waybill page link —
+// with no follow-up card and no second copy. Telegram keeps its card.
+function channelFixture(t,{capabilities,linkFails=false}={}){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'delivery-channel-'));const messages=[],documents=[];
+ const client={ensureSession:async()=>{},syncOrder:async id=>({state:'shipped',result:{trackingId:id+'-track',status:'in_transit',priceSar:20}}),getOrder:async id=>({result:{trackingId:id+'-track',status:'in_transit'}}),downloadLabel:async()=>Buffer.from('%PDF-fixture'),reportDelivery:async()=>{},
+  createWaybillLink:async()=>{if(linkFails)throw new Error('link unavailable');return {url:`https://shipchat.app/waybill/${'a'.repeat(32)}#access=${'b'.repeat(64)}`,expiresAt:Date.now()+86400000};}};
+ const telegram={...(capabilities?{capabilities}:{}),sendMessage:async(chatId,text)=>{messages.push(text);return{message_id:100};},editMessageText:async()=>true,sendDocument:async(chatId,buf,name,caption)=>{documents.push({name,caption});return{message_id:101};}};
+ const bot=new Bot({telegram,agent:{},shipchatClientFactory:()=>client,pendingPaymentsPath:path.join(dir,'jobs.json'),paymentPollIntervalMs:60000,paymentPollMaxAttempts:40});
+ t.after(()=>{bot.stop();fs.rmSync(dir,{recursive:true,force:true});});
+ const s=bot.sessionFor(1);s.orderId='order-ig';s.orderNumber='order-ig';s.selectedCourier={name:'Fixture'};
+ const job=bot.delivery.track(1,s);
+ return {bot,job,messages,documents};
+}
+test('instagram delivery is one captioned PDF with the waybill page link and no follow-up card',async t=>{
+ const f=channelFixture(t,{capabilities:{consolidatedDelivery:true,neutralCheckout:true}});
+ await f.bot.delivery.check(f.job);
+ assert.equal(f.documents.length,1);assert.equal(f.messages.length,0,'no separate summary card on a consolidated channel');
+ const caption=f.documents[0].caption;
+ assert.match(caption,/رقم الطلب: order-ig/);assert.match(caption,/رقم التتبع: order-ig-track/);assert.match(caption,/شركة الشحن: Fixture/);assert.match(caption,/السعر: 20 ريال/);
+ assert.match(caption,/عرض وتحميل البوليصة: https:\/\/shipchat\.app\/waybill\/a{32}#access=b{64}/);
+ assert.ok(f.job.deliveryMessageId);
+ await f.bot.delivery.check(f.job);assert.equal(f.documents.length,1,'polling never repeats the PDF');assert.equal(f.messages.length,0);
+});
+test('instagram delivery still succeeds when the waybill link cannot be minted',async t=>{
+ const f=channelFixture(t,{capabilities:{consolidatedDelivery:true},linkFails:true});
+ await f.bot.delivery.check(f.job);
+ assert.equal(f.documents.length,1);assert.equal(f.messages.length,0);
+ assert.doesNotMatch(f.documents[0].caption,/shipchat\.app\/waybill\//);assert.ok(f.job.deliveryMessageId);
+});
+test('telegram delivery keeps its follow-up card after the PDF and no link in the caption',async t=>{
+ const f=channelFixture(t);
+ await f.bot.delivery.check(f.job);
+ assert.equal(f.documents.length,1);assert.equal(f.messages.length,1);
+ assert.match(f.messages[0],/^✅ صدرت بوليصتك وأُرسلت هنا/);
+ assert.doesNotMatch(f.documents[0].caption,/shipchat\.app\/waybill\//,'no waybill link is minted into the Telegram caption');
+});

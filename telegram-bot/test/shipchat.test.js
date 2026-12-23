@@ -122,3 +122,13 @@ test('OTP feedback exposes customer validation but hides transport/provider deta
  assert.doesNotMatch(otpErrorMessage(new Error('internal-secret'),true),/internal-secret/);
  assert.doesNotMatch(otpErrorMessage(new ShipChatError('provider-secret',502),false),/provider-secret/);
 });
+
+test('embedded checkout forwards the channel variant only when one is requested',async()=>{
+ const seen=[];
+ const client=new ShipChatClient('http://fixture',async(url,options)=>{seen.push({url,body:JSON.parse(options.body)});return jsonResponse(200,{ok:true,url:'https://shipchat.app/checkout/'+'a'.repeat(32)});});
+ await client.createEmbeddedCheckout('order-1','inv-1');
+ await client.createEmbeddedCheckout('order-1','inv-1',{variant:'neutral'});
+ assert.equal(seen[0].url,'http://fixture/api/orders/order-1/telegram-checkout');
+ assert.deepEqual(seen[0].body,{invoiceId:'inv-1'});
+ assert.deepEqual(seen[1].body,{invoiceId:'inv-1',variant:'neutral'});
+});
