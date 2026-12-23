@@ -5,14 +5,11 @@ const {ShipChatClient}=require('./shipchat');
 const terminal=/^(delivered|تم التسليم|cancelled|canceled|returned|مرتجع)$/i;
 class DeliveryQueue {
   constructor(bot){this.bot=bot;this.jobs=new Map();this.clients=new Map();this.busy=new Set();this.timer=null;this.controlAt=0;this.maintenanceBusy=false;}
-  // Channels whose client cannot edit a sent message into a persistent
-  // card (Instagram) declare consolidatedDelivery: the waybill goes out
-  // as one captioned PDF (summary + the scoped waybill page link) with
-  // no follow-up card. Telegram's client declares no capabilities, so
-  // its sequence — PDF, then the editable card — is exactly as before.
+  // Instagram receives the PDF plus one compact summary with real action
+  // buttons. Retrying a missing summary must never resend an accepted PDF.
   consolidated(){return !!this.bot.telegram?.capabilities?.consolidatedDelivery;}
   save(){savePendingPayments(this.bot.pendingPaymentsPath,[...this.jobs.values()]);}
-  load(){for(const r of loadPendingPayments(this.bot.pendingPaymentsPath))this.jobs.set(r.orderId,{...r,reportPending:r.reportPending||(r.v===2?null:'watching'),selectedCourier:r.selectedCourier||(r.courierName?{name:r.courierName,priceSar:r.courierPriceSar}:null),v:2,createdAt:r.createdAt||r.updatedAt||Date.now(),nextAt:0});}
+  load(){for(const r of loadPendingPayments(this.bot.pendingPaymentsPath))this.jobs.set(r.orderId,{...r,reportPending:r.reportPending||(r.v===2?null:'watching'),selectedCourier:r.selectedCourier||(r.courierName?{name:r.courierName,priceSar:r.courierPriceSar}:null),v:2,deliveryCardSent:r.deliveryCardSent??!!(r.deliveryMessageId&&r.cardId),createdAt:r.createdAt||r.updatedAt||Date.now(),nextAt:0});}
   client(job){
     if(!this.clients.has(job.orderId)){
       const client=this.bot.shipchatClientFactory(job.chatId);
@@ -69,7 +66,12 @@ class DeliveryQueue {
   buttons(j){
     if(j.deliveryMessageId)return {reply_markup:{inline_keyboard:[
       [j.waybillUrl&&j.waybillExpiresAt>Date.now()?{text:'عرض وتحميل البوليصة',url:j.waybillUrl}:{text:'عرض وتحميل البوليصة',callback_data:`order:${j.orderId}:view-label`}],
-      [{text:'إعادة إرسال PDF',callback_data:`order:${j.orderId}:label`},{text:'تحديث الحالة',callback_data:`order:${j.orderId}:refresh`}],
+      [{text:j.creatorRole==='broker'?'مشاركة للعميل':'إعادة إرسال PDF',callback_data:`order:${j.orderId}:${j.creatorRole==='broker'?'share':'label'}`},{text:'تحديث الحالة',callback_data:`order:${j.orderId}:refresh`}],
+    ]}};
+    if(this.consolidated())return {reply_markup:{inline_keyboard:[
+      ...(!j.paymentAcked&&j.selectedCourier?[[(!j.paymentUrl||['payment_expired','payment_failed'].includes(j.kind))?{text:'تجديد رابط الدفع',callback_data:`order:${j.orderId}:pay`}:{text:`ادفع ${j.selectedCourier?.priceSar??j.courierPriceSar} ريال`,url:j.checkoutUrl||j.paymentUrl}]]:[]),
+      [{text:'تحديث الدفع',callback_data:`order:${j.orderId}:refresh`}],
+      [j.selectedCourier?{text:'شروط الشركة',callback_data:`order:${j.orderId}:terms`}:{text:'اختيار الشركة',callback_data:`order:${j.orderId}:choose`}],
     ]}};
     return {reply_markup:{inline_keyboard:[
     ...(j.deliveryMessageId?[[{text:'📄 تنزيل البوليصة',callback_data:`order:${j.orderId}:label`}]]:j.paymentUrl&&!j.paymentAcked?[[j.checkoutUrl?{text:'💳 إكمال الدفع',web_app:{url:j.checkoutUrl}}:{text:'💳 إكمال الدفع',url:j.paymentUrl}]]:[]),
@@ -82,7 +84,7 @@ class DeliveryQueue {
     if(j.deliveryMessageId)await this.waybillLink(j);
     const options=this.buttons(j);
     if(j.cardId){try{await this.bot.telegram.editMessageText(j.chatId,j.cardId,text,options);return;}catch(e){if(/message is not modified/i.test(e.telegramDescription||e.message))return;if(e.status===403)throw e;}}
-    const sent=await this.bot.telegram.sendMessage(j.chatId,text,options);j.cardId=sent.message_id;this.save();
+    const sent=await this.bot.telegram.sendMessage(j.chatId,text,options);if(!sent?.message_id)throw new Error('Missing card acknowledgement');j.cardId=sent.message_id;this.save();
   }
   async report(j,event){
     try{await this.client(j).reportDelivery?.(j.orderId,{event,attempts:j.deliveryAttempts||0,messageId:j.deliveryMessageId||null});j.reportPending=null;}catch{j.reportPending=event;}
@@ -101,17 +103,14 @@ class DeliveryQueue {
           j.paymentAcked=true;
           await this.report(j,'label_ready');
           await this.deliver(j,order.result);
-          // Consolidated channels already sent the full summary as the
-          // PDF caption; a second card would only duplicate it (and its
-          // label button would re-send a copy of the file).
-          if(!this.consolidated()){
-            const text=`✅ صدرت بوليصتك وأُرسلت هنا\n${j.orderNumber} · ${j.selectedCourier?.name||''}\nرقم التتبع: ${j.trackingId}`;
-            await this.card(j,text);
-          }
+          await this.completedCard(j);
+
+        } else if(this.consolidated()&&!j.deliveryCardSent){
+          await this.completedCard(j);
         } else if(force || (order.result.status && order.result.status!==j.lastTracking)){
           const text=`📦 تحديث شحنتك ${j.orderNumber}\n${order.result.status}\nرقم التتبع: ${j.trackingId}`;
           // Only actual provider state changes trigger a notification.
-          if(j.lastTracking&&order.result.status!==j.lastTracking)await this.bot.telegram.sendMessage(j.chatId,text,this.buttons(j));
+          if(!this.consolidated()&&j.lastTracking&&order.result.status!==j.lastTracking)await this.bot.telegram.sendMessage(j.chatId,text,this.buttons(j));
           await this.card(j,text);
         }
         j.lastTracking=order.result.status||j.lastTracking||'';j.kind='tracking';
@@ -136,19 +135,16 @@ class DeliveryQueue {
       if(force)await this.bot.send(j.chatId,'تعذر التحديث الآن. سنعيد المحاولة تلقائيًا؛ لا تدفع مرة أخرى.');
     }finally{this.busy.delete(j.orderId);}
   }
+  async completedCard(j){
+    await this.card(j,`${this.consolidated()?'✅ بوليصتك جاهزة':'✅ صدرت بوليصتك وأُرسلت هنا'}\n${j.orderNumber} · ${j.selectedCourier?.name||''}\nرقم التتبع: ${j.trackingId}`);
+    j.deliveryCardSent=true;this.save();
+  }
   async deliver(j,result){
     if(j.deliveryMessageId)return;
     j.deliveryAttempts=(j.deliveryAttempts||0)+1;this.save();
     const pdf=await this.client(j).downloadLabel(j.orderId);
-    let caption=`✅ بوليصة شحنتك\nرقم الطلب: ${j.orderNumber}\nرقم التتبع: ${result.trackingId}\nشركة الشحن: ${j.selectedCourier?.name||''}\nالسعر: ${result.priceSar} ريال`;
-    if(this.consolidated()){
-      // The attachment itself opens through the channel provider's CDN
-      // interstitial; add the direct shipchat.app waybill page link
-      // (server/waybill-links.js) to the same delivery. Best-effort:
-      // waybillLink() already swallows failures, the PDF is the delivery.
-      const url=await this.waybillLink(j);
-      if(url)caption+=`\nعرض وتحميل البوليصة: ${url}`;
-    }
+    const caption=this.consolidated()?`بوليصة ${j.orderNumber}`:`✅ بوليصة شحنتك\nرقم الطلب: ${j.orderNumber}\nرقم التتبع: ${result.trackingId}\nشركة الشحن: ${j.selectedCourier?.name||''}${j.creatorRole==='broker'?'':`\nالسعر: ${result.priceSar} ريال`}`;
+
     const receipt=await this.bot.telegram.sendDocument(j.chatId,pdf,`waybill-${result.trackingId}.pdf`,caption);
     if(!receipt?.message_id)throw new Error('Missing Telegram delivery acknowledgement');
     j.deliveryMessageId=receipt.message_id;j.deliveredAt=Date.now();this.save();

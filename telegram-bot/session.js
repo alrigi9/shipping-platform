@@ -105,6 +105,7 @@ class Session {
     this.verificationPurpose = 'order';
     this.creatorVerifiedPhone = null;
     this.creatorProfile = null;
+    this.otpSends=0;this.otpAttempts=0;this.activityReason='';
     this.paymentPolls = 0;
     this.paymentWatchTimer = null;
     // True once the bot told the customer their payment was received
@@ -199,11 +200,11 @@ class Session {
       `أنت ${this.creatorRole === 'broker' ? 'وسيط شحن' : this.creatorRole === 'sender' ? 'المرسل' : 'المستلم'} — جوال صاحب الطلب: ${this.creatorPhone() || ''}`,
       '',
       `المرسل: ${f.senderName} — ${f.senderPhone}`,
-      `من: ${f.senderCity}، حي ${f.senderDistrict}`,
-      `عنوان الاستلام: ${f.senderAddress || f.senderDistrict}`,
+      `من: ${f.senderCity}، ${/^حي\s/.test(f.senderDistrict)?f.senderDistrict:'حي '+f.senderDistrict}`,
+      `عنوان المرسل: ${f.senderAddress || f.senderDistrict}`,
       '',
       `المستلم: ${f.recipientName} — ${f.recipientPhone}`,
-      `إلى: ${f.city}، حي ${f.district}`,
+      `إلى: ${f.city}، ${/^حي\s/.test(f.district)?f.district:'حي '+f.district}`,
       `عنوان التوصيل: ${f.address}`,
       '',
       `الشحنة: ${f.itemDescription}`,

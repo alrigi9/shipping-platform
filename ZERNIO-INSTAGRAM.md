@@ -36,16 +36,11 @@ Markup translation notes:
   updates arrive as fresh messages (its existing non-403 fallback).
 - The waybill PDF is uploaded through the same Zernio send endpoint as
   a multipart `attachment` (Instagram accepts PDF up to 25 MB).
-- Waybill delivery is consolidated on this channel (the transport
-  declares `capabilities.consolidatedDelivery`): exactly one send —
-  the PDF with the full summary (order, tracking, carrier, price) as
-  its caption, plus the direct shipchat.app waybill page link
-  (`/waybill/<id>`, the 7-day scoped capability minted by
-  `server/waybill-links.js`) — and no follow-up delivery card. The
-  attachment itself opens through Meta's CDN with an external-link
-  warning, so the caption link is the clean path to the same PDF.
-  Telegram's delivery sequence (PDF, then the editable card with the
-  waybill URL button) is unchanged.
+- Instagram waybill delivery sends the PDF attachment, then one compact
+  summary card with a scoped ShipChat view/download button. If the card
+  fails, only the card is retried; an accepted PDF is not sent again.
+  Broker cards include a customer-sharing action with no purchase price.
+  Telegram keeps its existing editable-card sequence.
 - Payment links use the neutral `/checkout/<id>` path on this channel
   (`capabilities.neutralCheckout`): the identical checkout page and
   capability as `/telegram-checkout/<id>`, which remains the path the
@@ -133,3 +128,25 @@ Markup translation notes:
 `telegram-bot/test/zernio-instagram.test.js` — 24 tests, all passing.
 Full repo suite (`node --test test/*.test.js telegram-bot/test/*.test.js`,
 the CI selection): 445 passing, 0 failing.
+
+## Conversation experience and reporting (December 2026)
+
+- Empty automatic phone/link template events are ignored. Actual text,
+  postbacks, photos and voice messages retain their existing handling.
+- A route such as `شحنة من جدة للرياض` at the city step resolves both
+  names against the live catalogue. Ambiguous cities still require a choice.
+- Suggested profile names are cleaned and explicitly accepted by the user;
+  short Instagram labels preserve the original callback actions.
+- Recipient address validation remains unchanged.
+- Admin → قناة انستقرام shows current journey steps, OTP send/verification
+  counts and normalized failures. Inactivity after 30 minutes is labelled
+  as inactivity, never inferred to be a technical error.
+- Test classification applies to the entire conversation and is editable
+  only by admins. Customer totals exclude classified tests by default.
+- Reporting starts at deployment; historical chats are not backfilled.
+  Snapshots contain no message body, phone or OTP. Conversation identifiers
+  are hashed, snapshots are retained for 90 days, and the report covers the
+  last seven days. Metrics failures never interrupt checkout.
+- The web release containing `server/instagram-journeys.js` must be deployed
+  before restarting the Instagram service. The Telegram service need not
+  be restarted for this release.

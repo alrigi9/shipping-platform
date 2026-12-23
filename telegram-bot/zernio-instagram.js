@@ -27,6 +27,7 @@
 // and the webhook handler never queues events, so the channel can be
 // deployed and watched without ever answering a customer.
 
+const {title:buttonTitle}=require('./instagram-ui');
 const { randomUUID } = require('node:crypto');
 
 const CALLBACK_PREFIX = 'cb:';
@@ -60,7 +61,7 @@ function convertSend(text, extra = {}) {
     for (const row of markup.keyboard) {
       for (const button of row || []) {
         if (!button || button.request_contact || button.request_location) continue;
-        if (button.text) taps.push({ title: clip(button.text), payload: TEXT_PREFIX + button.text });
+        if (button.text) taps.push({ title: buttonTitle(button), payload: TEXT_PREFIX + button.text });
       }
     }
     if (taps.length) body.quickReplies = taps.slice(0, MAX_QUICK_REPLIES);
@@ -76,12 +77,12 @@ function convertSend(text, extra = {}) {
     for (const button of row || []) {
       if (!button || !button.text) continue;
       if (button.callback_data) {
-        callbacks.push({ title: button.text, payload: CALLBACK_PREFIX + button.callback_data });
-        ordered.push({ type:'postback', title:clip(button.text), payload:CALLBACK_PREFIX + button.callback_data });
+        callbacks.push({ title: buttonTitle(button), payload: CALLBACK_PREFIX + button.callback_data });
+        ordered.push({ type:'postback', title:buttonTitle(button), payload:CALLBACK_PREFIX + button.callback_data });
       } else if (button.url || button.web_app?.url) {
         const url=button.url || button.web_app.url;
-        links.push({ title:button.text, url });
-        ordered.push({ type:'url', title:clip(button.text), url });
+        links.push({ title:buttonTitle(button), url });
+        ordered.push({ type:'url', title:buttonTitle(button), url });
       }
     }
   }
@@ -154,7 +155,12 @@ function eventToUpdate(event, updateId) {
     return { update_id: updateId, callback_query: { id: String(event.id || message.id || updateId), data, from, message: { message_id: message.id, chat, from, date } } };
   }
 
-  return { update_id: updateId, message: { message_id: message.id, chat, from, date, text: message.text || '' } };
+  const text=message.text||message.message||'';
+  const attachments=message.attachments||[];
+  // Meta emits an extra non-interactive phone/link template after the text.
+  // Real postbacks above, text, images, voice and mixed attachments still pass.
+  if(!text.trim()&&attachments.length&&attachments.every(a=>a.type==='template'))return null;
+  return { update_id: updateId, message: { message_id: message.id, chat, from, date, text } };
 }
 
 class ZernioInstagramTransport {
@@ -176,7 +182,7 @@ class ZernioInstagramTransport {
     //   and a card's buttons invite duplicate label copies);
     // - neutralCheckout: payment links use /checkout/, not
     //   /telegram-checkout/.
-    this.capabilities = Object.freeze({ consolidatedDelivery: true, neutralCheckout: true });
+    this.capabilities = Object.freeze({ consolidatedDelivery: true, neutralCheckout: true, channel:'instagram', nativeReplyKeyboard:false });
   }
 
   // ---------- inbound ----------

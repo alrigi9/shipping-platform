@@ -72,8 +72,8 @@ function paymentNotice(courier) {
   return [...new Set(notices)].join('\n');
 }
 
-function paymentButtons(session) {
-  const buttons=session.paymentAcked ? [] : [[session.checkoutUrl ? {text:'💳 ادفع داخل تيلجرام',web_app:{url:session.checkoutUrl}} : {text:'💳 ادفع في المتصفح',url:session.paymentUrl}]];
+function paymentButtons(session,instagram=false) {
+  const buttons=session.paymentAcked ? [] : [[session.checkoutUrl ? {text:instagram?`ادفع ${session.selectedCourier?.priceSar} ريال`:'💳 ادفع داخل تيلجرام',web_app:{url:session.checkoutUrl}} : {text:instagram?`ادفع ${session.selectedCourier?.priceSar} ريال`:'💳 ادفع في المتصفح',url:session.paymentUrl}]];
   buttons.push([{text:'تحديث حالة الدفع',callback_data:'refresh_payment'}]);
   if (session.selectedCourier?.service?.warning || session.selectedCourier?.service?.notices?.length) {
     buttons.push([{text:'شروط الشركة',callback_data:`terms:${session.selectedCourier.partnerId}`}]);
@@ -131,13 +131,13 @@ class Bot {
     if(extra.reply_markup?.keyboard&&!canShare){
       extra={...extra,reply_markup:{...extra.reply_markup,keyboard:extra.reply_markup.keyboard.map(row=>row.filter(button=>!button.request_contact)).filter(row=>row.length)}};
     }
-    if(this.contactKeyboards.has(chatId)&&!canShare){
+    if(this.telegram.capabilities?.nativeReplyKeyboard!==false&&this.contactKeyboards.has(chatId)&&!canShare){
       if(extra.reply_markup?.inline_keyboard){
         await this.telegram.sendMessage(chatId,session?.stage===STAGES.VERIFYING||session?.historyLogin?.phase==='code'?'أكمل التحقق بالرمز.':'نكمل من الخطوة التالية.',{reply_markup:{remove_keyboard:true}});
       }else if(!extra.reply_markup)extra={...extra,reply_markup:{remove_keyboard:true}};
       this.contactKeyboards.delete(chatId);
     }
-    if(extra.reply_markup?.keyboard?.some(row=>row.some(button=>button.request_contact)))this.contactKeyboards.add(chatId);
+    if(this.telegram.capabilities?.nativeReplyKeyboard!==false&&extra.reply_markup?.keyboard?.some(row=>row.some(button=>button.request_contact)))this.contactKeyboards.add(chatId);
     else if(extra.reply_markup?.keyboard||extra.reply_markup?.remove_keyboard)this.contactKeyboards.delete(chatId);
     const result = await this.telegram.sendMessage(chatId, text, extra);
     if (session && [STAGES.COLLECTING, STAGES.NEEDS_CITY, STAGES.NEEDS_DISTRICT, STAGES.REVIEW].includes(session.stage)) {
@@ -210,6 +210,12 @@ class Bot {
   }
 
   async handleUpdate(update) {
+    const began=Date.now(),activityChat=update.message?.chat?.id||update.callback_query?.message?.chat?.id;
+    if(activityChat&&this.sessions.has(activityChat))this.sessions.get(activityChat).activityReason='';
+    try{return await this.processUpdate(update);}finally{if(activityChat&&this.sessions.has(activityChat))await this.experience.activity(activityChat,Date.now()-began);}
+  }
+
+  async processUpdate(update){
     try {
       if (update.callback_query) {
         await this.handleCallback(update.callback_query);
@@ -271,6 +277,7 @@ class Bot {
       if(editable(session)){const answer=this.experience.faq(text,session);if(answer){await this.send(chatId,answer);return this.promptMissing(chatId,session);}this.experience.snapshot(session);}
       if (session.stage === STAGES.ACCOUNT_PHONE) return ['broker','creator'].includes(session.verificationPurpose)?this.brokerPhoneInput(chatId,session,text):this.locations.phone(chatId,session,text);
       if (session.stage === STAGES.VERIFYING) return this.handleOtpCode(chatId, session, text);
+      if(editable(session)&&await this.acceptRoute(chatId,session,text))return;
       if (session.pendingChoice) {
         if (session.pendingChoice.saved) return this.locations.render(chatId,session);
         if (isCompoundContact(text)) {
@@ -287,13 +294,13 @@ class Bot {
         return;
       }
       if (session.stage === STAGES.AWAITING_PAYMENT) {
-        const buttons = paymentButtons(session);
+        const buttons = paymentButtons(session,this.telegram.capabilities?.channel==='instagram');
         const message=session.paymentAcked ? 'تم تأكيد الدفع. نتابع إصدار البوليصة؛ لا تدفع مرة أخرى.' : `طلبك ${session.orderNumber} بانتظار الدفع.\n${paymentNotice(session.selectedCourier)}`.trim();
         await this.send(chatId,message,buttons);
         return;
       }
       if (session.stage === STAGES.DONE) {
-        await this.send(chatId, 'تم طلبك السابق. لبدء طلب جديد أرسل /start 🙂');
+        await this.send(chatId,'بوليصتك جاهزة. وش تحب تسوي؟',{reply_markup:{inline_keyboard:[[{text:'شحنة جديدة',callback_data:'home:new'}],[{text:'طلباتي',callback_data:'home:orders'}],[{text:'عرض البوليصة',callback_data:`order:${session.orderId}:view-label`}]]}});
         return;
       }
       const step=session.nextStep()?.key;
@@ -313,6 +320,7 @@ class Bot {
       console.error('[bot] update error:', e.message);
       const chatId = update.message?.chat?.id || update.callback_query?.message?.chat?.id;
       if (chatId) {
+        this.sessionFor(chatId).activityReason='unexpected';
         await this.send(chatId, 'عذرًا، صار خلل بسيط. حاول مرة ثانية، وإذا تكرر أرسل /start لبدء طلب جديد.').catch(() => {});
       }
     }
@@ -368,7 +376,7 @@ class Bot {
       const phone=sanitizeFields({senderPhone:auth.phone}).senderPhone;
       if(auth.authenticated&&phone&&(!session.creatorPhone()||session.creatorPhone()===phone))return this.creatorVerified(chatId,session,auth);
       this.accounts.forget(chatId);
-    }catch{return this.send(chatId,'تعذر التحقق من جلسة جوالك. أعد المحاولة قبل إدخال بيانات الشحنة.',{reply_markup:{inline_keyboard:[[{text:'إعادة المحاولة',callback_data:'creator:retry'}]]}});}
+    }catch{session.activityReason='session_unavailable';return this.send(chatId,'تعذر التحقق من جلسة جوالك. أعد المحاولة قبل إدخال بيانات الشحنة.',{reply_markup:{inline_keyboard:[[{text:'إعادة المحاولة',callback_data:'creator:retry'}]]}});}
     return this.locations.accountPhonePrompt(chatId,session,'creator','أرسل جوالك أنت أو شاركه للتحقق أولًا، ثم نكمل بيانات الشحنة. إذا كان الرقم متحققًا في جلستك فلن نطلب رمزًا جديدًا.');
   }
 
@@ -392,9 +400,9 @@ class Bot {
       if(auth.authenticated&&sanitizeFields({senderPhone:auth.phone}).senderPhone===phone)return this.creatorVerified(chatId,session,auth);
       const r=await client.sendOtp(phone);
       if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone)return this.creatorVerified(chatId,session,r);
-      if(!r.challengeId)throw new Error('Missing challenge');session.challengeId=r.challengeId;session.stage=STAGES.VERIFYING;
+      if(!r.challengeId)throw new Error('Missing challenge');session.otpSends++;session.challengeId=r.challengeId;session.stage=STAGES.VERIFYING;
       return this.send(chatId,'أرسلنا رمز التحقق إلى جوالك أنت. اكتبه أولًا، ثم نكمل بيانات الشحنة.',{reply_markup:{inline_keyboard:[[{text:'إعادة إرسال الرمز',callback_data:'resend_otp'}]]}});
-    }catch(e){return this.send(chatId,otpErrorMessage(e,true));}
+    }catch(e){session.activityReason=e.status===429?'rate_limited':'otp_send_failed';return this.send(chatId,otpErrorMessage(e,true));}
   }
 
   async handleCancel(chatId, session) {
@@ -429,6 +437,25 @@ class Bot {
   }
 
   // ---------- collecting ----------
+
+  async acceptRoute(chatId,session,text){
+    if(session.pendingChoice?.saved||!['senderCity','city'].includes(session.pendingChoice?.field||session.nextStep()?.key))return false;
+    const route=String(text).match(/(?:^|\s)من\s+(.+?)\s+(?:إلى\s*|الى\s*|لـ?\s*)(.+?)(?:[،,\n]|$)/);
+    if(!route)return false;
+    const cityText=value=>value.replace(/\s+حي\s+.*$/,'').trim();
+    const from=cityText(route[1]),to=cityText(route[2]);
+    if(!from||!to)return false;
+    const catalog=this.catalogFor(chatId),cities=await catalog.loadCities();
+    const normalize=require('./catalog').normalizeName;
+    for(const [key,value]of [['senderCity',from],['city',to]]){
+      if(session.fields[key]!==value){session.fields[key]=value;session.fields[key+'Id']=null;const district=key==='city'?'district':'senderDistrict';session.fields[district]='';session.fields[district+'Id']=null;}
+      const variants=[value,...(key==='city'&&value.startsWith('ل')?['ا'+value]:[])];
+      const exact=cities.filter(c=>[c.name,c.name_en].some(n=>n&&variants.some(v=>normalize(n)===normalize(v))));
+      if(exact.length===1){session.fields[key]=exact[0].name;session.fields[key+'Id']=Number(exact[0].id);}
+    }
+    session.pendingChoice=null;session.stage=STAGES.COLLECTING;
+    await this.promptMissing(chatId,session);return true;
+  }
 
   async handleCollecting(chatId, session, text, groupOverride) {
     await this.telegram.sendChatAction(chatId, 'typing');
@@ -683,13 +710,13 @@ class Bot {
           this.accounts.remember(chatId,client,sent);
           return this.createOrderAndShowCouriers(chatId,session);
         }
-        session.challengeId = sent.challengeId;
+        session.challengeId = sent.challengeId;session.otpSends++;
         await this.send(chatId, `أرسلنا رمز تحقق برسالة نصية إلى ${session.otpPhone}. اكتب الرمز هنا (4-8 أرقام) للمتابعة. الرمز صالح 5 دقائق.`, {
           reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
         });
       } catch (e) {
         session.stage = STAGES.REVIEW;
-        await this.send(chatId,otpErrorMessage(e,true));
+        session.activityReason=e.status===429?'rate_limited':'otp_send_failed';await this.send(chatId,otpErrorMessage(e,true));
       }
       return;
     }
@@ -699,11 +726,13 @@ class Bot {
   async handleOtpCode(chatId, session, text) {
     const code = normalizeDigits(text).replace(/[\s-]/g, '');
     if (!/^\d{4,8}$/.test(code)) {
+      session.activityReason='otp_format';
       await this.send(chatId, 'الرمز يتكون من 4 إلى 8 أرقام. اكتب الرمز المرسل إلى جوالك لو سمحت.');
       return;
     }
     const client = this.clientFor(chatId);
     try {
+      session.otpAttempts++;
       const auth=await client.verifyOtp(session.challengeId, code);
       if (!auth.authenticated || sanitizeFields({senderPhone:auth.phone}).senderPhone!==session.otpPhone || (session.verificationPurpose==='order' && session.otpPhone!==session.creatorPhone())) {
         throw new Error('تعذر مطابقة الجوال المؤكد مع جوال صاحب الطلب.');
@@ -715,6 +744,7 @@ class Bot {
         return this.creatorVerified(chatId,session,auth);
       }
     } catch (e) {
+      session.activityReason=e.status===429?'rate_limited':'otp_invalid';
       await this.send(chatId, `رمز التحقق غير صحيح أو انتهت صلاحيته: ${e.message} أعد كتابة الرمز، أو اضغط زر إعادة الإرسال لرمز جديد.`, {
         reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
       });
@@ -747,7 +777,7 @@ class Bot {
       this.delivery.track(chatId,session);
       this.experience.deleteDraft(chatId);
     } catch (e) {
-      await this.send(chatId, `تعذر إنشاء الطلب: ${e.message}`);
+      session.activityReason='order_failed';await this.send(chatId, `تعذر إنشاء الطلب: ${e.message}`);
       session.stage = STAGES.REVIEW;
       return;
     }
@@ -786,13 +816,14 @@ class Bot {
     try {
       couriersRes = await client.getCouriers(session.orderId);
     } catch (e) {
-      await this.send(chatId, `تعذر جلب شركات الشحن: ${e.message}`);
+      session.activityReason='carriers_failed';await this.send(chatId, `تعذر جلب شركات الشحن: ${e.message}`);
       session.stage = STAGES.REVIEW;
       return;
     }
     const couriers = (couriersRes.couriers || []).filter((c) => c.available !== false);
     if (!couriers.length) {
       session.stage = STAGES.REVIEW;
+      session.activityReason='no_carriers';
       await this.send(chatId, 'لا توجد شركة شحن تخدم هذا المسار حاليًا. جرّب نوع شحنة آخر (عادي/مبرد/سريع) أو مسارًا آخر، أو أرسل /start لبدء طلب جديد.');
       return;
     }
@@ -821,7 +852,7 @@ class Bot {
     try {
       invoice = await client.createInvoice(session.orderId, partnerId);
     } catch (e) {
-      await this.send(chatId, `تعذر إنشاء رابط الدفع: ${e.message} حاول اختيار الشركة مرة أخرى.`);
+      session.activityReason='payment_failed';await this.send(chatId, `تعذر إنشاء رابط الدفع: ${e.message} حاول اختيار الشركة مرة أخرى.`);
       return;
     }
     if (invoice.alreadyPaid) {
@@ -846,7 +877,8 @@ class Bot {
     session.stage = STAGES.AWAITING_PAYMENT;
     await this.experience.event(chatId,'payment');
     session.paymentPolls = 0;
-    const text=[`${courier.name} — ${courier.priceSar} ريال`,deliveryLabel(courier),paymentNotice(courier),'',`رقم الطلب: ${session.orderNumber}`,'رابط الدفع صالح 30 دقيقة.'].filter(line=>line!==undefined).join('\n');
+    const notice=paymentNotice(courier);
+    const text=[`${courier.name} — ${courier.priceSar} ريال`,deliveryLabel(courier),this.telegram.capabilities?.channel==='instagram'&&notice.length>160?'راجع شروط الشركة قبل الدفع.':notice,'',`رقم الطلب: ${session.orderNumber}`,'رابط الدفع صالح 30 دقيقة.'].filter(line=>line!==undefined).join('\n');
     const job=this.rememberPendingPayment(chatId,session);
     await this.delivery.report(job,'watching');
     await this.delivery.card(job,text);
@@ -990,7 +1022,7 @@ class Bot {
       await this.telegram.answerCallbackQuery(query.id, 'خيار غير معروف.');
     } catch (e) {
       // eslint-disable-next-line no-console
-      console.error('[bot] callback error:', e.message);
+      console.error('[bot] callback error:', e.message);session.activityReason='unexpected';
       await this.telegram.answerCallbackQuery(query.id, 'صار خلل، حاول مرة ثانية.').catch(() => {});
     }
   }
@@ -1023,7 +1055,7 @@ class Bot {
     session.stage = STAGES.AWAITING_PAYMENT;
     await this.experience.event(chatId,'payment');
     session.paymentPolls = 0;
-    await this.send(chatId, `رابط دفع جديد — ${session.selectedCourier.priceSar} ريال (صالح 30 دقيقة).\n${paymentNotice(session.selectedCourier)}`.trim(), paymentButtons(session));
+    await this.send(chatId, `رابط دفع جديد — ${session.selectedCourier.priceSar} ريال (صالح 30 دقيقة).\n${paymentNotice(session.selectedCourier)}`.trim(), paymentButtons(session,this.telegram.capabilities?.channel==='instagram'));
     this.rememberPendingPayment(chatId, session);
     this.startPaymentWatch(chatId, session);
   }
@@ -1062,12 +1094,12 @@ class Bot {
         session.stage=STAGES.REVIEW;
         return this.handleConfirm(chatId,session);
       }
-      session.challengeId = sent.challengeId;
+      session.challengeId = sent.challengeId;session.otpSends++;
       await this.send(chatId, `أرسلنا رمز تحقق جديدًا برسالة نصية إلى ${session.otpPhone}. اكتب الرمز هنا (4-8 أرقام) للمتابعة. الرمز صالح 5 دقائق.`, {
         reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
       });
     } catch (e) {
-      await this.send(chatId,otpErrorMessage(e,true));
+      session.activityReason=e.status===429?'rate_limited':'otp_send_failed';await this.send(chatId,otpErrorMessage(e,true));
     }
   }
 

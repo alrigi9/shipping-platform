@@ -1356,3 +1356,48 @@ test('identity service failure and disabled verification cannot unlock shipment 
  shipchat.customerSession=async()=>({enabled:false,authenticated:false});shipchat.sendOtp=async()=>({enabled:false});
  await bot.handleUpdate(update(id,'0552222222'));assert.equal(s.stage,'account_phone');assert.equal(s.fields.senderPhone,'');
 });
+
+test('a route sentence at the sender city step resolves both catalog cities without retyping',async t=>{
+ const {bot,telegram}=makeBot();t.after(()=>bot.stop());const id=2300,s=bot.sessionFor(id);
+ await chooseCollectionRole(bot,id,'sender');Object.assign(s.fields,{senderName:'محمد',senderPhone:'0550000000'});
+ await bot.handleUpdate(callback(id,'loc:senderCity'));assert.equal(s.pendingChoice.field,'senderCity');
+ bot.agent.respond=async()=>{throw new Error('route parsing must not require the model');};
+ await bot.handleUpdate(update(id,'شحنه من جدة للرياض'));
+ assert.equal(s.fields.senderCityId,2108);assert.equal(s.fields.cityId,3);assert.equal(s.fields.senderPhone,'0550000000');
+ assert.equal(s.nextStep().key,'senderDistrict');assert.ok(!telegram.sent.at(-1).text.includes('البحث: شحنه'));
+});
+
+test('ambiguous route cities stay unconfirmed instead of inventing catalog IDs',async t=>{
+ const {bot,shipchat}=makeBot();t.after(()=>bot.stop());const id=2301,s=bot.sessionFor(id);
+ shipchat.getCities=async()=>({data:[...CITIES,{id:4,name:'الرياض',name_en:'Riyadh'}]});
+ await chooseCollectionRole(bot,id,'sender');Object.assign(s.fields,{senderName:'محمد',senderPhone:'0550000000'});
+ await bot.handleUpdate(update(id,'من الرياض إلى جدة'));
+ assert.equal(s.fields.senderCityId,null);assert.equal(s.fields.cityId,2108);assert.equal(s.nextStep().key,'senderCity');
+});
+
+test('Instagram payment remains a priced URL button and completion offers direct actions',async t=>{
+ const {bot,telegram}=makeBot();t.after(()=>bot.stop());telegram.capabilities={channel:'instagram',consolidatedDelivery:true,nativeReplyKeyboard:false};
+ seedDetails(bot,2302);const s=bot.sessionFor(2302);s.orderId='existing';s.stage='choosing_carrier';
+ s.couriers=[{partnerId:'1',name:'SMSA',priceSar:16.99,service:{method:'branch',notices:['نص شروط طويل '.repeat(100)]}}];
+ await bot.handleUpdate(callback(2302,'carrier:1'));
+ const sent=telegram.sent.at(-1),body=require('../zernio-instagram').convertSend(sent.text,sent.extra).body;
+ assert.equal(body.buttons[0].title,'ادفع 16.99 ريال');assert.equal(body.buttons[0].type,'url');assert.ok(body.message.length<640);assert.doesNotMatch(body.message,/https:/);
+ s.stage='done';await bot.handleUpdate(update(2302,'هلا'));assert.deepEqual(telegram.sent.at(-1).extra.reply_markup.inline_keyboard.flat().map(x=>x.text),['شحنة جديدة','طلباتي','عرض البوليصة']);
+});
+
+test('Instagram records current step and normalized OTP failure, without message content or code',async t=>{
+ const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const events=[];
+ telegram.capabilities={channel:'instagram',nativeReplyKeyboard:false};shipchat.instagramJourney=async e=>events.push(e);
+ const id=2303,s=bot.sessionFor(id);
+ await bot.handleUpdate(callback(id,`role:${s.roleToken}:sender`));assert.equal(events.at(-1).step,'phone');
+ await bot.handleUpdate(update(id,'0552222222'));assert.equal(events.at(-1).step,'otp');assert.equal(events.at(-1).otpSends,1);
+ await bot.handleUpdate(update(id,'000000'));assert.equal(events.at(-1).reason,'otp_invalid');assert.equal(events.at(-1).otpAttempts,1);
+ assert.doesNotMatch(JSON.stringify(events),/0552222222|000000/);
+ await bot.handleUpdate(update(id,'123456'));assert.equal(events.at(-1).reason,'');assert.equal(events.at(-1).otpAttempts,2);assert.equal(s.fields.senderPhone,'0552222222');
+ shipchat.instagramJourney=async()=>{throw new Error('metrics offline');};await bot.handleUpdate(update(id,'محمد'));assert.equal(s.fields.senderName,'محمد');
+});
+
+test('review cleans repeated district prefixes while keeping recipient address rules unchanged',async t=>{
+ const {bot}=makeBot();t.after(()=>bot.stop());seedDetails(bot,2304);const s=bot.sessionFor(2304);s.fields.senderDistrict='حي النرجس';s.fields.district='حي الروضة';s.fields.address='23451 الرمز البريدي';
+ assert.equal(s.isComplete(),true);assert.doesNotMatch(s.summary(),/حي حي/);assert.match(s.summary(),/23451 الرمز البريدي/);
+});

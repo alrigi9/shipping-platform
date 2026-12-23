@@ -130,6 +130,7 @@ class ShipChatClient {
   async quote(from,to,weight){return this.requestWithRetry('/api/quote?'+new URLSearchParams({from,to,weight}));}
   async reportDelivery(orderId,body){return this.request(`/api/orders/${encodeURIComponent(orderId)}/telegram-delivery`,{method:'POST',body});}
   async deliveryControl(orderId){return this.requestWithRetry(`/api/telegram/delivery/${encodeURIComponent(orderId)}`);}
+  async instagramJourney(body){return this.request('/api/instagram/journey',{method:'POST',body});}
   async journey(body){return this.request('/api/telegram/journey',{method:'POST',body});}
   async getOrders(page=1){return this.requestWithRetry('/api/orders?page='+page);}
   async support(orderId,stage='checkout'){return this.request('/api/chat/support',{method:'POST',body:{requestId:newRequestId(),category:orderId?'shipment':'other',stage,...(orderId?{orderId}:{})}});}

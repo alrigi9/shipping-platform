@@ -87,21 +87,34 @@ function channelFixture(t,{capabilities,linkFails=false}={}){
  const job=bot.delivery.track(1,s);
  return {bot,job,messages,documents};
 }
-test('instagram delivery is one captioned PDF with the waybill page link and no follow-up card',async t=>{
+test('instagram delivers the PDF once and one summary with a real waybill button',async t=>{
  const f=channelFixture(t,{capabilities:{consolidatedDelivery:true,neutralCheckout:true}});
  await f.bot.delivery.check(f.job);
- assert.equal(f.documents.length,1);assert.equal(f.messages.length,0,'no separate summary card on a consolidated channel');
- const caption=f.documents[0].caption;
- assert.match(caption,/رقم الطلب: order-ig/);assert.match(caption,/رقم التتبع: order-ig-track/);assert.match(caption,/شركة الشحن: Fixture/);assert.match(caption,/السعر: 20 ريال/);
- assert.match(caption,/عرض وتحميل البوليصة: https:\/\/shipchat\.app\/waybill\/a{32}#access=b{64}/);
- assert.ok(f.job.deliveryMessageId);
- await f.bot.delivery.check(f.job);assert.equal(f.documents.length,1,'polling never repeats the PDF');assert.equal(f.messages.length,0);
+ assert.equal(f.documents.length,1);assert.equal(f.messages.length,1);
+ assert.equal(f.documents[0].caption,'بوليصة order-ig');assert.doesNotMatch(f.documents[0].caption,/السعر|ريال|https/);
+ assert.match(f.messages[0],/order-ig-track/);assert.ok(f.job.deliveryCardSent);
+ const buttons=f.bot.delivery.buttons(f.job).reply_markup.inline_keyboard.flat();assert.match(buttons[0].url,/https:\/\/shipchat.app\/waybill\//);
+ await f.bot.delivery.check(f.job);assert.equal(f.documents.length,1);assert.equal(f.messages.length,1);
 });
-test('instagram delivery still succeeds when the waybill link cannot be minted',async t=>{
+test('instagram PDF and fallback view action survive a temporary page-link failure',async t=>{
  const f=channelFixture(t,{capabilities:{consolidatedDelivery:true},linkFails:true});
  await f.bot.delivery.check(f.job);
- assert.equal(f.documents.length,1);assert.equal(f.messages.length,0);
- assert.doesNotMatch(f.documents[0].caption,/shipchat\.app\/waybill\//);assert.ok(f.job.deliveryMessageId);
+ assert.equal(f.documents.length,1);assert.equal(f.messages.length,1);
+ assert.equal(f.bot.delivery.buttons(f.job).reply_markup.inline_keyboard[0][0].callback_data,'order:order-ig:view-label');
+});
+test('summary retries after a failed send without duplicating the PDF',async t=>{
+ const f=channelFixture(t,{capabilities:{consolidatedDelivery:true}});const send=f.bot.telegram.sendMessage;
+ f.bot.telegram.sendMessage=async()=>{throw new Error('offline');};
+ await f.bot.delivery.check(f.job);assert.equal(f.documents.length,1);assert.notEqual(f.job.deliveryCardSent,true);
+ f.bot.telegram.sendMessage=send;await f.bot.delivery.check(f.job);assert.equal(f.documents.length,1);assert.equal(f.messages.length,1);assert.equal(f.job.deliveryCardSent,true);
+});
+test('broker share copy contains the PDF and tracking, with no purchase price, and checks conversation ownership',async t=>{
+ const f=channelFixture(t,{capabilities:{consolidatedDelivery:true}});f.job.creatorRole='broker';
+ await f.bot.delivery.check(f.job);const count=f.documents.length;
+ await f.bot.experience.orderAction(2,'order-ig','share');assert.equal(f.documents.length,count);
+ await f.bot.experience.orderAction(1,'order-ig','share');assert.equal(f.documents.length,count+1);
+ const text=f.documents.at(-1).caption;assert.match(text,/order-ig-track/);assert.match(text,/عرض وتحميل/);assert.doesNotMatch(text,/20|السعر|ريال/);
+ assert.ok(f.bot.delivery.buttons(f.job).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='order:order-ig:share'));
 });
 test('telegram delivery keeps its follow-up card after the PDF and no link in the caption',async t=>{
  const f=channelFixture(t);
