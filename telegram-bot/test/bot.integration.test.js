@@ -1158,7 +1158,7 @@ test('returning customer can choose a different address or enter a new one witho
 });
 test('Telegram profile names are suggestions only and editable without changing the other party',async t=>{
  for(const action of ['use','edit']){const {bot,shipchat,telegram}=makeBot({otpEnabled:true});t.after(()=>bot.stop());const id=1602,s=bot.sessionFor(id),event=callback(id,`role:${s.roleToken}:recipient`);event.callback_query.from={first_name:'Ahmed',last_name:'Ali'};
- await bot.handleUpdate(event);assert.equal(s.fields.recipientName,'');assert.match(telegram.sent.at(-1).text,/اسمك في تيلجرام: Ahmed Ali/);assert.equal(shipchat.addressReads,undefined);
+ await bot.handleUpdate(event);assert.equal(s.fields.recipientName,'');assert.match(telegram.sent.at(-1).text,/اسمك في حسابك: Ahmed Ali/);assert.equal(shipchat.addressReads,undefined);
  const token=s.nameSuggestion.token;await bot.handleUpdate(callback(id,`name:${token}:${action}`));assert.equal(s.fields.recipientName,action==='use'?'Ahmed Ali':'');assert.equal(s.fields.senderName,'');assert.equal(s.nameSuggestion,null);assert.equal(shipchat.otpSent.length,0);
  if(action==='edit'){await bot.handleUpdate(update(id,'سارة أحمد'));assert.equal(s.fields.recipientName,'سارة أحمد');}
  await bot.handleUpdate(callback(id,`name:${token}:use`));assert.equal(s.fields.recipientName,action==='use'?'Ahmed Ali':'سارة أحمد');}
