@@ -103,6 +103,8 @@ class Session {
     this.challengeId = null;
     this.otpPhone = null;
     this.verificationPurpose = 'order';
+    this.creatorVerifiedPhone = null;
+    this.creatorProfile = null;
     this.paymentPolls = 0;
     this.paymentWatchTimer = null;
     // True once the bot told the customer their payment was received

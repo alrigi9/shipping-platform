@@ -47,6 +47,7 @@ class LocationPicker {
       return this.bot.send(chatId,`نستخدم هذه البيانات للشحنة؟\nالاسم: ${p.name}\nالجوال: ينتهي بـ ${phone.phone.slice(-4)}`,{reply_markup:{inline_keyboard:[[{text:'استخدم بياناتي',callback_data:`identity:${token}:use`},{text:'تعديل البيانات',callback_data:`identity:${token}:edit`}],...this.savedButton(session)]}});
     }
     if(p&&p.role===role&&!session.fields[role==='sender'?'senderName':'recipientName'])return this.bot.send(chatId,`اسمك في حسابك: ${p.name}\nنستخدمه في الشحنة؟`,{reply_markup:{inline_keyboard:[[{text:'استخدم هذا الاسم',callback_data:`name:${p.token}:use`},{text:'تعديل الاسم',callback_data:`name:${p.token}:edit`}],...this.savedButton(session)]}});
+    if(role!=='broker'&&session.creatorVerifiedPhone)return this.bot.send(chatId,`جوالك المتحقق ينتهي بـ ${session.creatorVerifiedPhone.slice(-4)}. نبدأ ببياناتك بصفتك ${role==='sender'?'المرسل':'المستلم'}: أرسل اسمك، أو اختر عنوانًا محفوظًا.`,{reply_markup:{inline_keyboard:this.savedButton(session)}});
     return this.bot.send(chatId,`${role==='broker'?'تم التحقق من حساب الوسيط. نبدأ ببيانات المرسل الفعلي':`نبدأ ببياناتك بصفتك ${role==='sender'?'المرسل':'المستلم'}`}. اختر من مستودعاتك وعناوينك المحفوظة، أو أرسل ${role==='broker'?'اسم المرسل وجواله':'اسمك وجوالك'}.\n${role==='broker'?'الطلب والبوليصة يتبعان حسابك أنت.':'إذا احتجنا تحققًا، سيصلك الرمز أنت.'}`,{reply_markup:{keyboard:[[{text:'مستودعاتي وعناويني'}],[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
   }
   async confirmName(chatId,session,token,action){
@@ -79,7 +80,7 @@ class LocationPicker {
     session.accountPhoneSuggestion=null;
     if(action==='edit')return this.bot.send(chatId,'اكتب جوال حسابك، أو شاركه من الزر.',{reply_markup:{keyboard:[[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
     if(p.purpose==='history')return this.bot.experience.loginInput(chatId,session,p.phone);
-    if(p.purpose==='broker')return this.bot.brokerPhoneInput(chatId,session,p.phone);
+    if(['broker','creator'].includes(p.purpose))return this.bot.brokerPhoneInput(chatId,session,p.phone);
     return this.phone(chatId,session,p.phone);
   }
 

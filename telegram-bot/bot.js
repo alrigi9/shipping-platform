@@ -228,10 +228,11 @@ class Bot {
       if(message.contact)this.sharedPhone.remember(message);
 
       if(session.historyLogin&&message.contact?.phone_number)return this.experience.loginInput(chatId,session,message.contact.phone_number);
+      if(message.web_app_data?.data&&['creator','broker'].includes(session.verificationPurpose))return this.creatorGatePrompt(chatId,session);
       if(message.web_app_data?.data)return this.experience.webData(chatId,session,message.web_app_data.data);
       if (message.contact && !session.creatorRole && !session.orderId) return this.promptRole(chatId,session);
       if (message.contact && message.contact.phone_number) {
-        if (session.stage === STAGES.ACCOUNT_PHONE) return session.verificationPurpose==='broker'?this.brokerPhoneInput(chatId,session,message.contact.phone_number):this.locations.phone(chatId,session,message.contact.phone_number);
+        if (session.stage === STAGES.ACCOUNT_PHONE) return ['broker','creator'].includes(session.verificationPurpose)?this.brokerPhoneInput(chatId,session,message.contact.phone_number):this.locations.phone(chatId,session,message.contact.phone_number);
         if (!editable(session)) return this.send(chatId,'أكمل الخطوة الحالية أولًا؛ تغيير البيانات متاح قبل إنشاء الطلب.');
         if(message.contact.user_id&&message.from?.id&&String(message.contact.user_id)===String(message.from.id)&&session.nextStep()?.group!==session.creatorRole)return this.send(chatId,'هذه بيانات طرف آخر. أدخل جواله أو أرسل جهة اتصاله، وليس مشاركة جوالك أنت.');
         await this.handleContact(chatId, session, message.contact.phone_number, message.contact);
@@ -239,6 +240,7 @@ class Bot {
       }
       const text = (message.text || '').trim();
       if (!text) {
+        if(session.stage===STAGES.ACCOUNT_PHONE&&['creator','broker'].includes(session.verificationPurpose))return this.creatorGatePrompt(chatId,session);
         if (session.stage === STAGES.VERIFYING || session.historyLogin?.phase === 'code') {
           return this.send(chatId, 'ما زلنا ننتظر رمز التحقق. اكتب الرمز المرسل برسالة نصية إلى جوالك للمتابعة.', {
             reply_markup: { inline_keyboard: [[{
@@ -267,7 +269,7 @@ class Bot {
 
       if(text==='مستودعاتي وعناويني'&&editable(session)){const group=session.nextStep()?.group;if(['sender','recipient'].includes(group))return this.locations.saved(chatId,session,group==='sender'?'s':'r');return this.promptMissing(chatId,session);}
       if(editable(session)){const answer=this.experience.faq(text,session);if(answer){await this.send(chatId,answer);return this.promptMissing(chatId,session);}this.experience.snapshot(session);}
-      if (session.stage === STAGES.ACCOUNT_PHONE) return session.verificationPurpose==='broker'?this.brokerPhoneInput(chatId,session,text):this.locations.phone(chatId,session,text);
+      if (session.stage === STAGES.ACCOUNT_PHONE) return ['broker','creator'].includes(session.verificationPurpose)?this.brokerPhoneInput(chatId,session,text):this.locations.phone(chatId,session,text);
       if (session.stage === STAGES.VERIFYING) return this.handleOtpCode(chatId, session, text);
       if (session.pendingChoice) {
         if (session.pendingChoice.saved) return this.locations.render(chatId,session);
@@ -351,19 +353,47 @@ class Bot {
     ]]}});
   }
 
-  async beginBroker(chatId,session){
-    const client=this.clientFor(chatId),auth=await client.customerSession();
-    if(auth.authenticated){session.brokerPhone=sanitizeFields({senderPhone:auth.phone}).senderPhone;this.accounts.remember(chatId,client,auth);session.stage=STAGES.COLLECTING;session.verificationPurpose='order';return this.locations.start(chatId,session,{});}
-    session.stage=STAGES.ACCOUNT_PHONE;session.verificationPurpose='broker';
-    return this.locations.accountPhonePrompt(chatId,session,'broker','أنت وسيط شحن. شارك جوالك أنت للتحقق وربط الطلبات بحسابك. بعدها ندخل بيانات المرسل والمستلم.');
+  async creatorGatePrompt(chatId,session){
+    if(session.stage===STAGES.VERIFYING)return this.send(chatId,'أكمل التحقق أولًا: اكتب الرمز المرسل إلى جوالك.',{reply_markup:{inline_keyboard:[[{text:'إعادة إرسال الرمز',callback_data:'resend_otp'}]]}});
+    return this.locations.accountPhonePrompt(chatId,session,'creator','أرسل جوالك أنت للتحقق أولًا، ثم نكمل بيانات الشحنة.');
   }
+
+  async beginBroker(chatId,session){return this.beginCreator(chatId,session);}
+
+  async beginCreator(chatId,session,user){
+    if(user)session.creatorProfile={first_name:user.first_name,last_name:user.last_name};
+    session.stage=STAGES.ACCOUNT_PHONE;session.verificationPurpose='creator';
+    try{
+      const client=this.clientFor(chatId),auth=await client.customerSession();
+      const phone=sanitizeFields({senderPhone:auth.phone}).senderPhone;
+      if(auth.authenticated&&phone&&(!session.creatorPhone()||session.creatorPhone()===phone))return this.creatorVerified(chatId,session,auth);
+      this.accounts.forget(chatId);
+    }catch{return this.send(chatId,'تعذر التحقق من جلسة جوالك. أعد المحاولة قبل إدخال بيانات الشحنة.',{reply_markup:{inline_keyboard:[[{text:'إعادة المحاولة',callback_data:'creator:retry'}]]}});}
+    return this.locations.accountPhonePrompt(chatId,session,'creator','أرسل جوالك أنت أو شاركه للتحقق أولًا، ثم نكمل بيانات الشحنة. إذا كان الرقم متحققًا في جلستك فلن نطلب رمزًا جديدًا.');
+  }
+
+  async creatorVerified(chatId,session,auth){
+    const phone=sanitizeFields({senderPhone:auth.phone}).senderPhone;
+    if(!auth.authenticated||!phone||(session.otpPhone&&session.otpPhone!==phone))throw new Error('تعذر مطابقة جوال صاحب الطلب.');
+    this.accounts.remember(chatId,this.clientFor(chatId),auth);
+    session.creatorVerifiedPhone=phone;
+    if(session.creatorRole==='broker')session.brokerPhone=phone;
+    else session.fields[session.creatorRole==='sender'?'senderPhone':'recipientPhone']=phone;
+    session.challengeId=null;session.otpPhone=null;session.stage=STAGES.COLLECTING;session.verificationPurpose='order';
+    return this.locations.start(chatId,session,session.creatorProfile||{});
+  }
+
   async brokerPhoneInput(chatId,session,text){
     session.accountPhoneSuggestion=null;
     const phone=sanitizeFields({senderPhone:text}).senderPhone;if(!phone)return this.send(chatId,'أرسل رقم جوالك أنت بصيغة 05xxxxxxxx.');
-    try{const client=this.clientFor(chatId),r=await client.sendOtp(phone);session.brokerPhone=phone;session.otpPhone=phone;
-      if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone){this.accounts.remember(chatId,client,r);session.stage=STAGES.COLLECTING;session.verificationPurpose='order';return this.locations.start(chatId,session,{});}
+    session.otpPhone=phone;
+    try{
+      const client=this.clientFor(chatId),auth=await client.customerSession();
+      if(auth.authenticated&&sanitizeFields({senderPhone:auth.phone}).senderPhone===phone)return this.creatorVerified(chatId,session,auth);
+      const r=await client.sendOtp(phone);
+      if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone)return this.creatorVerified(chatId,session,r);
       if(!r.challengeId)throw new Error('Missing challenge');session.challengeId=r.challengeId;session.stage=STAGES.VERIFYING;
-      return this.send(chatId,'أرسلنا رمز التحقق إلى جوالك أنت. اكتبه لبدء شحنات عملائك.',{reply_markup:{inline_keyboard:[[{text:'إعادة إرسال الرمز',callback_data:'resend_otp'}]]}});
+      return this.send(chatId,'أرسلنا رمز التحقق إلى جوالك أنت. اكتبه أولًا، ثم نكمل بيانات الشحنة.',{reply_markup:{inline_keyboard:[[{text:'إعادة إرسال الرمز',callback_data:'resend_otp'}]]}});
     }catch(e){return this.send(chatId,otpErrorMessage(e,true));}
   }
 
@@ -599,7 +629,7 @@ class Bot {
     session.stage = STAGES.REVIEW;
     session.editing = false;
     await this.experience.event(chatId,'review');
-    await this.send(chatId, `${session.summary()}\n\nبعد التأكيد قد يصلك رمز تحقق على جوالك ${session.creatorPhone()} قبل عرض الشركات.`, {
+    await this.send(chatId, `${session.summary()}\n\nراجع بيانات الشحنة ثم أكّد لعرض الشركات. إذا تغيّر جوالك أو انتهت جلسة التحقق سنطلب التحقق مجددًا.`, {
       reply_markup: {
         inline_keyboard: [
           [{ text: '✅ تأكيد وإظهار شركات الشحن', callback_data: 'confirm' }],
@@ -679,6 +709,11 @@ class Bot {
         throw new Error('تعذر مطابقة الجوال المؤكد مع جوال صاحب الطلب.');
       }
       this.accounts.remember(chatId,client,auth);
+      if(['broker','creator'].includes(session.verificationPurpose)){
+        await this.experience.event(chatId,'verified');
+        await this.send(chatId,'تم تأكيد جوالك ✅');
+        return this.creatorVerified(chatId,session,auth);
+      }
     } catch (e) {
       await this.send(chatId, `رمز التحقق غير صحيح أو انتهت صلاحيته: ${e.message} أعد كتابة الرمز، أو اضغط زر إعادة الإرسال لرمز جديد.`, {
         reply_markup: { inline_keyboard: [[{ text: '🔄 إعادة إرسال الرمز', callback_data: 'resend_otp' }]] },
@@ -862,6 +897,10 @@ class Bot {
     const [kind, ...rest] = data.split(':');
 
     try {
+      if(['creator','broker'].includes(session.verificationPurpose)&&!['role','accountphone','resend_otp','creator','home','orders','order','account','support'].includes(kind)){
+        await this.telegram.answerCallbackQuery(query.id);return this.creatorGatePrompt(chatId,session);
+      }
+      if(kind==='creator'){await this.telegram.answerCallbackQuery(query.id);if(!session.creatorRole||!['creator','broker'].includes(session.verificationPurpose))return this.send(chatId,'تابع من الخطوة الحالية.');return this.beginCreator(chatId,session);}
       if(kind==='accountphone'){await this.telegram.answerCallbackQuery(query.id);return this.locations.confirmAccountPhone(chatId,session,rest[0],rest[1]);}
       if(['home','orders','accountorders','account','workspace','flow','draft','order','support'].includes(kind)){await this.telegram.answerCallbackQuery(query.id);return this.experience.callback(chatId,session,kind,rest);}
       if(kind==='pick'&&rest[1]==='item')this.experience.snapshot(session);
@@ -872,8 +911,7 @@ class Bot {
         }
         await this.telegram.answerCallbackQuery(query.id);
         await this.experience.event(chatId,'role');
-        if(role==='broker')return this.beginBroker(chatId,session);
-        return this.locations.start(chatId,session,query.from||{});
+        return this.beginCreator(chatId,session,query.from||{});
       }
       if (!session.creatorRole && !session.orderId) {
         await this.telegram.answerCallbackQuery(query.id);
@@ -1019,8 +1057,8 @@ class Bot {
     const client = this.clientFor(chatId);
     try {
       const sent = await client.sendOtp(session.otpPhone);
-      if (sent.authenticated && sanitizeFields({senderPhone:sent.phone}).senderPhone===session.creatorPhone()) {
-        if(session.verificationPurpose==='broker'){session.verificationPurpose='order';session.stage=STAGES.COLLECTING;return this.locations.start(chatId,session,{});}
+      if (sent.authenticated && sanitizeFields({senderPhone:sent.phone}).senderPhone===session.otpPhone) {
+        if(['broker','creator'].includes(session.verificationPurpose))return this.creatorVerified(chatId,session,sent);
         session.stage=STAGES.REVIEW;
         return this.handleConfirm(chatId,session);
       }
