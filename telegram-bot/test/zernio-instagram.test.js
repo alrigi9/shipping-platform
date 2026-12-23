@@ -178,7 +178,7 @@ test('convertSend: mid-size menus become quick replies, long text avoids the but
   const longText = 'x'.repeat(700);
   const small = convertSend(longText, { reply_markup: { inline_keyboard: [[{ text: 'تأكيد', callback_data: 'confirm' }]] } });
   assert.equal(small.body.buttons, undefined);
-  assert.deepEqual(small.body.quickReplies, [{ title: 'تأكيد', payload: 'cb:confirm' }]);
+  assert.deepEqual(small.body.quickReplies, [{ title: 'تأكيد الشحنة', payload: 'cb:confirm' }]);
 });
 
 test('convertSend: oversized menus fall back to a numbered list the transport can resolve', () => {
@@ -355,7 +355,7 @@ test('the Bot brain answers a first Instagram DM with the role picker through Ze
 test('the transport declares the Instagram channel capabilities', () => {
   const { client } = recordingClient();
   const transport = new ZernioInstagramTransport({ client, accountId: ACCOUNT_ID, repliesEnabled: true, logger: silentLogger });
-  assert.deepEqual({ ...transport.capabilities }, { consolidatedDelivery: true, neutralCheckout: true });
+  assert.deepEqual({ ...transport.capabilities }, { consolidatedDelivery: true, neutralCheckout: true, channel:'instagram', nativeReplyKeyboard:false });
 });
 
 // The brain asks the server for the checkout page variant the channel
@@ -385,4 +385,22 @@ test('the brain mints the neutral checkout path only for channels that declare i
     igBot.stop();
     tgBot.stop();
   }
+});
+
+
+test('automatic non-interactive templates are ignored, while text, postbacks and real media survive',()=>{
+ const e=igEvent();e.message.text='';e.message.attachments=[{type:'template'}];
+ assert.equal(eventToUpdate(e,1),null);
+ e.metadata={postbackPayload:'cb:confirm'};assert.equal(eventToUpdate(e,2).callback_query.data,'confirm');
+ delete e.metadata;e.message.text='0550000000';assert.equal(eventToUpdate(e,3).message.text,'0550000000');
+ e.message.text='';e.message.attachments.push({type:'image'});assert.ok(eventToUpdate(e,4));
+ e.message.attachments=[{type:'audio'}];assert.ok(eventToUpdate(e,5));
+ e.message.attachments=[];e.message.message='رسالة حقيقية';assert.equal(eventToUpdate(e,6).message.text,'رسالة حقيقية');
+});
+
+test('Instagram button labels are short without losing actions and display-name cleanup stays optional',()=>{
+ const ui=require('../instagram-ui');assert.equal(ui.suggestedName('أحمد الرايقي | Ahmed 🪄♾️'),'أحمد الرايقي');
+ assert.equal(ui.suggestedName('Sam 🪄 Ali'),'Sam Ali');
+ const r=convertSend('راجع الشحنة',{reply_markup:{inline_keyboard:[[{text:'✅ تأكيد وإظهار شركات الشحن',callback_data:'confirm'}],[{text:'مستودعاتي وعناويني — للمرسل',callback_data:'address:token:s'}]]}});
+ assert.deepEqual(r.body.buttons.map(x=>x.title),['تأكيد الشحنة','عناويني']);assert.equal(r.body.buttons[1].payload,'cb:address:token:s');
 });

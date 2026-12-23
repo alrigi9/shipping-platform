@@ -9,7 +9,16 @@ const nav=()=>({reply_markup:{inline_keyboard:[[{text:'رجوع',callback_data:'
 class Experience {
  constructor(bot){this.bot=bot;this.draftPath=bot.pendingPaymentsPath+'.drafts';this.supportPath=bot.pendingPaymentsPath+'.support';this.supportJobs=loadPendingPayments(this.supportPath);this.supportClients=new Map();this.authClients=new Map();}
  snapshot(s){if(!editable(s))return;s.undo=s.undo||[];s.undo.push({fields:{...s.fields},creatorRole:s.creatorRole});if(s.undo.length>16)s.undo.shift();}
- async event(chatId,stage){const s=this.bot.sessionFor(chatId);s.journeyId=s.journeyId||crypto.randomUUID();try{await this.bot.clientFor(chatId).journey?.({id:s.journeyId,stage,...(s.orderId?{orderId:s.orderId}:{})});}catch{/* telemetry never changes checkout outcome */}}
+ async activity(chatId,elapsed){
+  if(this.bot.telegram.capabilities?.channel!=='instagram')return;
+  const s=this.bot.sessionFor(chatId);s.journeyId=s.journeyId||crypto.randomUUID();
+  const stages={choosing_role:'role',account_phone:'phone',verifying:'otp',review:'review',choosing_carrier:'payment',awaiting_payment:'payment',done:'done'};
+  let step=(s.historyLogin?(s.historyLogin.phase==='code'?'otp':'phone'):null)||stages[s.stage]||s.pendingChoice?.field||s.nextStep()?.key||'shipment';
+  if(!['role','phone','otp','senderContact','recipientContact','senderCity','senderDistrict','senderAddress','city','district','address','shipment','itemDescription','orderTotal','weightKg','review','payment','done'].includes(step))step='shipment';
+  try{await this.bot.clientFor(chatId).instagramJourney?.({id:s.journeyId,conversationRef:crypto.createHash('sha256').update('instagram:'+String(chatId)).digest('hex'),stage:s.stage,step,role:s.creatorRole||null,reason:s.activityReason||'',otpSends:s.otpSends||0,otpAttempts:s.otpAttempts||0,responseMs:Math.min(3600000,Math.max(0,elapsed)),...(s.orderId?{orderId:s.orderId}:{})});}catch{/* Metrics never change order outcomes. */}
+ }
+ async event(chatId,stage){if(this.bot.telegram.capabilities?.channel==='instagram')return;const s=this.bot.sessionFor(chatId);s.journeyId=s.journeyId||crypto.randomUUID();try{await this.bot.clientFor(chatId).journey?.({id:s.journeyId,stage,...(s.orderId?{orderId:s.orderId}:{})});}catch{/* telemetry never changes checkout outcome */}}
+
  async home(chatId){
   const s=this.bot.sessionFor(chatId);s.historyLogin=null;s.accountPhoneSuggestion=null;this.authClients.delete(chatId);const draft=loadPendingPayments(this.draftPath).find(r=>String(r.chatId)===String(chatId)&&r.expiresAt>Date.now());
   const buttons=[[{text:'📦 شحنة جديدة',callback_data:'home:new'},{text:'حساب السعر',callback_data:'workspace:calculator'}],
@@ -105,9 +114,15 @@ class Experience {
   if(action==='support')return this.support(chatId,id,this.bot.delivery.client(j));
   if(action==='terms')return this.bot.send(chatId,[j.selectedCourier?.name,...(j.selectedCourier?.service?.notices||[]),j.selectedCourier?.service?.warning].filter(Boolean).join('\n')||'لا توجد شروط إضافية واردة من الشركة.');
   if(action==='pay')return this.pay(j);
-  if(action==='label'||action==='view-label'){
+  if(action==='label'||action==='view-label'||action==='share'){
    const o=await this.bot.delivery.client(j).getOrder(id);if(!o.result?.trackingId)return this.bot.send(chatId,'البوليصة لم تصدر بعد. متابعة الطلب مستمرة.');
    if(!j.deliveryMessageId)return this.bot.delivery.check(j,{force:true});
+   if(action==='share'){
+    const url=await this.bot.delivery.waybillLink(j);
+    const pdf=await this.bot.delivery.client(j).downloadLabel(id);
+    const caption=`بوليصة شحنتك\nشركة الشحن: ${j.selectedCourier?.name||''}\nرقم التتبع: ${o.result.trackingId}${url?'\nعرض وتحميل البوليصة: '+url:''}`;
+    return this.bot.telegram.sendDocument(chatId,pdf,`waybill-${o.result.trackingId}.pdf`,caption);
+   }
    if(action==='view-label'){
     if(!await this.bot.delivery.waybillLink(j))return this.bot.send(chatId,'تعذر تجهيز رابط العرض الآن. يمكنك تنزيل الملف المرفق أو المحاولة مجددًا.');
    }else{
@@ -137,13 +152,14 @@ class Experience {
     if(auth.phase==='phone')auth.phone=phone;
     const r=await c.sendOtp(phone);
     if(r.authenticated&&sanitizeFields({senderPhone:r.phone}).senderPhone===phone){this.bot.accounts.remember(chatId,c,r);this.authClients.delete(chatId);s.historyLogin=null;return this.orders(chatId,1,true);}
-    if(!r.challengeId)throw new Error('لم يبدأ التحقق.');auth.challengeId=r.challengeId;auth.phase='code';
+    if(!r.challengeId)throw new Error('لم يبدأ التحقق.');s.otpSends++;auth.challengeId=r.challengeId;auth.phase='code';
     return this.bot.send(chatId,'أرسلنا رمز التحقق إلى '+phone+'. اكتب الرمز لعرض الطلبات.',{reply_markup:{inline_keyboard:[[{text:'إعادة إرسال الرمز',callback_data:'account:resend'},{text:'الرئيسية',callback_data:'home'}]]}});
    }
-   const code=require('./agent').normalizeDigits(text).replace(/[\s-]/g,'');if(!/^\d{4,8}$/.test(code))return this.bot.send(chatId,'اكتب رمز التحقق المرسل إلى جوالك.');
-   const result=await c.verifyOtp(auth.challengeId,code);if(!result.authenticated||sanitizeFields({senderPhone:result.phone}).senderPhone!==auth.phone)throw new Error('لم يتطابق الجوال.');
+   const code=require('./agent').normalizeDigits(text).replace(/[\s-]/g,'');if(!/^\d{4,8}$/.test(code)){s.activityReason='otp_format';return this.bot.send(chatId,'اكتب رمز التحقق المرسل إلى جوالك.');}
+   s.otpAttempts++;const result=await c.verifyOtp(auth.challengeId,code);if(!result.authenticated||sanitizeFields({senderPhone:result.phone}).senderPhone!==auth.phone)throw new Error('لم يتطابق الجوال.');
    this.bot.accounts.remember(chatId,c,result);this.authClients.delete(chatId);s.historyLogin=null;return this.orders(chatId,1,true);
   }catch(e){
+   s.activityReason=e.status===429?'rate_limited':sending?'otp_send_failed':'otp_invalid';
    console.warn('[bot] account OTP '+(sending?'send':'verify')+' failed; status='+(Number(e.status)||'transport'));
    return this.bot.send(chatId,otpErrorMessage(e,sending),{reply_markup:{inline_keyboard:[[{text:sending?'إعادة محاولة الإرسال':'إعادة إرسال الرمز',callback_data:'account:resend'},{text:'الرئيسية',callback_data:'home'}]]}});
   }

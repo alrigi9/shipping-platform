@@ -183,7 +183,7 @@ test('store message: carriers reached with no sender street question and no reci
   const review = telegram.sent.at(-1).text;
   assert.match(review, /بيت بوعمار/);
   assert.match(review, /3106 شارع الصوامع/);
-  assert.match(review, /عنوان الاستلام: الزهراء/);
+  assert.match(review, /عنوان المرسل: الزهراء/);
 
   // Confirm -> order created -> carrier list.
   await bot.handleUpdate(callback(chatId, 'confirm'));
@@ -241,10 +241,10 @@ test('session: a known sender district satisfies the address requirement; a give
   assert.equal(s.missingFields().includes('senderAddress'), false);
   assert.equal(s.isComplete(), true);
   assert.equal(s.orderBody().senderAddress, 'الزهراء');
-  assert.match(s.summary(), /عنوان الاستلام: الزهراء/);
+  assert.match(s.summary(), /عنوان المرسل: الزهراء/);
   s.fields.senderAddress = 'شارع الملك عبدالعزيز، مبنى 4';
   assert.equal(s.orderBody().senderAddress, 'شارع الملك عبدالعزيز، مبنى 4');
-  assert.match(s.summary(), /عنوان الاستلام: شارع الملك عبدالعزيز، مبنى 4/);
+  assert.match(s.summary(), /عنوان المرسل: شارع الملك عبدالعزيز، مبنى 4/);
   // No district known yet: the detailed address is still a missing field.
   const s2 = new Session(2);
   s2.chooseRole('sender');

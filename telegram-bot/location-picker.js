@@ -24,7 +24,8 @@ class LocationPicker {
 
   async start(chatId,session,user={}){
     const role=session.creatorRole,side=role==='recipient'?'r':'s';
-    const name=sanitizeFields({senderName:[user.first_name,user.last_name].filter(v=>typeof v==='string').join(' ')}).senderName;
+    const display=[user.first_name,user.last_name].filter(v=>typeof v==='string').join(' ');
+    const name=sanitizeFields({senderName:this.bot.telegram.capabilities?.channel==='instagram'?require('./instagram-ui').suggestedName(display):display}).senderName;
     session.nameSuggestion=role!=='broker'&&name?{name,role,token:randomBytes(6).toString('hex')}:null;
     const shared=this.bot.sharedPhone.get(chatId);
     session.phoneSuggestion=role!=='broker'&&shared?{phone:shared,role,token:randomBytes(6).toString('hex')}:null;
@@ -46,7 +47,7 @@ class LocationPicker {
       const token=randomBytes(6).toString('hex');session.identitySuggestion={token,role,name:p.name,phone:phone.phone};
       return this.bot.send(chatId,`نستخدم هذه البيانات للشحنة؟\nالاسم: ${p.name}\nالجوال: ينتهي بـ ${phone.phone.slice(-4)}`,{reply_markup:{inline_keyboard:[[{text:'استخدم بياناتي',callback_data:`identity:${token}:use`},{text:'تعديل البيانات',callback_data:`identity:${token}:edit`}],...this.savedButton(session)]}});
     }
-    if(p&&p.role===role&&!session.fields[role==='sender'?'senderName':'recipientName'])return this.bot.send(chatId,`اسمك في حسابك: ${p.name}\nنستخدمه في الشحنة؟`,{reply_markup:{inline_keyboard:[[{text:'استخدم هذا الاسم',callback_data:`name:${p.token}:use`},{text:'تعديل الاسم',callback_data:`name:${p.token}:edit`}],...this.savedButton(session)]}});
+    if(p&&p.role===role&&!session.fields[role==='sender'?'senderName':'recipientName'])return this.bot.send(chatId,`اسمك في حسابك: ${p.name}\nنستخدمه على البوليصة؟ تقدر تعدّله.`,{reply_markup:{inline_keyboard:[[{text:'استخدم هذا الاسم',callback_data:`name:${p.token}:use`},{text:'تعديل الاسم',callback_data:`name:${p.token}:edit`}],...this.savedButton(session)]}});
     if(role!=='broker'&&session.creatorVerifiedPhone)return this.bot.send(chatId,`جوالك المتحقق ينتهي بـ ${session.creatorVerifiedPhone.slice(-4)}. نبدأ ببياناتك بصفتك ${role==='sender'?'المرسل':'المستلم'}: أرسل اسمك، أو اختر عنوانًا محفوظًا.`,{reply_markup:{inline_keyboard:this.savedButton(session)}});
     return this.bot.send(chatId,`${role==='broker'?'تم التحقق من حساب الوسيط. نبدأ ببيانات المرسل الفعلي':`نبدأ ببياناتك بصفتك ${role==='sender'?'المرسل':'المستلم'}`}. اختر من مستودعاتك وعناوينك المحفوظة، أو أرسل ${role==='broker'?'اسم المرسل وجواله':'اسمك وجوالك'}.\n${role==='broker'?'الطلب والبوليصة يتبعان حسابك أنت.':'إذا احتجنا تحققًا، سيصلك الرمز أنت.'}`,{reply_markup:{keyboard:[[{text:'مستودعاتي وعناويني'}],[{text:'مشاركة جوالي',request_contact:true}],[{text:'الرئيسية'}]],resize_keyboard:true,one_time_keyboard:true}});
   }
@@ -121,6 +122,7 @@ class LocationPicker {
       choice.options = choice.options.filter(item => item.name && Number(item.id) > 0);
       await this.render(chatId, session);
     } catch {
+      session.activityReason='catalog_unavailable';
       await this.render(chatId, session, 'تعذر تحميل القائمة الآن. اضغط «تحديث» أو أعد البحث بعد قليل.');
     }
   }
@@ -269,11 +271,11 @@ class LocationPicker {
       const client=this.bot.clientFor(chatId),sent=await client.sendOtp(phone);
       if(sent.authenticated&&sanitizeFields({senderPhone:sent.phone}).senderPhone===phone){session.stage=STAGES.COLLECTING;return this.saved(chatId,session,session.verificationPurpose.split(':')[1]);}
       session.otpPhone=phone;
-      session.challengeId=sent.challengeId;
+      if(!sent.challengeId)throw new Error('Missing challenge');session.otpSends++;session.challengeId=sent.challengeId;
       session.stage=STAGES.VERIFYING;
       await this.bot.send(chatId,'أرسلنا رمز التحقق. اكتب الرمز لعرض عناوين حسابك المحفوظة.');
     } catch(e) {
-      await this.bot.send(chatId,otpErrorMessage(e,true));
+      session.activityReason=e.status===429?'rate_limited':'otp_send_failed';await this.bot.send(chatId,otpErrorMessage(e,true));
     }
   }
 }
