@@ -821,9 +821,14 @@ class Bot {
   async prepareEmbeddedCheckout(chatId,session) {
     session.checkoutUrl=null;
     try {
-      const checkout=await this.clientFor(chatId).createEmbeddedCheckout(session.orderId,session.invoiceId);
+      // Channels that present the bot under their own name (Instagram)
+      // ask the server for the neutral /checkout/ path; Telegram keeps
+      // /telegram-checkout/. The capability lives on the transport.
+      const neutral=!!this.telegram?.capabilities?.neutralCheckout;
+      const checkout=await this.clientFor(chatId).createEmbeddedCheckout(session.orderId,session.invoiceId,{variant:neutral?'neutral':'telegram'});
       const url=new URL(checkout.url);
-      if (url.protocol!=='https:' || url.hostname!=='shipchat.app' || !/^\/telegram-checkout\/[a-f0-9]{32}$/.test(url.pathname)) throw new Error('Invalid checkout URL');
+      const pathPattern=neutral ? /^\/checkout\/[a-f0-9]{32}$/ : /^\/telegram-checkout\/[a-f0-9]{32}$/;
+      if (url.protocol!=='https:' || url.hostname!=='shipchat.app' || !pathPattern.test(url.pathname)) throw new Error('Invalid checkout URL');
       session.checkoutUrl=checkout.url;
     } catch {
       // Keep the same hosted invoice usable during a temporary page/API outage.

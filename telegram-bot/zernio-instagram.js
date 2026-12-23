@@ -169,6 +169,14 @@ class ZernioInstagramTransport {
     this.nextUpdateId = 1;
     this.conversationAccounts = new Map(); // conversationId -> accountId
     this.pendingLists = new Map(); // conversationId -> Map(key -> callback_data)
+    // Channel capabilities the brain and delivery queue branch on
+    // (Telegram's client defines none, so its behaviour is unchanged):
+    // - consolidatedDelivery: one summary + the PDF exactly once, no
+    //   follow-up delivery card (Instagram cannot edit it into place,
+    //   and a card's buttons invite duplicate label copies);
+    // - neutralCheckout: payment links use /checkout/, not
+    //   /telegram-checkout/.
+    this.capabilities = Object.freeze({ consolidatedDelivery: true, neutralCheckout: true });
   }
 
   // ---------- inbound ----------

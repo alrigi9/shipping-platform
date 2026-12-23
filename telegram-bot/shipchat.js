@@ -178,9 +178,9 @@ class ShipChatClient {
     });
   }
 
-  async createEmbeddedCheckout(orderId, invoiceId) {
+  async createEmbeddedCheckout(orderId, invoiceId, { variant } = {}) {
     return this.requestWithRetry(`/api/orders/${encodeURIComponent(orderId)}/telegram-checkout`, {
-      method:'POST', body:{invoiceId},
+      method:'POST', body:{invoiceId,...(variant ? {variant} : {})},
     });
   }
 

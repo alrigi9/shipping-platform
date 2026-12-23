@@ -5,6 +5,12 @@ const {ShipChatClient}=require('./shipchat');
 const terminal=/^(delivered|تم التسليم|cancelled|canceled|returned|مرتجع)$/i;
 class DeliveryQueue {
   constructor(bot){this.bot=bot;this.jobs=new Map();this.clients=new Map();this.busy=new Set();this.timer=null;this.controlAt=0;this.maintenanceBusy=false;}
+  // Channels whose client cannot edit a sent message into a persistent
+  // card (Instagram) declare consolidatedDelivery: the waybill goes out
+  // as one captioned PDF (summary + the scoped waybill page link) with
+  // no follow-up card. Telegram's client declares no capabilities, so
+  // its sequence — PDF, then the editable card — is exactly as before.
+  consolidated(){return !!this.bot.telegram?.capabilities?.consolidatedDelivery;}
   save(){savePendingPayments(this.bot.pendingPaymentsPath,[...this.jobs.values()]);}
   load(){for(const r of loadPendingPayments(this.bot.pendingPaymentsPath))this.jobs.set(r.orderId,{...r,reportPending:r.reportPending||(r.v===2?null:'watching'),selectedCourier:r.selectedCourier||(r.courierName?{name:r.courierName,priceSar:r.courierPriceSar}:null),v:2,createdAt:r.createdAt||r.updatedAt||Date.now(),nextAt:0});}
   client(job){
@@ -95,8 +101,13 @@ class DeliveryQueue {
           j.paymentAcked=true;
           await this.report(j,'label_ready');
           await this.deliver(j,order.result);
-          const text=`✅ صدرت بوليصتك وأُرسلت هنا\n${j.orderNumber} · ${j.selectedCourier?.name||''}\nرقم التتبع: ${j.trackingId}`;
-          await this.card(j,text);
+          // Consolidated channels already sent the full summary as the
+          // PDF caption; a second card would only duplicate it (and its
+          // label button would re-send a copy of the file).
+          if(!this.consolidated()){
+            const text=`✅ صدرت بوليصتك وأُرسلت هنا\n${j.orderNumber} · ${j.selectedCourier?.name||''}\nرقم التتبع: ${j.trackingId}`;
+            await this.card(j,text);
+          }
         } else if(force || (order.result.status && order.result.status!==j.lastTracking)){
           const text=`📦 تحديث شحنتك ${j.orderNumber}\n${order.result.status}\nرقم التتبع: ${j.trackingId}`;
           // Only actual provider state changes trigger a notification.
@@ -129,8 +140,16 @@ class DeliveryQueue {
     if(j.deliveryMessageId)return;
     j.deliveryAttempts=(j.deliveryAttempts||0)+1;this.save();
     const pdf=await this.client(j).downloadLabel(j.orderId);
-    const receipt=await this.bot.telegram.sendDocument(j.chatId,pdf,`waybill-${result.trackingId}.pdf`,
-      `✅ بوليصة شحنتك\nرقم الطلب: ${j.orderNumber}\nرقم التتبع: ${result.trackingId}\nشركة الشحن: ${j.selectedCourier?.name||''}\nالسعر: ${result.priceSar} ريال`);
+    let caption=`✅ بوليصة شحنتك\nرقم الطلب: ${j.orderNumber}\nرقم التتبع: ${result.trackingId}\nشركة الشحن: ${j.selectedCourier?.name||''}\nالسعر: ${result.priceSar} ريال`;
+    if(this.consolidated()){
+      // The attachment itself opens through the channel provider's CDN
+      // interstitial; add the direct shipchat.app waybill page link
+      // (server/waybill-links.js) to the same delivery. Best-effort:
+      // waybillLink() already swallows failures, the PDF is the delivery.
+      const url=await this.waybillLink(j);
+      if(url)caption+=`\nعرض وتحميل البوليصة: ${url}`;
+    }
+    const receipt=await this.bot.telegram.sendDocument(j.chatId,pdf,`waybill-${result.trackingId}.pdf`,caption);
     if(!receipt?.message_id)throw new Error('Missing Telegram delivery acknowledgement');
     j.deliveryMessageId=receipt.message_id;j.deliveredAt=Date.now();this.save();
     await this.report(j,'sent');

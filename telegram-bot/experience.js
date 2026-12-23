@@ -156,7 +156,7 @@ class Experience {
   const invoice=await c.createInvoice(j.orderId,j.selectedCourier.partnerId,{renew,previousInvoiceId:j.invoiceId});
   if(invoice.alreadyPaid||invoice.alreadyShipped)return this.bot.delivery.check(j,{force:true});
   j.invoiceId=invoice.invoiceId||invoice.id;j.paymentUrl=invoice.url;j.checkoutUrl=null;
-  try{const w=await c.createEmbeddedCheckout(j.orderId,j.invoiceId);const u=new URL(w.url);if(u.protocol==='https:'&&u.hostname==='shipchat.app'&&u.pathname.startsWith('/telegram-checkout/'))j.checkoutUrl=w.url;}catch{}
+  try{const neutral=!!this.bot.telegram?.capabilities?.neutralCheckout;const w=await c.createEmbeddedCheckout(j.orderId,j.invoiceId,{variant:neutral?'neutral':'telegram'});const u=new URL(w.url);const pathPattern=neutral?/^\/checkout\/[a-f0-9]{32}$/:/^\/telegram-checkout\/[a-f0-9]{32}$/;if(u.protocol==='https:'&&u.hostname==='shipchat.app'&&pathPattern.test(u.pathname))j.checkoutUrl=w.url;}catch{}
   j.closed=false;j.blocked=false;j.kind='payment';j.nextAt=0;this.bot.delivery.save();
   return this.bot.delivery.card(j,`${j.orderNumber}\n${j.selectedCourier.name} — ${invoice.amount!=null?Number(invoice.amount)/100:j.selectedCourier.priceSar} ريال\nأكمل الدفع من الزر أدناه. لا تدفع مرة أخرى إذا سبق خصم المبلغ.`);
  }
