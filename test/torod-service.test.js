@@ -91,12 +91,24 @@ test('200 identical quotes share one read and token refresh; weight changes and 
  await torod.quoteWithoutOrder({...input,weight:2});assert.equal(quotes,2);broken=true;await assert.rejects(torod.quoteWithoutOrder({...input,weight:3}));broken=false;await torod.quoteWithoutOrder({...input,weight:3});assert.equal(quotes,4);
 });
 
-test('issued shipment tracking skips unpaid order pages and shares tracking reads across a batch',async()=>{
- requests.clearOrderPages();let calls=0;const rows=Array.from({length:23},(_,i)=>({order_id:'issued-'+i,tracking_id:'awb-'+i,status:'Shipped',tracking_view_status:i===22?'Delivered':'In Transit',tracking_view_status_ar:i===22?'تم التسليم':'في الطريق'}));
- global.fetch=async url=>{const u=new URL(url);assert.ok(u.pathname.endsWith('/shipments/list'));calls++;const start=(Number(u.searchParams.get('page'))-1)*10;return Response.json({data:rows.slice(start,start+10)});};
- const results=await Promise.all(rows.map(r=>torod.findOrder(r.order_id,null,{trackingId:r.tracking_id,shared:true})));assert.equal(calls,3);assert.equal(results[22].status,'Delivered');assert.equal(results[22].statusArabic,'تم التسليم');assert.equal(results[0].status,'In Transit');
- await assert.rejects(torod.findOrder('wrong-order',null,{trackingId:'awb-0',shared:true}),/لا يطابق/);
- assert.equal(await torod.findOrder('absent',null,{trackingId:'missing',shared:true}),null);assert.equal(calls,3);
+test('issued tracking is a direct read by AWB and coalesces only the same shipment',async()=>{
+ requests.clearOrderPages();let calls=0;
+ global.fetch=async(url,options)=>{assert.ok(String(url).endsWith('/order/track'));assert.equal(options.method,'POST');calls++;const tracking=options.body.get('tracking_id');assert.equal(tracking,'awb-old');return Response.json({status:true,data:{shipment_status:'DELIVERED',current_status:'Delivered',tracking_data:[{status:'Created'}]}});};
+ const results=await Promise.all(Array.from({length:20},()=>torod.findOrder('issued-old',null,{trackingId:'awb-old',shared:true})));
+ assert.equal(calls,1);assert.equal(results[0].status,'Delivered');assert.equal(results[0].statusArabic,'تم التوصيل');assert.equal(results[0].order_id,'issued-old');assert.equal(results[0].tracking_id,'awb-old');
+ await torod.findOrder('issued-old',null,{trackingId:'awb-old',shared:true});assert.equal(calls,1);
+ await torod.findOrder('issued-old',null,{trackingId:'awb-old'});assert.equal(calls,2,'manual refresh is fresh');
+ await requests.orderPage('fixture-preserved-list',async()=>42);await torod.findOrder('issued-old',null,{trackingId:'awb-old'});assert.equal(await requests.orderPage('fixture-preserved-list',async()=>99),42,'read-only tracking does not invalidate unrelated caches');
+});
+test('tracking validates echoed identity and malformed responses without scanning lists or caching errors',async()=>{
+ requests.clearOrderPages();let data={},http=200,calls=0;
+ global.fetch=async url=>{assert.ok(String(url).endsWith('/order/track'));calls++;return Response.json({status:http===200,data},{status:http});};
+ const read=()=>torod.findOrder('issued',null,{trackingId:'awb',shared:true});
+ for(const bad of [{},[],null,{shipment_status:4},{shipment_status:'Delivered',tracking_id:'another'},{shipment_status:'Delivered',order_id:'another'}]){data=bad;await assert.rejects(read());}
+ assert.equal(calls,6);http=503;await assert.rejects(read(),e=>e.status===503);http=200;data={shipment_status:'READY_FOR_PICKUP',current_status:'Address validated',tracking_data:[{shipment_status:'DELIVERED'}]};const ready=await read();assert.equal(ready.status,'Ready For Pickup');assert.equal(calls,8);
+ requests.clearOrderPages();data={current_status:'In Transit',tracking_data:[]};assert.equal((await read()).status,'In Transit');
+ requests.clearOrderPages();data={shipment_status:'EXCEPTION_PENDING'};assert.equal((await read()).status,'EXCEPTION_PENDING','unknown states must not become delivered');
+ requests.clearOrderPages();http=429;await assert.rejects(read(),e=>e.status===429&&e.provider==='torod');const before=calls;await assert.rejects(read(),e=>e.status===429);assert.equal(calls,before);db.prepare('UPDATE torod_request_limits SET until_ms=0').run();
 });
 
 test('provider queue bounds concurrent sockets and releases slots after failures without retries',async()=>{
