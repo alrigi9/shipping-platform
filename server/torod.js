@@ -71,7 +71,7 @@ async function performTorodRequest(method, endpoint, { fields, token } = {}) {
     err.body = json || text;
     throw err;
   }
-  if(method==='POST'&&/^order\//.test(endpoint))requests.clearOrderPages();
+  if(method==='POST'&&/^order\//.test(endpoint)&&endpoint!=='order/track')requests.clearOrderPages();
   return json;
 }
 
@@ -629,17 +629,27 @@ async function warehouseForCity(cityId) {
   return match ? { warehouse: match.warehouse, city: { id: Number(city.id), name: city.name } } : null;
 }
 
-// Issued labels are tracked through the documented shipments-only list, avoiding
-// scans through abandoned/unpaid orders. Provider tracking state outranks "Shipped".
+// Track an issued label directly. The account's list is newest-first and can
+// contain more than 100 pages; list scanning cannot reliably find older labels.
+// POST /order/track is read-only and its response may omit both identifiers.
 async function findShipment(providerId,trackingId,{shared=false}={}){
- const seen=new Set();for(let page=1;page<=100;page++){
-  const scope=requestScope();requests.assertReady(scope);const load=()=>authed('GET','shipments/list?page='+page);
-  const json=await(shared?requests.orderPage(scope+':shipments:'+page,load,120000):load());if(!Array.isArray(json?.data))throw Error('رد متابعة الشحنات غير صالح.');
-  const found=json.data.filter(s=>String(s.tracking_id)===String(trackingId));if(found.length>1)throw Error('تكرر رقم التتبع لدى المزود؛ يلزم مراجعة.');
-  if(found.length){const row=found[0];if(providerId&&String(row.order_id)!==String(providerId))throw Error('مرجع الشحنة لا يطابق الطلب المحفوظ.');return {...row,status:row.tracking_view_status||row.status,statusArabic:String(row.tracking_view_status_ar||'').trim().slice(0,200)};}
-  let added=0;for(const row of json.data){const key=String(row.tracking_id||row.id);if(!seen.has(key)){seen.add(key);added++;}}
-  if(json.data.length<10)return null;if(!added)throw Error('تعذر متابعة الشحنات؛ أعاد المزود الصفحة نفسها.');
- }throw Error('تعذر العثور على الشحنة ضمن صفحات المتابعة المتاحة.');
+ const tracking=String(trackingId||'').trim();
+ if(!providerId||!tracking||tracking.length>100)throw Error('بيانات متابعة البوليصة غير مكتملة.');
+ const scope=requestScope();requests.assertReady(scope);
+ const load=async()=>{
+  const json=await authed('POST','order/track',{tracking_id:tracking}),data=json?.data;
+  if(!data||Array.isArray(data)||typeof data!=='object')throw Error('رد متابعة الشحنة غير صالح.');
+  if(data.tracking_id!=null&&String(data.tracking_id)!==tracking)throw Error('رقم تتبع المزود لا يطابق البوليصة المحفوظة.');
+  if(data.order_id!=null&&String(data.order_id)!==String(providerId))throw Error('مرجع الشحنة لا يطابق الطلب المحفوظ.');
+  // Prefer Torod's current shipment state to carrier-specific descriptions or
+  // unsorted historic events. Never infer delivery from an event in the past.
+  const raw=[data.shipment_status,data.current_status].find(v=>typeof v==='string'&&v.trim());
+  if(!raw)throw Error('لم يرجع مزود الشحن حالة متابعة حالية.');
+  const states={READY_FOR_PICKUP:['Ready For Pickup','بانتظار تسليم الطرد للناقل'],CREATED:['Created','أُنشئت الشحنة'],PICKED_UP:['Picked Up','استلمه الناقل'],IN_TRANSIT:['In Transit','في الطريق'],OUT_FOR_DELIVERY:['Out For Delivery','خرج للتوصيل'],DELIVERED:['Delivered','تم التوصيل'],CANCELLED:['Cancelled','ملغاة لدى الناقل'],CANCELED:['Cancelled','ملغاة لدى الناقل'],RETURNED:['Returned','مرتجع']};
+  const known=states[raw.trim().toUpperCase().replace(/[\s-]+/g,'_')];
+  return {order_id:String(providerId),tracking_id:tracking,status:known?.[0]||raw.trim().slice(0,200),statusArabic:known?.[1]||''};
+ };
+ return shared?requests.orderPage(scope+':track:'+providerId+':'+tracking,load,120000):load();
 }
 
 // A missing record is not proof that an ambiguous write failed.
